@@ -44,25 +44,81 @@ Patch sizes are powers of 2, `N = 2**p`. The patches are centred:
   domain cells. This is the ViT tiling, aligned with NESTED.
 - `centres="all"`: on every cell of the domain, in the order of `cell_ids`
   (overlapping patches, `mode="gauge"` only).
+- `centres=c`, an integer level with `L − p ≤ c ≤ L` (with `pixel_size`,
+  `p` is the exponent given below): on the cells of level
+  `c` holding cells of the domain, patches overlapping as soon as `c > L − p`
+  (`mode="gauge"` only unless `c = L − p`). This is the image of a
+  pre-trained ViT, larger than its cell for context: 64 px images centred on
+  cells of 32 px are `HealPixPatches(L, 64, centres=L - 5)`.
+- `centre_ids=` gives the centres explicitly, at the centre level: a subset,
+  to build the geometry by batches of centres on a large scene, or centres
+  outside the domain (their patches read what the domain holds, `coverage`
+  says how much).
 
 Two modes give the pixels of a patch:
 
 `mode="gauge"` (default)
-: An `N × N` grid in the tangent plane of the centre, oriented by the gauge
-  and sampled by bilinear interpolation, exactly like a
-  {doc}`HealPixConv <convol>` kernel: the same rotation matrices, the same
-  gauge types (`phi`, `cosmo`, `projected_ref`, `two_ref`) and `n_gauges`
-  orientations `g·π/G`, the spacing of one cell of level `L`. The grid
+: An `N × N` grid built once at the North Pole with a constant step,
+  rotated to the centre, oriented by the gauge and sampled by bilinear
+  interpolation, exactly like a {doc}`HealPixConv <convol>` kernel: the same
+  rotation matrices, the same gauge types (`phi`, `cosmo`, `projected_ref`,
+  `two_ref`) and `n_gauges` orientations `g·π/G`. The plane offsets are put
+  on the sphere by the inverse azimuthal equidistant projection: on the
+  sphere of the grid every pixel is at its exact geodesic distance from the
+  centre (the ellipsoid correction below then rescales the two axes), and
+  the step is exact
+  along the two axes through the centre (elsewhere within a relative
+  `(N·step/R)²`, below 10⁻⁷ for a 1.3 km image). The step is one cell of
+  level `L` by default, or `pixel_size` metres (below). The grid
   offsets are `i − (N − 1)/2`, so an even `N` is centred on the centre of the
   cell. A shared patch embedding sees the same orientation everywhere on the
   sphere, and with `G = 4` gauge `g + 2` is gauge `g` rotated by 90° (a
   `torch.rot90` of the patch, `k=1`). With `gauge_type="cosmo"` the gauge
   angle changes sign across the equator, so at southern centres the rotation
   goes the other way: gauge `g + 2` is `torch.rot90(..., k=3)` of gauge `g`.
-  The grid matches the stencil of `HealPixConv(ellipsoid="sphere")`. With
-  `ellipsoid="WGS84"`, `HealPixConv` centres its stencil on the same cells
-  and only makes it square in metres on the ellipsoid (offsets change by at
-  most 0.11 %), while `HealPixPatches` keeps the sphere of the grid.
+  The grid matches the stencil of `HealPixConv(ellipsoid="sphere")`.
+  With `ellipsoid="WGS84"`, both are centred on the same cells and apply
+  the same metric correction to make the grid square in metres on the ellipsoid.
+
+  **Orientation.** With `gauge_type="phi"`, gauge 0, the rows of a patch run
+  towards the east and its columns towards the south: a patch is the
+  *transpose* of a north-up map, a mirror image rather than a rotation. A
+  network trained from scratch learns in that frame; for a network
+  pre-trained on map imagery (DINOv3, ...) use `y.transpose(-1, -2)`, which
+  gives north up, east right, and transpose back before the fold.
+
+  **Ellipsoid.** The cells and the centres are the same for any
+  `ellipsoid`: a HEALPix grid on an ellipsoid is the grid of its authalic
+  sphere, and the patches work on cell ids. With `ellipsoid="WGS84"` (the
+  GRID4EARTH Sentinel-2 stores) the grid is square in metres on the
+  ellipsoid instead of on the authalic sphere: every offset is scaled by the
+  local scale factor `k` of the authalic map along the meridian and by `1/k`
+  along the parallel, a correction below 0.11 %. `centre_lonlat()` returns
+  the centres in geodetic coordinates on that ellipsoid.
+
+  **Pixel size.** `pixel_size=` sets the step of the grid in metres on the
+  ground, independently of the level of the map. The map is kept at the
+  level that preserves the data and the patch is sampled at the pixel size
+  the model expects. For example, a Sentinel-2 field converted at level 20
+  (6.2 m) with `CloughTocherResampler`, read as 10 m images for a model
+  trained on 10 m imagery:
+
+  ```python
+  img = HealPixPatches(20, 128, cell_ids=ids, centres=14, ellipsoid="WGS84",
+                       pixel_size=10.0)
+  ```
+
+  The angle of a step is `pixel_size / R`, `R` the radius of the sphere of
+  the grid: the authalic radius of the ellipsoid (6 371 007.2 m for WGS84),
+  6 370 997 m for `"sphere"`. With an ellipsoid the step is in metres on the
+  ellipsoid along both axes. The exponent that sets the centre levels becomes
+  `p = floor(log2(N · pixel_size / cell))`, clipped to `[0, L]`, `cell` the
+  side of a cell of level `L`: `centres="coarse"` is then the coarsest level
+  whose cells are not larger than the patch (the gauge squares still miss
+  the tips of diamond-shaped cells, as with the default step). A
+  step larger than the cell undersamples the map (bilinear, no anti-aliasing):
+  keep the map at least as fine as the patch. `mode="nested"` has no
+  `pixel_size`.
 
 `mode="nested"`
 : The `4**p` descendants of each coarse cell, as a `2**p × 2**p` image: row
