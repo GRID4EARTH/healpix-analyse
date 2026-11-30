@@ -198,6 +198,44 @@ families:
       foundation-model embeddings.
 
 tools:
+
+- id: nufft
+  title: Non-uniform FFT
+  family: C
+  page: sht/nufft
+  not_exported:
+    - healpix_analyse.nufft.nufft
+    - healpix_analyse.nufft.windowing_weights_polygon
+    - healpix_analyse.nufft.windowing_weights_bbox
+    - healpix_analyse.nufft.period_median
+    - healpix_analyse.nufft.period_area
+    - healpix_analyse.nufft.period_vertices
+  use: [nufft]
+  summary: >-
+    Compute a planar two-dimensional Fourier sum of scattered samples with
+    fiNUFFT, with NumPy sign convention and optional polygon or box tapers.
+  tasks:
+    - compute a regional Fourier spectrum directly from scattered cell centres
+  keywords: [NUFFT, finufft, scattered, Fourier, taper]
+  domain: regional planar coordinates, projected or in degrees
+  ordering: arbitrary sample order with matching data
+  ellipsoid: user-supplied coordinates
+  io: NumPy arrays, (M,) or (K, M) to (Ny, Nx) or (K, Ny, Nx)
+  differentiable: no
+  gpu: no (CPU fiNUFFT)
+  nan: coordinates and data must be finite
+  cost: O(N log N + M), N output modes and M input samples
+  pros:
+    - no resampling onto a regular grid
+    - batched transforms and explicit periods
+  cons:
+    - periods and projection must suit the domain
+    - no inverse transform or density compensation
+  use_instead:
+    - when: a differentiable local spectrum on a regular projected grid is needed
+      use: LocalFFT
+      page: sht/fft_local
+  optional_deps: finufft (nufft extra)
 # ===========================================================================
 # A. Convolution & filtering — metric filters (no learning)
 # ===========================================================================

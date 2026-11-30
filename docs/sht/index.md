@@ -60,5 +60,6 @@ maxdepth: 1
 caption: Local FFT and flat spectra
 ---
 fft_local
+nufft
 powerspectra
 ```

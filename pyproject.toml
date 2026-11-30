@@ -50,6 +50,11 @@ benchmark = [
   "scipy>=1.11",
 ]
 
+# Non-uniform FFT -- healpix_analyse.nufft
+nufft = [
+  "finufft",
+]
+
 # Fused GPU kernels of HealPixConv (CUDA only).  Optional: without it the
 # layer runs its PyTorch backend.  The Linux CUDA wheels of PyTorch usually
 # install Triton already.

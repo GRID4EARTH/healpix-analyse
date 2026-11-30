@@ -39,6 +39,12 @@
   figures in the documentation predate the fix.
 
 ### Added
+- `healpix_analyse.nufft`: two-dimensional non-uniform FFT of scattered
+  samples, using the optional `nufft` extra (`finufft`). NumPy sign convention,
+  output `(Ny, Nx)` or `(K, Ny, Nx)`, configurable periods and Tukey windows
+  for boxes and simple polygons (including concave polygons). Automatic periods
+  use median spacing for rectangular grids and an area estimate otherwise;
+  `period_vertices` computes the extent of cell vertices.
 - `HealPixPatches(pixel_size=...)`: the step of the gauge grid in metres on
   the ground, independent of the level of the map (e.g. a Sentinel-2 map
   kept at level 20 and 10 m patches for a model trained on 10 m imagery).
