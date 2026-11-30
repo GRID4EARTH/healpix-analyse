@@ -76,13 +76,25 @@ from healpix_analyse.divcurl import (
 from healpix_analyse.resample import (
     HealPixResampler,
     resample_healpix,
+    resample_to_latlon_grid,
 )
+from healpix_analyse.healpix_interp import get_interp_val, get_interp_weights
+from healpix_analyse.convol import HealPixConv, HealPixConvTranspose
+from healpix_analyse.patches import HealPixPatches
+from healpix_analyse.attention import (
+    DEFAULT_WINDOW_SHIFT,
+    WINDOW_SHIFTS,
+    HealPixNeighbourhoodAttention,
+    HealPixWindowAttention,
+)
+from healpix_analyse.morphology import binary_dilation, binary_erosion
 
 
 # ---------------------------------------------------------------------------
 # Spherical harmonic transforms
 # ---------------------------------------------------------------------------
 
+from healpix_analyse.healpix_sht import HEALPixSHT
 from healpix_analyse.alm_latlon import (
     build_rings_from_latlon,
     anafast_latlon,
@@ -91,8 +103,6 @@ from healpix_analyse.alm_latlon import (
     compute_weights,
     grid_summary,
 )
-
-from healpix_analyse.alm import AlmCoeffs
 
 
 # ---------------------------------------------------------------------------
@@ -104,6 +114,19 @@ from healpix_analyse.fft_local import (
     fft as local_fft,
     ifft as local_ifft,
     ps as local_ps,
+)
+
+
+# ---------------------------------------------------------------------------
+# Wavelet power spectrum (NaN- and mask-aware, differentiable)
+# ---------------------------------------------------------------------------
+
+from healpix_analyse.wavelet_spectrum import (
+    HealPixWaveletSpectrum,
+    HealPixIsotropicWaveletSpectrum,
+    wavelet_power_spectrum,
+    wavelet_morlet,
+    wavelet_morlet_isotropic,
 )
 
 
@@ -137,6 +160,7 @@ from healpix_analyse.neighbour_reduce import (
 )
 
 from healpix_analyse.gradient import (
+    HealPixGradient,
     directional_derivative,
     gradient,
     gradient_magnitude,
@@ -187,7 +211,7 @@ from healpix_analyse.radial_filter import (
 #
 # The backbone is loaded at run time from Meta's own distribution and is
 # subject to the DINOv3 License; nothing of it is vendored here (see
-# docs/dino.md).
+# docs/other/dino.md).
 # ---------------------------------------------------------------------------
 
 from healpix_analyse.dino import (
@@ -196,6 +220,49 @@ from healpix_analyse.dino import (
     load_dinov3_sat,
     nested_to_tiles,
     tiles_to_nested,
+)
+
+# ---------------------------------------------------------------------------
+# Batched data augmentation (GPU, per-sample random draws)
+# ---------------------------------------------------------------------------
+
+from healpix_analyse.augment import (
+    HealPixAugment,
+    AugmentPlan,
+    AugmentResult,
+    RandomRotation,
+    RandomSO3,
+    RandomShift,
+    RandomZoom,
+    RandomFlip,
+    Rotation3D,
+    TangentLinear,
+    RandomGaugeRotation,
+    AdditiveNoise,
+    RandomMask,
+    RandomCrop,
+    gauge_rotate,
+    neighbour_mismatch,
+)
+
+# ---------------------------------------------------------------------------
+# AI layers: masked normalisation, pooling and positional encodings (#109)
+# ---------------------------------------------------------------------------
+
+from healpix_analyse.masked_norm import (
+    HealPixGroupNorm,
+    HealPixLayerNorm,
+    HealPixBatchNorm,
+    HealPixGlobalPool,
+    HealPixRegionPool,
+    global_pool,
+    region_pool,
+)
+from healpix_analyse.positional_encoding import (
+    HealPixPositionalEncoding,
+    healpix_positional_encoding,
+    positional_encoding_cache_info,
+    clear_positional_encoding_cache,
 )
 
 __all__ = [
@@ -227,10 +294,23 @@ __all__ = [
     "HealPixDivCurlPyramid",
     "HealPixResampler",
     "resample_healpix",
+    "resample_to_latlon_grid",
+    "get_interp_val",
+    "get_interp_weights",
+    "HealPixConv",
+    "HealPixConvTranspose",
+    "HealPixPatches",
+    "HealPixWindowAttention",
+    "HealPixNeighbourhoodAttention",
+    "WINDOW_SHIFTS",
+    "DEFAULT_WINDOW_SHIFT",
+    "binary_dilation",
+    "binary_erosion",
 
     # ------------------------------------------------------------------
     # Spherical harmonic transforms
     # ------------------------------------------------------------------
+    "HEALPixSHT",
     "build_rings_from_latlon",
     "anafast_latlon",
     "map2alm_latlon",
@@ -239,17 +319,20 @@ __all__ = [
     "grid_summary",
 
     # ------------------------------------------------------------------
-    # ALM containers
-    # ------------------------------------------------------------------
-    "AlmCoeffs",
-
-    # ------------------------------------------------------------------
     # Local flat-sky FFT
     # ------------------------------------------------------------------
     "LocalFFT",
     "local_fft",
     "local_ifft",
     "local_ps",
+    # ------------------------------------------------------------------
+    # Wavelet power spectrum
+    # ------------------------------------------------------------------
+    "HealPixWaveletSpectrum",
+    "HealPixIsotropicWaveletSpectrum",
+    "wavelet_power_spectrum",
+    "wavelet_morlet",
+    "wavelet_morlet_isotropic",
 
     # ------------------------------------------------------------------
     # Minkowski functionals — 2D planar
@@ -298,6 +381,7 @@ __all__ = [
     "gradient",
     "gradient_magnitude",
     "directional_derivative",
+    "HealPixGradient",
 
     # ------------------------------------------------------------------
     # HEALPix connected components
@@ -316,4 +400,39 @@ __all__ = [
     "load_dinov3_sat",
     "nested_to_tiles",
     "tiles_to_nested",
+
+    # ------------------------------------------------------------------
+    # Batched data augmentation
+    # ------------------------------------------------------------------
+    "HealPixAugment",
+    "AugmentPlan",
+    "AugmentResult",
+    "RandomRotation",
+    "RandomSO3",
+    "RandomShift",
+    "RandomZoom",
+    "RandomFlip",
+    "Rotation3D",
+    "TangentLinear",
+    "RandomGaugeRotation",
+    "AdditiveNoise",
+    "RandomMask",
+    "RandomCrop",
+    "gauge_rotate",
+    "neighbour_mismatch",
+
+    # ------------------------------------------------------------------
+    # AI layers: masked normalisation, pooling, positional encodings
+    # ------------------------------------------------------------------
+    "HealPixGroupNorm",
+    "HealPixLayerNorm",
+    "HealPixBatchNorm",
+    "HealPixGlobalPool",
+    "HealPixRegionPool",
+    "global_pool",
+    "region_pool",
+    "HealPixPositionalEncoding",
+    "healpix_positional_encoding",
+    "positional_encoding_cache_info",
+    "clear_positional_encoding_cache",
 ]

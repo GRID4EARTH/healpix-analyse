@@ -13,7 +13,6 @@ python = ">=3.10,<3.14"
 jupyterlab = ">=4.5.5,<5"
 pytorch = ">=2.0,<3"
 pyproj = ">=3.6"
-healpy = ">=1.16"
 
 
 [pypi-dependencies]
@@ -31,7 +30,7 @@ finufft = "*"
 
 # --- DINOv3 embeddings (healpix_analyse.dino) -------------------------------
 # The backbone is fetched at run time from Meta's distribution and is governed
-# by the DINOv3 License; the SAT-493M weights are gated (see docs/dino.md).
+# by the DINOv3 License; the SAT-493M weights are gated (see docs/other/dino.md).
 # Only what the DINOv3 code needs to import is declared here.
 [feature.dino.dependencies]
 termcolor = "*"
@@ -59,8 +58,16 @@ healpix-plot = { git = "https://github.com/GRID4EARTH/healpix-plot" }
 [feature.test.dependencies]
 pytest = "*"
 pytest-cov = "*"
+# reference values in tests/test_components.py and tests/test_topology.py
+healpy = ">=1.16"
+
+# --- spin != 0 transforms of HEALPixSHT (extra `sht` in pyproject.toml) ------
+[feature.sht.pypi-dependencies]
+quaternionic = "*"
+spherical = "*"
 
 [feature.docs.dependencies]
+pyyaml = "*"
 fftw = "*"
 sphinx = "*"
 pydata-sphinx-theme = "*"
@@ -89,7 +96,7 @@ isort = "*"
 
 
 [environments]
-default = ["test", "dev", "affine", "dino", "examples", "nufft"]
+default = ["test", "dev", "affine", "dino", "examples", "sht", "nufft"]
 docs = ["docs"]
 # a lighter environment when only the embeddings are needed
 dino = ["dino", "examples"]
