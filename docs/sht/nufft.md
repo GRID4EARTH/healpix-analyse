@@ -61,12 +61,16 @@ The module has several ways to compute $L$:
   missing the border).
 - {func}`healpix_analyse.nufft.period_vertices` : the exact extent from HEALPix cell vertices
   is used. The function takes in the output of {func}`healpix_geo.nested.vertices`
-  (eventually transformed with a projection). The output can be passed to the
-  `period` argument.
+  (optionally transformed with a projection). Extrema are taken over all
+  vertices, so rotating or reordering the vertices does not change which points
+  are considered. The output can be passed to the `period` argument.
 
 By default (`period="auto"`), if the `nufft` function detects that the samples
 are on a regular grid it uses the "median" method, otherwise the "area" method.
-Any user-picked values can be passed.
+The rectangular-grid check groups repeated coordinates with a tolerance relative
+to their spacing (and floating-point precision), and requires each coordinate
+pair to occur exactly once. Periods use the original coordinate values rather
+than rounded bins. Any user-picked values can be passed.
 
 **Number of modes:** frequencies above the Nyquist frequency of the sampling,
 $1 / (2 \, dx)$ for a sample spacing $dx$, are aliased. Since the HEALPix grid is

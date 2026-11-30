@@ -141,11 +141,40 @@ def get_bounds(*coordinates: npt.ArrayLike) -> list[tuple[float, float]]:
     return [(float(np.min(x)), float(np.max(x))) for x in coordinates]
 
 
+def _coordinate_groups(
+    x: np.ndarray, rtol: float = 1e-8
+) -> tuple[np.ndarray, np.ndarray]:
+    """Cluster repeated coordinates using spacing and floating-point precision.
+
+    Work relative to the smallest coordinate, without quantizing to integer
+    bins. The tolerance is relative to the median gap after excluding round-off
+    sized gaps, with a floor of four ULPs at the input coordinate magnitude.
+    Return means of the original values and a group index for each input.
+    """
+    x = np.asarray(x, dtype=np.float64).ravel()
+    if x.size == 0:
+        return x.copy(), np.empty(0, dtype=np.intp)
+    order = np.argsort(x)
+    origin = x[order[0]]
+    shifted = x[order] - origin
+    gaps = np.diff(shifted)
+    precision = 4 * abs(np.spacing(np.max(np.abs(x))))
+    significant = gaps[gaps > max(rtol * shifted[-1], precision)]
+    tolerance = max(
+        rtol * float(np.median(significant)) if significant.size else 0.0,
+        precision,
+    )
+    starts = np.r_[0, np.flatnonzero(gaps > tolerance) + 1]
+    counts = np.diff(np.r_[starts, x.size])
+    values = origin + np.add.reduceat(shifted, starts) / counts
+    groups = np.empty(x.size, dtype=np.intp)
+    groups[order] = np.repeat(np.arange(starts.size), counts)
+    return values, groups
+
+
 def _unique_float(x: np.ndarray, rtol: float = 1e-8) -> np.ndarray:
-    """Return unique float values, up to a tolerance."""
-    # See https://stackoverflow.com/a/38050528
-    as_int = np.floor(x.ravel() / rtol).astype("int")
-    return (np.unique(as_int) + 0.5) * rtol
+    """Return coordinate group means with a spacing-relative tolerance."""
+    return _coordinate_groups(x, rtol)[0]
 
 
 def _is_regular(x: np.ndarray, y: np.ndarray) -> bool:
@@ -154,10 +183,12 @@ def _is_regular(x: np.ndarray, y: np.ndarray) -> bool:
     A regular grid is rectangular, not rotated, but not necessarily uniformly
     spaced. Typically coordinates created by ``np.meshgrid(x, y)``.
     """
-    x1d = _unique_float(x)
-    y1d = _unique_float(y)
-
-    return x1d.size * y1d.size == x.size
+    x1d, ix = _coordinate_groups(x)
+    y1d, iy = _coordinate_groups(y)
+    if x1d.size * y1d.size != x.size:
+        return False
+    # A duplicate pair and a missing cell must not pass as a rectangular grid.
+    return np.unique(ix * y1d.size + iy).size == x.size
 
 
 def period_vertices(
@@ -169,7 +200,7 @@ def period_vertices(
     ----------
     x_vertices, y_vertices : array-like of float
         Coordinates of the vertices of HEALPix cells, as given by the function
-        :func:`healpix_geo.auto.vertices`, with an eventual projection applied.
+        :func:`healpix_geo.nested.vertices`, with an eventual projection applied.
         The last axis must be of size 4.
 
     Returns
@@ -177,18 +208,21 @@ def period_vertices(
     period_x, period_y : float
         Tuple of the period for both dimensions.
     """
+    x_vertices = np.asarray(x_vertices, dtype=np.float64)
+    y_vertices = np.asarray(y_vertices, dtype=np.float64)
+    if x_vertices.shape != y_vertices.shape:
+        raise ValueError("Vertices coordinates must have the same shape.")
     for x in (x_vertices, y_vertices):
         if x.ndim < 2 or x.shape[-1] != 4:
             raise ValueError(
                 "Vertices coordinates must have their last axis of size 4 "
                 f"(received shape {x.shape})."
             )
+        if x.size == 0 or not np.isfinite(x).all():
+            raise ValueError("Vertices coordinates must be non-empty and finite.")
 
-    xmin = np.min(x_vertices[..., 3])
-    xmax = np.max(x_vertices[..., 1])
-    ymin = np.min(y_vertices[..., 0])
-    ymax = np.max(y_vertices[..., 2])
-    return xmax - xmin, ymax - ymin
+    # Projection can change which vertex carries an extremum.
+    return float(np.ptp(x_vertices)), float(np.ptp(y_vertices))
 
 
 def period_area(
@@ -336,7 +370,9 @@ def nufft(
     n_frequencies: Sequence[int],
     period: Sequence[float] | Literal["auto", "median", "area"] = "auto",
     rtol: float = 1e-6,
-) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64], npt.NDArray[np.complex128]]:
+) -> tuple[
+    npt.NDArray[np.float64], npt.NDArray[np.float64], npt.NDArray[np.complex128]
+]:
     """Compute a two-dimensional non-uniform FFT.
 
     This is a thin wrapper around ``finufft.nufft2d1``. It returns

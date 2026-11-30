@@ -12,6 +12,7 @@ from healpix_analyse.nufft import (  # noqa: E402
     nufft,
     period_area,
     period_median,
+    period_vertices,
     windowing_weights_bbox,
     windowing_weights_polygon,
 )
@@ -19,7 +20,9 @@ from healpix_analyse.nufft import (  # noqa: E402
 
 def regular_grid(nx, ny, dx=1.0, dy=1.0, x0=0.0, y0=0.0):
     """Coordinates of a regular nx x ny grid, flattened like a C-ordered (ny, nx) array."""
-    yy, xx = np.meshgrid(y0 + dy * np.arange(ny), x0 + dx * np.arange(nx), indexing="ij")
+    yy, xx = np.meshgrid(
+        y0 + dy * np.arange(ny), x0 + dx * np.arange(nx), indexing="ij"
+    )
     return xx.ravel(), yy.ravel()
 
 
@@ -52,6 +55,78 @@ def test_is_regular():
 
     xx[5, 5] += 0.05
     assert not _is_regular(xx.ravel(), yy.ravel())
+
+
+@pytest.mark.parametrize("scale, offset", [(1e-9, 0), (1, 1e12), (1e6, -3e6)])
+def test_period_is_independent_of_coordinate_units_and_origin(scale, offset):
+    x, y = regular_grid(8, 6, dx=scale, dy=2 * scale, x0=offset, y0=offset)
+    data = np.random.default_rng(17).standard_normal(x.size)
+    assert _is_regular(x, y)
+    assert period_median(x) == pytest.approx(8 * scale, rel=1e-12)
+    fx, fy, f = nufft(x, y, data, n_frequencies=(8, 6), rtol=1e-12)
+    np.testing.assert_allclose(fx, np.fft.fftshift(np.fft.fftfreq(8, d=scale)))
+    np.testing.assert_allclose(fy, np.fft.fftshift(np.fft.fftfreq(6, d=2 * scale)))
+    ref = np.fft.fftshift(np.fft.fft2(data.reshape(6, 8)))
+    np.testing.assert_allclose(f, ref, atol=1e-9 * np.abs(ref).max(), rtol=0)
+
+
+@pytest.mark.parametrize("scale", [1e-9, 1.0, 1e6])
+def test_regular_grid_with_roundoff_uses_median_period(scale):
+    x, y = regular_grid(8, 6, dx=scale, dy=2 * scale)
+    # Values on either side of exact integer-bin boundaries are still one line.
+    x = x.reshape(6, 8)
+    x[::2] += 1e-12 * scale
+    x[1::2] -= 1e-12 * scale
+    x = x.ravel()
+    assert _is_regular(x, y)
+    assert period_median(x) == pytest.approx(8 * scale, rel=1e-12)
+    data = np.random.default_rng(18).standard_normal(x.size)
+    fx, fy, f = nufft(x, y, data, n_frequencies=(8, 6), rtol=1e-12)
+    np.testing.assert_allclose(fx, np.fft.fftshift(np.fft.fftfreq(8, d=scale)))
+    np.testing.assert_allclose(fy, np.fft.fftshift(np.fft.fftfreq(6, d=2 * scale)))
+    ref = np.fft.fftshift(np.fft.fft2(data.reshape(6, 8)))
+    np.testing.assert_allclose(f, ref, atol=1e-9 * np.abs(ref).max(), rtol=0)
+
+
+def test_duplicate_pair_does_not_make_a_regular_grid():
+    x, y = regular_grid(4, 3)
+    x[-1], y[-1] = x[0], y[0]
+    assert not _is_regular(x, y)
+    fx, fy, _ = nufft(x, y, np.ones(x.size), n_frequencies=(4, 3))
+    lx, ly = period_area(x.size, get_bounds(x, y))
+    np.testing.assert_allclose(fx, np.arange(-2, 2) / lx)
+    np.testing.assert_allclose(fy, np.arange(-1, 2) / ly)
+
+
+@pytest.mark.parametrize("angle", [0, 30, 60, 90, 180])
+def test_period_vertices_covers_all_projected_vertices(angle):
+    diamond = np.array([[0, -1], [1, 0], [0, 1], [-1, 0]])
+    a = np.deg2rad(angle)
+    rotation = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
+    cells = np.stack([diamond, diamond + [2, 3]]) @ rotation.T
+    x, y = cells[..., 0], cells[..., 1]
+    expected = (x.max() - x.min(), y.max() - y.min())
+    np.testing.assert_allclose(period_vertices(x, y), expected)
+    # Reordering the four corners must not change the extent.
+    np.testing.assert_allclose(period_vertices(x[..., ::-1], y[..., ::-1]), expected)
+    # The resulting periods can be passed to the transform of cell centres.
+    centres = cells.mean(axis=1)
+    nufft(*centres.T, [1, 2], n_frequencies=(4, 3), period=expected)
+
+
+@pytest.mark.parametrize("case", ["shape", "last_axis", "empty", "nan", "inf"])
+def test_period_vertices_invalid_coordinates(case):
+    x, y = np.zeros((2, 4)), np.ones((2, 4))
+    if case == "shape":
+        y = y[:1]
+    elif case == "last_axis":
+        x, y = x[:, :3], y[:, :3]
+    elif case == "empty":
+        x, y = x[:0], y[:0]
+    else:
+        x[0, 0] = np.nan if case == "nan" else np.inf
+    with pytest.raises(ValueError):
+        period_vertices(x, y)
 
 
 def test_period_median():
@@ -104,13 +179,17 @@ def test_batched_equals_unbatched():
     for k in range(3):
         _, _, single = nufft(x, y, data[k], n_frequencies=(16, 10), rtol=1e-12)
         assert single.shape == (10, 16)
-        np.testing.assert_allclose(batched[k], single, rtol=0, atol=1e-12 * np.abs(single).max())
+        np.testing.assert_allclose(
+            batched[k], single, rtol=0, atol=1e-12 * np.abs(single).max()
+        )
 
 
 def test_cosine_peaks_at_its_frequency():
     """3 cycles over 16 samples: all the power at fx = +-3/16, fy = 0."""
     x, y = regular_grid(16, 8)
-    fx, fy, f = nufft(x, y, np.cos(2 * np.pi * 3 / 16 * x), n_frequencies=(16, 8), rtol=1e-12)
+    fx, fy, f = nufft(
+        x, y, np.cos(2 * np.pi * 3 / 16 * x), n_frequencies=(16, 8), rtol=1e-12
+    )
     power = np.abs(f) ** 2
     iy, ix = np.nonzero(power > 1e-6 * power.max())
     np.testing.assert_allclose(sorted(fx[ix]), [-3 / 16, 3 / 16])
@@ -120,7 +199,9 @@ def test_cosine_peaks_at_its_frequency():
 def test_sign_convention_matches_numpy():
     """exp(+2i pi f0 x) peaks at +f0, as with numpy.fft."""
     x, y = regular_grid(16, 8)
-    fx, fy, f = nufft(x, y, np.exp(2j * np.pi * 3 / 16 * x), n_frequencies=(16, 8), rtol=1e-12)
+    fx, fy, f = nufft(
+        x, y, np.exp(2j * np.pi * 3 / 16 * x), n_frequencies=(16, 8), rtol=1e-12
+    )
     iy, ix = np.unravel_index(np.argmax(np.abs(f)), f.shape)
     assert fx[ix] == pytest.approx(3 / 16)
     assert fy[iy] == 0
@@ -198,15 +279,21 @@ def test_concave_polygon(orientation):
 def test_polygon_taper_profile():
     """Along a line crossing the left edge of a square: 0 outside, cosine taper, then 1."""
     d = np.linspace(-0.5, 1.0, 31)
-    w = windowing_weights_polygon(d, np.full_like(d, 2.0), [[0, 0], [4, 0], [4, 4], [0, 4]], length=0.5)
-    expected = np.where(d <= 0, 0.0, np.where(d < 0.5, 0.5 * (1 - np.cos(np.pi * d / 0.5)), 1.0))
+    w = windowing_weights_polygon(
+        d, np.full_like(d, 2.0), [[0, 0], [4, 0], [4, 4], [0, 4]], length=0.5
+    )
+    expected = np.where(
+        d <= 0, 0.0, np.where(d < 0.5, 0.5 * (1 - np.cos(np.pi * d / 0.5)), 1.0)
+    )
     np.testing.assert_allclose(w, expected, atol=1e-12)
 
 
 def test_closed_ring_and_integer_coordinates():
     x = np.array([0, 1, 2, 3, 4])
     y = np.array([2, 2, 2, 2, 2])
-    w = windowing_weights_polygon(x, y, [[0, 0], [4, 0], [4, 4], [0, 4], [0, 0]], length=1)
+    w = windowing_weights_polygon(
+        x, y, [[0, 0], [4, 0], [4, 4], [0, 4], [0, 0]], length=1
+    )
     np.testing.assert_allclose(w, [0, 1, 1, 1, 0])
     assert w.dtype == np.float64
 
@@ -217,7 +304,9 @@ def test_bbox_keeps_shape():
     assert w.shape == x.shape
     assert w[(x < 0) | (x > 2) | (y < 0) | (y > 1)].max() == 0
     assert windowing_weights_bbox([1.0], [0.5], [0, 0, 2, 1], length=0.2)[0] == 1
-    assert windowing_weights_bbox([0.1], [0.5], [0, 0, 2, 1], length=0.2)[0] == pytest.approx(0.5)
+    assert windowing_weights_bbox([0.1], [0.5], [0, 0, 2, 1], length=0.2)[
+        0
+    ] == pytest.approx(0.5)
 
 
 def test_rectangle_equivalent_tukey():
