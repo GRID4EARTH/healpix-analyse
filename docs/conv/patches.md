@@ -77,6 +77,8 @@ Two modes give the pixels of a patch:
   angle changes sign across the equator, so at southern centres the rotation
   goes the other way: gauge `g + 2` is `torch.rot90(..., k=3)` of gauge `g`.
   The grid matches the stencil of `HealPixConv(ellipsoid="sphere")`.
+  With `ellipsoid="WGS84"`, both are centred on the same cells and apply
+  the same metric correction to make the grid square in metres on the ellipsoid.
 
   **Orientation.** With `gauge_type="phi"`, gauge 0, the rows of a patch run
   towards the east and its columns towards the south: a patch is the
@@ -91,7 +93,7 @@ Two modes give the pixels of a patch:
   GRID4EARTH Sentinel-2 stores) the grid is square in metres on the
   ellipsoid instead of on the authalic sphere: every offset is scaled by the
   local scale factor `k` of the authalic map along the meridian and by `1/k`
-  along the parallel, a correction below 0.34 %. `centre_lonlat()` returns
+  along the parallel, a correction below 0.11 %. `centre_lonlat()` returns
   the centres in geodetic coordinates on that ellipsoid.
 
   **Pixel size.** `pixel_size=` sets the step of the grid in metres on the

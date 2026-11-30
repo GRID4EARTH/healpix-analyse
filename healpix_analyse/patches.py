@@ -44,6 +44,7 @@ from healpix_analyse.convol import (
     _build_rotation_matrices,
     _get_interp_weights,
     _significant,
+    _stretch_to_ellipsoid,
 )
 from healpix_analyse._ellipsoid import (
     authalic_radius,
@@ -93,40 +94,6 @@ def _patch_grid(N: int, nside: int, step: Optional[float] = None) -> np.ndarray:
     return np.stack([np.sin(dtheta) * np.cos(dphi),
                      np.sin(dtheta) * np.sin(dphi),
                      np.cos(dtheta)], axis=-1)
-
-
-def _stretch_to_ellipsoid(rot, th, ph, k, G, P):
-    """Map a grid that is isotropic on the ground onto the authalic sphere.
-
-    ``rot`` [M*G*P, 3] are the grid points rotated to the centres (colatitude
-    ``th``, longitude ``ph`` on the authalic sphere); ``k`` [M] is the scale
-    of :func:`~healpix_analyse._ellipsoid.authalic_scale`.  Every offset from
-    the centre (azimuthal equidistant) is multiplied by ``k`` along the
-    meridian and divided by ``k`` along the parallel, so that the patch keeps
-    its shape on the ellipsoid.  Modified in place and returned.
-    """
-    M = th.shape[0]
-    v = rot.view(M, G * P, 3)
-    th_t = torch.as_tensor(th, dtype=v.dtype)[:, None]
-    ph_t = torch.as_tensor(ph, dtype=v.dtype)[:, None]
-    ct, st, cp, sp = th_t.cos(), th_t.sin(), ph_t.cos(), ph_t.sin()
-    n = torch.stack([st * cp, st * sp, ct], -1)                    # [M, 1, 3]
-    e_s = torch.stack([ct * cp, ct * sp, -st], -1)                 # south
-    e_e = torch.stack([-sp, cp, torch.zeros_like(st)], -1)         # east
-    t_s = (v * e_s).sum(-1)
-    t_e = (v * e_e).sum(-1)
-    up = (v * n).sum(-1)
-    t = torch.hypot(t_s, t_e)
-    d = torch.atan2(t, up)
-    one = torch.ones_like(t)
-    scale = torch.where(t > 0, d / torch.where(t > 0, t, one), one)
-    kk = torch.as_tensor(k, dtype=v.dtype)[:, None]
-    o_s, o_e = t_s * scale * kk, t_e * scale / kk
-    r = torch.hypot(o_s, o_e)
-    sinc = torch.where(r > 0, r.sin() / torch.where(r > 0, r, one), one)
-    v.copy_(r.cos()[..., None] * n
-            + sinc[..., None] * (o_s[..., None] * e_s + o_e[..., None] * e_e))
-    return rot
 
 
 def _lonlat_to_vec(lon_deg, lat_deg):
@@ -275,6 +242,8 @@ class HealPixPatches(nn.Module):
         rotated by the gauge and sampled by bilinear interpolation, exactly
         like a :class:`~healpix_analyse.convol.HealPixConv` kernel with
         ``ellipsoid="sphere"``, with the spacing of one cell of level ``L``.
+        With WGS84, both use the same cell centres and make the grid square
+        in metres on the ellipsoid (offsets change by at most 0.11 %).
         With ``gauge_type="phi"``, gauge 0, row ``a`` of the patch runs
         towards the east and column ``b`` towards the south: the patch is
         the **transpose** of a north-up map (a mirror image, not a

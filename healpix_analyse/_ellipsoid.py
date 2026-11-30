@@ -66,8 +66,8 @@ def authalic_scale(lat_geodetic_deg, ellipsoid):
 
         k = N(phi) cos(phi) / (R_a cos(beta)),
 
-    ``N`` the prime-vertical radius of curvature.  ``k`` is 1 on a sphere and
-    stays within 0.34 % of 1 on WGS84 (1.0011 at the equator).  Returns an
+    ``N`` the prime-vertical radius of curvature.  ``k`` is 1 on a sphere; on
+    WGS84 it runs from 1 at the poles to 1.0011 at the equator.  Returns an
     array of the shape of ``lat_geodetic_deg``.
     """
     phi = np.radians(np.asarray(lat_geodetic_deg, dtype=np.float64))
@@ -84,13 +84,15 @@ def authalic_scale(lat_geodetic_deg, ellipsoid):
                               - np.log((1 - e * s) / (1 + e * s)) / (2 * e))
     qp = q(1.0)
     r_a = a * np.sqrt(qp / 2.0)
+    # At the poles both cosines vanish and cos(beta), from 1 - sin(beta)**2,
+    # loses all its digits: k is taken at 89.99 degrees there, where it is
+    # within 1e-8 of its polar limit.
+    lim = np.radians(89.99)
+    phi = np.clip(phi, -lim, lim)
     sinb = np.clip(q(np.sin(phi)) / qp, -1.0, 1.0)
-    cosb = np.sqrt(1.0 - sinb * sinb)
+    cosb = np.sqrt((1.0 - sinb) * (1.0 + sinb))
     n_rad = a / np.sqrt(1.0 - e2 * np.sin(phi) ** 2)
-    with np.errstate(invalid="ignore", divide="ignore"):
-        k = n_rad * np.cos(phi) / (r_a * cosb)
-    # at the poles both cosines vanish: the limit is the polar value
-    return np.where(cosb > 1e-12, k, 1.0)
+    return n_rad * np.cos(phi) / (r_a * cosb)
 
 
 def authalic_radius(ellipsoid):
