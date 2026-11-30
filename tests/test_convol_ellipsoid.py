@@ -131,3 +131,19 @@ def test_stretch_scales_meridian_by_k_and_parallel_by_inverse():
         # squared distance: k^2 along the meridian, 1/k^2 along the parallel
         expect = d0**2 * (k**2 * s0**2 + (1 - s0**2) / k**2)
         torch.testing.assert_close(d1**2, expect, rtol=1e-9, atol=0)
+
+
+@pytest.mark.parametrize("level", [12, 20])
+@pytest.mark.parametrize("lat", [-89.9, -48.0, 0.0, 48.0, 89.9])
+def test_wgs84_centre_tap_at_fine_levels_in_both_hemispheres(level, lat):
+    """The centre stays on its cell at metre scales, including polar regions."""
+    ids = _block(level, 2.0, lat, 16)
+    ids = ids[np.random.default_rng(42).permutation(ids.size)]
+    conv = HealPixConv(
+        level, 1, 1, kernel_sz=3, cell_ids=ids, ellipsoid="WGS84",
+        n_gauges=2, gauge_type="projected_ref", device="cpu",
+        dtype=torch.float64, cache_dir=None,
+    )
+    pos, weight = _centre_tap(conv)
+    assert torch.equal(pos, torch.arange(ids.size).expand_as(pos))
+    assert float(weight.min()) > 1 - 1e-6
