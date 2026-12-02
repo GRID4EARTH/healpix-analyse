@@ -53,24 +53,15 @@ def _find_vertex_only_pair(level=3):
     )
 
     for index, cell in enumerate(cells):
-        edge_set = set(
-            int(value)
-            for value in edge[index]
-            if value >= 0
-        )
+        edge_set = set(int(value) for value in edge[index] if value >= 0)
 
         for candidate in full[index]:
             candidate = int(candidate)
 
-            if (
-                candidate >= 0
-                and candidate not in edge_set
-            ):
+            if candidate >= 0 and candidate not in edge_set:
                 return int(cell), candidate
 
-    raise AssertionError(
-        "could not find a vertex-only pair"
-    )
+    raise AssertionError("could not find a vertex-only pair")
 
 
 def _find_edge_chain(length=3, level=3):
@@ -107,9 +98,7 @@ def _find_edge_chain(length=3, level=3):
             break
 
         if candidate is None:
-            raise AssertionError(
-                "could not construct edge chain"
-            )
+            raise AssertionError("could not construct edge chain")
 
         previous = current
         current = candidate
@@ -140,31 +129,21 @@ def _find_base_pixel_crossing_edge_pair(
     for index, cell in enumerate(cells):
         cell_id = int(cell)
 
-        base_pixel = (
-            cell_id
-            // cells_per_base_pixel
-        )
+        base_pixel = cell_id // cells_per_base_pixel
 
         for neighbour in neighbours[index]:
             neighbour_id = int(neighbour)
 
-            neighbour_base_pixel = (
-                neighbour_id
-                // cells_per_base_pixel
-            )
+            neighbour_base_pixel = neighbour_id // cells_per_base_pixel
 
-            if (
-                neighbour_base_pixel
-                != base_pixel
-            ):
+            if neighbour_base_pixel != base_pixel:
                 return (
                     cell_id,
                     neighbour_id,
                 )
 
     raise AssertionError(
-        "could not find an edge neighbour "
-        "crossing a HEALPix base-pixel boundary"
+        "could not find an edge neighbour " "crossing a HEALPix base-pixel boundary"
     )
 
 
@@ -189,15 +168,9 @@ def _find_polar_edge_pair(
     )
 
     # Pick the cell centre with the largest absolute latitude.
-    index = int(
-        np.argmax(
-            np.abs(lat)
-        )
-    )
+    index = int(np.argmax(np.abs(lat)))
 
-    cell = int(
-        cells[index]
-    )
+    cell = int(cells[index])
 
     neighbours = nested_neighbours(
         np.array(
@@ -208,9 +181,7 @@ def _find_polar_edge_pair(
         connectivity="edge",
     )[0]
 
-    neighbour = int(
-        neighbours[0]
-    )
+    neighbour = int(neighbours[0])
 
     return (
         cell,
@@ -240,33 +211,22 @@ def _find_longitude_wrap_edge_pair(
     )
 
     neighbours = nested_neighbours(
-        cells.astype(
-            np.uint64
-        ),
+        cells.astype(np.uint64),
         level,
         connectivity="edge",
     )
 
     for index, cell in enumerate(cells):
-        cell_lon = float(
-            lon[index]
-        )
+        cell_lon = float(lon[index])
 
         for neighbour in neighbours[index]:
-            neighbour_id = int(
-                neighbour
-            )
+            neighbour_id = int(neighbour)
 
-            neighbour_lon = float(
-                lon[neighbour_id]
-            )
+            neighbour_lon = float(lon[neighbour_id])
 
             # A large numeric longitude difference indicates that the
             # topological edge crosses the 0/360-degree coordinate seam.
-            if abs(
-                cell_lon
-                - neighbour_lon
-            ) > 180.0:
+            if abs(cell_lon - neighbour_lon) > 180.0:
                 return (
                     int(cell),
                     neighbour_id,
@@ -274,10 +234,7 @@ def _find_longitude_wrap_edge_pair(
                     neighbour_lon,
                 )
 
-    raise AssertionError(
-        "could not find an edge neighbour "
-        "crossing the longitude seam"
-    )
+    raise AssertionError("could not find an edge neighbour " "crossing the longitude seam")
 
 
 def _find_complete_immediate_neighbourhood(
@@ -303,20 +260,13 @@ def _find_complete_immediate_neighbourhood(
         neighbours,
         strict=True,
     ):
-        if np.all(
-            row >= 0
-        ):
+        if np.all(row >= 0):
             return (
                 int(cell),
-                row.astype(
-                    np.uint64
-                ),
+                row.astype(np.uint64),
             )
 
-    raise AssertionError(
-        "could not find a HEALPix cell "
-        "with eight immediate neighbours"
-    )
+    raise AssertionError("could not find a HEALPix cell " "with eight immediate neighbours")
 
 
 def test_single_active_cell():
@@ -332,12 +282,10 @@ def test_single_active_cell():
         dtype=bool,
     )
 
-    labels, n_components = (
-        connected_components(
-            mask,
-            cell_ids,
-            level,
-        )
+    labels, n_components = connected_components(
+        mask,
+        cell_ids,
+        level,
     )
 
     np.testing.assert_array_equal(
@@ -349,18 +297,16 @@ def test_single_active_cell():
 
 
 def test_single_inactive_cell():
-    labels, n_components = (
-        connected_components(
-            np.array(
-                [False],
-                dtype=bool,
-            ),
-            np.array(
-                [0],
-                dtype=np.uint64,
-            ),
-            3,
-        )
+    labels, n_components = connected_components(
+        np.array(
+            [False],
+            dtype=bool,
+        ),
+        np.array(
+            [0],
+            dtype=np.uint64,
+        ),
+        3,
     )
 
     np.testing.assert_array_equal(
@@ -373,23 +319,19 @@ def test_single_inactive_cell():
 
 def test_two_edge_neighbours_are_connected():
     level = 3
-    first, second = _find_edge_pair(
-        level
-    )
+    first, second = _find_edge_pair(level)
 
-    labels, n_components = (
-        connected_components(
-            np.array(
-                [True, True],
-                dtype=bool,
-            ),
-            np.array(
-                [first, second],
-                dtype=np.uint64,
-            ),
-            level,
-            connectivity="edge",
-        )
+    labels, n_components = connected_components(
+        np.array(
+            [True, True],
+            dtype=bool,
+        ),
+        np.array(
+            [first, second],
+            dtype=np.uint64,
+        ),
+        level,
+        connectivity="edge",
     )
 
     np.testing.assert_array_equal(
@@ -403,25 +345,19 @@ def test_two_edge_neighbours_are_connected():
 def test_vertex_only_pair_is_disconnected_with_edge_connectivity():
     level = 3
 
-    first, second = (
-        _find_vertex_only_pair(
-            level
-        )
-    )
+    first, second = _find_vertex_only_pair(level)
 
-    labels, n_components = (
-        connected_components(
-            np.array(
-                [True, True],
-                dtype=bool,
-            ),
-            np.array(
-                [first, second],
-                dtype=np.uint64,
-            ),
-            level,
-            connectivity="edge",
-        )
+    labels, n_components = connected_components(
+        np.array(
+            [True, True],
+            dtype=bool,
+        ),
+        np.array(
+            [first, second],
+            dtype=np.uint64,
+        ),
+        level,
+        connectivity="edge",
     )
 
     np.testing.assert_array_equal(
@@ -435,25 +371,19 @@ def test_vertex_only_pair_is_disconnected_with_edge_connectivity():
 def test_vertex_only_pair_is_connected_with_edge_or_vertex():
     level = 3
 
-    first, second = (
-        _find_vertex_only_pair(
-            level
-        )
-    )
+    first, second = _find_vertex_only_pair(level)
 
-    labels, n_components = (
-        connected_components(
-            np.array(
-                [True, True],
-                dtype=bool,
-            ),
-            np.array(
-                [first, second],
-                dtype=np.uint64,
-            ),
-            level,
-            connectivity="edge_or_vertex",
-        )
+    labels, n_components = connected_components(
+        np.array(
+            [True, True],
+            dtype=bool,
+        ),
+        np.array(
+            [first, second],
+            dtype=np.uint64,
+        ),
+        level,
+        connectivity="edge_or_vertex",
     )
 
     np.testing.assert_array_equal(
@@ -471,19 +401,17 @@ def test_inactive_cell_breaks_component():
         level=level,
     )
 
-    labels, n_components = (
-        connected_components(
-            np.array(
-                [True, False, True],
-                dtype=bool,
-            ),
-            np.array(
-                chain,
-                dtype=np.uint64,
-            ),
-            level,
-            connectivity="edge",
-        )
+    labels, n_components = connected_components(
+        np.array(
+            [True, False, True],
+            dtype=bool,
+        ),
+        np.array(
+            chain,
+            dtype=np.uint64,
+        ),
+        level,
+        connectivity="edge",
     )
 
     np.testing.assert_array_equal(
@@ -516,14 +444,12 @@ def test_domain_breaks_connectivity():
         dtype=np.uint64,
     )
 
-    labels, n_components = (
-        connected_components(
-            mask,
-            cell_ids,
-            level,
-            connectivity="edge",
-            domain=domain,
-        )
+    labels, n_components = connected_components(
+        mask,
+        cell_ids,
+        level,
+        connectivity="edge",
+        domain=domain,
     )
 
     np.testing.assert_array_equal(
@@ -559,13 +485,11 @@ def test_domain_output_follows_domain_order():
         dtype=np.uint64,
     )
 
-    labels, n_components = (
-        connected_components(
-            mask,
-            cell_ids,
-            level,
-            domain=domain,
-        )
+    labels, n_components = connected_components(
+        mask,
+        cell_ids,
+        level,
+        domain=domain,
     )
 
     # Both active, disconnected, and component numbering follows exact
@@ -581,27 +505,21 @@ def test_domain_output_follows_domain_order():
 def test_deterministic_component_numbering_follows_input_order():
     level = 3
 
-    first, second = (
-        _find_vertex_only_pair(
-            level
-        )
-    )
+    first, second = _find_vertex_only_pair(level)
 
     cell_ids = np.array(
         [second, first],
         dtype=np.uint64,
     )
 
-    labels, n_components = (
-        connected_components(
-            np.array(
-                [True, True],
-                dtype=bool,
-            ),
-            cell_ids,
-            level,
-            connectivity="edge",
-        )
+    labels, n_components = connected_components(
+        np.array(
+            [True, True],
+            dtype=bool,
+        ),
+        cell_ids,
+        level,
+        connectivity="edge",
     )
 
     np.testing.assert_array_equal(
@@ -618,9 +536,7 @@ def test_component_size():
         dtype=np.int64,
     )
 
-    sizes = component_size(
-        labels
-    )
+    sizes = component_size(labels)
 
     np.testing.assert_array_equal(
         sizes,
@@ -661,10 +577,7 @@ def test_equal_area(level):
     npix = 12 * (2**level) ** 2
 
     # Reconstruct the same ellipsoid surface area from every level.
-    total_area = (
-        cell_area
-        * npix
-    )
+    total_area = cell_area * npix
 
     level_zero_total = (
         healpix_cell_area(
@@ -749,18 +662,15 @@ def test_remove_small_components_by_cell_count():
             ),
             level,
             connectivity="edge",
-        ).ravel().tolist()
+        )
+        .ravel()
+        .tolist()
     )
 
     npix = 12 * (2**level) ** 2
 
     isolated = next(
-        cell
-        for cell in range(npix)
-        if (
-            cell not in (first, second)
-            and cell not in edge_set
-        )
+        cell for cell in range(npix) if (cell not in (first, second) and cell not in edge_set)
     )
 
     cell_ids = np.array(
@@ -797,9 +707,7 @@ def test_remove_small_components_by_cell_count():
 def test_remove_small_components_by_area():
     level = 8
 
-    first, second = _find_edge_pair(
-        level
-    )
+    first, second = _find_edge_pair(level)
 
     npix = 12 * (2**level) ** 2
 
@@ -811,16 +719,13 @@ def test_remove_small_components_by_area():
             ),
             level,
             connectivity="edge",
-        ).ravel().tolist()
+        )
+        .ravel()
+        .tolist()
     )
 
     isolated = next(
-        cell
-        for cell in range(npix)
-        if (
-            cell not in (first, second)
-            and cell not in neighbours
-        )
+        cell for cell in range(npix) if (cell not in (first, second) and cell not in neighbours)
     )
 
     cell_ids = np.array(
@@ -1024,18 +929,16 @@ def test_invalid_connectivity(connectivity):
 
 
 def test_empty_input():
-    labels, n_components = (
-        connected_components(
-            np.array(
-                [],
-                dtype=bool,
-            ),
-            np.array(
-                [],
-                dtype=np.uint64,
-            ),
-            3,
-        )
+    labels, n_components = connected_components(
+        np.array(
+            [],
+            dtype=bool,
+        ),
+        np.array(
+            [],
+            dtype=np.uint64,
+        ),
+        3,
     )
 
     assert labels.shape == (0,)
@@ -1043,18 +946,16 @@ def test_empty_input():
 
 
 def test_all_background():
-    labels, n_components = (
-        connected_components(
-            np.array(
-                [False, False, False],
-                dtype=bool,
-            ),
-            np.array(
-                [0, 1, 2],
-                dtype=np.uint64,
-            ),
-            3,
-        )
+    labels, n_components = connected_components(
+        np.array(
+            [False, False, False],
+            dtype=bool,
+        ),
+        np.array(
+            [0, 1, 2],
+            dtype=np.uint64,
+        ),
+        3,
     )
 
     np.testing.assert_array_equal(
@@ -1092,15 +993,11 @@ def test_threshold_zero_does_not_turn_background_on():
 
 
 def test_torch_mask_returns_torch_labels():
-    torch = pytest.importorskip(
-        "torch"
-    )
+    torch = pytest.importorskip("torch")
 
     level = 3
 
-    first, second = _find_edge_pair(
-        level
-    )
+    first, second = _find_edge_pair(level)
 
     mask = torch.tensor(
         [True, True],
@@ -1112,12 +1009,10 @@ def test_torch_mask_returns_torch_labels():
         dtype=torch.int64,
     )
 
-    labels, n_components = (
-        connected_components(
-            mask,
-            cell_ids,
-            level,
-        )
+    labels, n_components = connected_components(
+        mask,
+        cell_ids,
+        level,
     )
 
     assert isinstance(
@@ -1140,18 +1035,14 @@ def test_torch_mask_returns_torch_labels():
 
 
 def test_torch_component_size():
-    torch = pytest.importorskip(
-        "torch"
-    )
+    torch = pytest.importorskip("torch")
 
     labels = torch.tensor(
         [1, 1, 0, 2, 2, 2],
         dtype=torch.int64,
     )
 
-    sizes = component_size(
-        labels
-    )
+    sizes = component_size(labels)
 
     assert isinstance(
         sizes,
@@ -1168,9 +1059,7 @@ def test_torch_component_size():
 
 
 def test_torch_component_area():
-    torch = pytest.importorskip(
-        "torch"
-    )
+    torch = pytest.importorskip("torch")
 
     level = 8
 
@@ -1213,14 +1102,10 @@ def test_torch_component_area():
 
 
 def test_torch_remove_small_components():
-    torch = pytest.importorskip(
-        "torch"
-    )
+    torch = pytest.importorskip("torch")
 
     level = 3
-    first, second = _find_edge_pair(
-        level
-    )
+    first, second = _find_edge_pair(level)
 
     mask = torch.tensor(
         [True, True],
@@ -1255,6 +1140,7 @@ def test_torch_remove_small_components():
         ),
     )
 
+
 # ---------------------------------------------------------------------------
 # Real HEALPix topology integration tests
 # ---------------------------------------------------------------------------
@@ -1265,37 +1151,23 @@ def test_component_crosses_base_pixel_boundary():
 
     level = 3
 
-    first, second = (
-        _find_base_pixel_crossing_edge_pair(
-            level
-        )
-    )
+    first, second = _find_base_pixel_crossing_edge_pair(level)
 
-    cells_per_base_pixel = (
-        4**level
-    )
+    cells_per_base_pixel = 4**level
 
-    assert (
-        first
-        // cells_per_base_pixel
-    ) != (
-        second
-        // cells_per_base_pixel
-    )
+    assert (first // cells_per_base_pixel) != (second // cells_per_base_pixel)
 
-    labels, n_components = (
-        connected_components(
-            np.array(
-                [True, True],
-                dtype=bool,
-            ),
-            np.array(
-                [first, second],
-                dtype=np.uint64,
-            ),
-            level,
-            connectivity="edge",
-        )
+    labels, n_components = connected_components(
+        np.array(
+            [True, True],
+            dtype=bool,
+        ),
+        np.array(
+            [first, second],
+            dtype=np.uint64,
+        ),
+        level,
+        connectivity="edge",
     )
 
     np.testing.assert_array_equal(
@@ -1314,28 +1186,22 @@ def test_component_in_polar_region():
 
     level = 3
 
-    first, second, latitude = (
-        _find_polar_edge_pair(
-            level
-        )
-    )
+    first, second, latitude = _find_polar_edge_pair(level)
 
     # Ensure this really exercises a high-latitude HEALPix region.
     assert abs(latitude) > 60.0
 
-    labels, n_components = (
-        connected_components(
-            np.array(
-                [True, True],
-                dtype=bool,
-            ),
-            np.array(
-                [first, second],
-                dtype=np.uint64,
-            ),
-            level,
-            connectivity="edge",
-        )
+    labels, n_components = connected_components(
+        np.array(
+            [True, True],
+            dtype=bool,
+        ),
+        np.array(
+            [first, second],
+            dtype=np.uint64,
+        ),
+        level,
+        connectivity="edge",
     )
 
     np.testing.assert_array_equal(
@@ -1359,29 +1225,22 @@ def test_component_crosses_longitude_wrap():
         second,
         longitude_first,
         longitude_second,
-    ) = _find_longitude_wrap_edge_pair(
-        level
-    )
+    ) = _find_longitude_wrap_edge_pair(level)
 
     # Confirm that this pair crosses the numeric longitude seam.
-    assert abs(
-        longitude_first
-        - longitude_second
-    ) > 180.0
+    assert abs(longitude_first - longitude_second) > 180.0
 
-    labels, n_components = (
-        connected_components(
-            np.array(
-                [True, True],
-                dtype=bool,
-            ),
-            np.array(
-                [first, second],
-                dtype=np.uint64,
-            ),
-            level,
-            connectivity="edge",
-        )
+    labels, n_components = connected_components(
+        np.array(
+            [True, True],
+            dtype=bool,
+        ),
+        np.array(
+            [first, second],
+            dtype=np.uint64,
+        ),
+        level,
+        connectivity="edge",
     )
 
     np.testing.assert_array_equal(
@@ -1400,11 +1259,7 @@ def test_component_can_surround_background_hole():
 
     level = 3
 
-    center, ring = (
-        _find_complete_immediate_neighbourhood(
-            level
-        )
-    )
+    center, ring = _find_complete_immediate_neighbourhood(level)
 
     cell_ids = np.concatenate(
         [
@@ -1430,22 +1285,18 @@ def test_component_can_surround_background_hole():
         ]
     )
 
-    labels, n_components = (
-        connected_components(
-            mask,
-            cell_ids,
-            level,
-            connectivity="edge_or_vertex",
-        )
+    labels, n_components = connected_components(
+        mask,
+        cell_ids,
+        level,
+        connectivity="edge_or_vertex",
     )
 
     # The central hole remains background.
     assert labels[0] == 0
 
     # The surrounding cells form one connected component.
-    assert np.all(
-        labels[1:] == 1
-    )
+    assert np.all(labels[1:] == 1)
 
     assert n_components == 1
 
@@ -1477,14 +1328,12 @@ def test_component_touching_domain_boundary_is_retained():
         dtype=np.uint64,
     )
 
-    labels, n_components = (
-        connected_components(
-            mask,
-            cell_ids,
-            level,
-            connectivity="edge",
-            domain=domain,
-        )
+    labels, n_components = connected_components(
+        mask,
+        cell_ids,
+        level,
+        connectivity="edge",
+        domain=domain,
     )
 
     np.testing.assert_array_equal(
@@ -1496,6 +1345,8 @@ def test_component_touching_domain_boundary_is_retained():
     )
 
     assert n_components == 1
+
+
 @pytest.mark.parametrize(
     "level",
     [
@@ -1512,23 +1363,19 @@ def test_connected_components_multiple_refinement_levels(
 ):
     """Edge connectivity must be stable across HEALPix refinements."""
 
-    first, second = _find_edge_pair(
-        level
-    )
+    first, second = _find_edge_pair(level)
 
-    labels, n_components = (
-        connected_components(
-            np.array(
-                [True, True],
-                dtype=bool,
-            ),
-            np.array(
-                [first, second],
-                dtype=np.uint64,
-            ),
-            level,
-            connectivity="edge",
-        )
+    labels, n_components = connected_components(
+        np.array(
+            [True, True],
+            dtype=bool,
+        ),
+        np.array(
+            [first, second],
+            dtype=np.uint64,
+        ),
+        level,
+        connectivity="edge",
     )
 
     np.testing.assert_array_equal(
@@ -1541,6 +1388,7 @@ def test_connected_components_multiple_refinement_levels(
 
     assert n_components == 1
 
+
 def test_wgs84_total_surface_area_matches_reference_ellipsoid():
     """Validate cell area against the defining WGS84 ellipsoid constants."""
 
@@ -1548,58 +1396,25 @@ def test_wgs84_total_surface_area_matches_reference_ellipsoid():
     semi_major = 6_378_137.0
     inverse_flattening = 298.257223563
 
-    flattening = (
-        1.0
-        / inverse_flattening
-    )
+    flattening = 1.0 / inverse_flattening
 
-    semi_minor = (
-        semi_major
-        * (1.0 - flattening)
-    )
+    semi_minor = semi_major * (1.0 - flattening)
 
-    eccentricity_squared = (
-        1.0
-        - (
-            semi_minor
-            * semi_minor
-        )
-        / (
-            semi_major
-            * semi_major
-        )
-    )
+    eccentricity_squared = 1.0 - (semi_minor * semi_minor) / (semi_major * semi_major)
 
-    eccentricity = math.sqrt(
-        eccentricity_squared
-    )
+    eccentricity = math.sqrt(eccentricity_squared)
 
     expected_surface_area = (
         2.0
         * math.pi
         * semi_major
         * semi_major
-        * (
-            1.0
-            + (
-                (
-                    1.0
-                    - eccentricity_squared
-                )
-                / eccentricity
-            )
-            * math.atanh(
-                eccentricity
-            )
-        )
+        * (1.0 + ((1.0 - eccentricity_squared) / eccentricity) * math.atanh(eccentricity))
     )
 
-    actual_surface_area = (
-        12.0
-        * healpix_cell_area(
-            0,
-            ellipsoid="WGS84",
-        )
+    actual_surface_area = 12.0 * healpix_cell_area(
+        0,
+        ellipsoid="WGS84",
     )
 
     assert actual_surface_area == pytest.approx(
@@ -1607,14 +1422,13 @@ def test_wgs84_total_surface_area_matches_reference_ellipsoid():
         rel=1e-12,
     )
 
+
 def test_min_cells_threshold_is_inclusive():
     """A component exactly equal to min_cells must be retained."""
 
     level = 3
 
-    first, second = _find_edge_pair(
-        level
-    )
+    first, second = _find_edge_pair(level)
 
     cleaned = remove_small_components(
         np.array(
@@ -1644,16 +1458,11 @@ def test_min_area_threshold_is_inclusive():
 
     level = 8
 
-    first, second = _find_edge_pair(
-        level
-    )
+    first, second = _find_edge_pair(level)
 
-    threshold = (
-        2.0
-        * healpix_cell_area(
-            level,
-            ellipsoid="WGS84",
-        )
+    threshold = 2.0 * healpix_cell_area(
+        level,
+        ellipsoid="WGS84",
     )
 
     cleaned = remove_small_components(
@@ -1679,15 +1488,14 @@ def test_min_area_threshold_is_inclusive():
         ),
     )
 
+
 # ---------------------------------------------------------------------------
 # Additional validation
 # ---------------------------------------------------------------------------
 
 
 def test_component_size_rejects_negative_labels():
-    with pytest.raises(
-        ValueError
-    ):
+    with pytest.raises(ValueError):
         component_size(
             np.array(
                 [0, 1, -1],
@@ -1697,9 +1505,7 @@ def test_component_size_rejects_negative_labels():
 
 
 def test_component_size_rejects_float_labels():
-    with pytest.raises(
-        TypeError
-    ):
+    with pytest.raises(TypeError):
         component_size(
             np.array(
                 [0.0, 1.0],
@@ -1709,9 +1515,7 @@ def test_component_size_rejects_float_labels():
 
 
 def test_component_size_rejects_multidimensional_labels():
-    with pytest.raises(
-        ValueError
-    ):
+    with pytest.raises(ValueError):
         component_size(
             np.array(
                 [[0, 1]],
@@ -1730,9 +1534,7 @@ def test_component_size_rejects_multidimensional_labels():
 def test_component_area_rejects_invalid_refinement_level(
     level,
 ):
-    with pytest.raises(
-        ValueError
-    ):
+    with pytest.raises(ValueError):
         component_area(
             np.array(
                 [0, 1],
@@ -1743,9 +1545,7 @@ def test_component_area_rejects_invalid_refinement_level(
 
 
 def test_healpix_cell_area_rejects_unknown_ellipsoid():
-    with pytest.raises(
-        ValueError
-    ):
+    with pytest.raises(ValueError):
         healpix_cell_area(
             3,
             ellipsoid="NOT_AN_ELLIPSOID",
@@ -1763,9 +1563,7 @@ def test_healpix_cell_area_rejects_unknown_ellipsoid():
 def test_remove_small_components_rejects_invalid_min_cells(
     min_cells,
 ):
-    with pytest.raises(
-        (TypeError, ValueError)
-    ):
+    with pytest.raises((TypeError, ValueError)):
         remove_small_components(
             np.array(
                 [True],
@@ -1792,9 +1590,7 @@ def test_remove_small_components_rejects_invalid_min_cells(
 def test_remove_small_components_rejects_invalid_min_area(
     min_area_m2,
 ):
-    with pytest.raises(
-        (TypeError, ValueError)
-    ):
+    with pytest.raises((TypeError, ValueError)):
         remove_small_components(
             np.array(
                 [True],
@@ -1807,6 +1603,7 @@ def test_remove_small_components_rejects_invalid_min_area(
             3,
             min_area_m2=min_area_m2,
         )
+
 
 # ---------------------------------------------------------------------------
 # Torch device round-trip
@@ -1821,9 +1618,7 @@ def test_cuda_connected_components_round_trip():
     import torch
 
     level = 3
-    first, second = _find_edge_pair(
-        level
-    )
+    first, second = _find_edge_pair(level)
 
     mask = torch.tensor(
         [True, True],
@@ -1837,13 +1632,11 @@ def test_cuda_connected_components_round_trip():
         device="cuda",
     )
 
-    labels, n_components = (
-        connected_components(
-            mask,
-            cell_ids,
-            level,
-            connectivity="edge",
-        )
+    labels, n_components = connected_components(
+        mask,
+        cell_ids,
+        level,
+        connectivity="edge",
     )
 
     assert labels.device.type == "cuda"
@@ -1867,9 +1660,7 @@ def test_mps_connected_components_round_trip():
     import torch
 
     level = 3
-    first, second = _find_edge_pair(
-        level
-    )
+    first, second = _find_edge_pair(level)
 
     mask = torch.tensor(
         [True, True],
@@ -1883,13 +1674,11 @@ def test_mps_connected_components_round_trip():
         device="mps",
     )
 
-    labels, n_components = (
-        connected_components(
-            mask,
-            cell_ids,
-            level,
-            connectivity="edge",
-        )
+    labels, n_components = connected_components(
+        mask,
+        cell_ids,
+        level,
+        connectivity="edge",
     )
 
     assert labels.device.type == "mps"
@@ -1903,5 +1692,3 @@ def test_mps_connected_components_round_trip():
     )
 
     assert n_components == 1
-
-

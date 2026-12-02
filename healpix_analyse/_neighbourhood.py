@@ -163,9 +163,7 @@ def _wgs84_ecef(
     """Convert WGS84 geodetic coordinates to ECEF metres."""
     longitude = np.deg2rad(longitude_deg)
     latitude = np.deg2rad(latitude_deg)
-    eccentricity_squared = _WGS84_FLATTENING * (
-        2.0 - _WGS84_FLATTENING
-    )
+    eccentricity_squared = _WGS84_FLATTENING * (2.0 - _WGS84_FLATTENING)
     sin_latitude = np.sin(latitude)
     cos_latitude = np.cos(latitude)
     prime_vertical_radius = _WGS84_SEMI_MAJOR_AXIS_M / np.sqrt(
@@ -174,9 +172,7 @@ def _wgs84_ecef(
     return (
         prime_vertical_radius * cos_latitude * np.cos(longitude),
         prime_vertical_radius * cos_latitude * np.sin(longitude),
-        prime_vertical_radius
-        * (1.0 - eccentricity_squared)
-        * sin_latitude,
+        prime_vertical_radius * (1.0 - eccentricity_squared) * sin_latitude,
     )
 
 
@@ -188,10 +184,8 @@ def validate_neighbourhood(
         "cell_center",
         "cone_coverage",
     }:
-        raise ValueError(
-            "'neighbourhood' must be either "
-            "'cell_center' or 'cone_coverage'."
-        )
+        raise ValueError("'neighbourhood' must be either " "'cell_center' or 'cone_coverage'.")
+
 
 def validate_ring(
     ring: int,
@@ -227,24 +221,18 @@ def validate_ring(
         ring,
         (bool, np.bool_),
     ):
-        raise TypeError(
-            "'ring' must be a non-negative integer."
-        )
+        raise TypeError("'ring' must be a non-negative integer.")
 
     if not isinstance(
         ring,
         (int, np.integer),
     ):
-        raise TypeError(
-            "'ring' must be a non-negative integer."
-        )
+        raise TypeError("'ring' must be a non-negative integer.")
 
     ring = int(ring)
 
     if ring < 0:
-        raise ValueError(
-            "'ring' must be greater than or equal to zero."
-        )
+        raise ValueError("'ring' must be greater than or equal to zero.")
 
     return ring
 
@@ -292,22 +280,16 @@ def build_ring_neighbourhoods(
     raw_cells = np.asarray(cells)
 
     if raw_cells.ndim != 1:
-        raise ValueError(
-            "'cells' must be a one-dimensional array."
-        )
+        raise ValueError("'cells' must be a one-dimensional array.")
 
     if raw_cells.dtype == np.bool_ or not np.issubdtype(
         raw_cells.dtype,
         np.integer,
     ):
-        raise TypeError(
-            "'cells' must contain integer HEALPix cell IDs."
-        )
+        raise TypeError("'cells' must contain integer HEALPix cell IDs.")
 
     if np.any(raw_cells < 0):
-        raise ValueError(
-            "'cells' must contain non-negative HEALPix cell IDs."
-        )
+        raise ValueError("'cells' must contain non-negative HEALPix cell IDs.")
 
     cells_array = raw_cells.astype(
         np.uint64,
@@ -337,28 +319,20 @@ def build_ring_neighbourhoods(
         strict=True,
     ):
         # healpix-geo uses -1 for missing topological positions.
-        valid = row[
-            row >= 0
-        ].astype(
+        valid = row[row >= 0].astype(
             np.uint64,
             copy=False,
         )
 
         if not include_self:
-            valid = valid[
-                valid != center
-            ]
+            valid = valid[valid != center]
 
         # The backend ordering has topological meaning, but downstream
         # geographic operators must not interpret that ordering as
         # East/North. For this generic helper we expose only cell IDs.
-        valid = np.unique(
-            valid
-        )
+        valid = np.unique(valid)
 
-        neighbourhoods.append(
-            valid
-        )
+        neighbourhoods.append(valid)
 
     return neighbourhoods
 
@@ -436,8 +410,7 @@ def relative_geometry_from_neighbours(
     ellipsoid = canonicalize_ellipsoid(ellipsoid)
     if ellipsoid != "WGS84":
         raise NotImplementedError(
-            "Relative neighbour geometry currently supports "
-            "ellipsoid='WGS84' only."
+            "Relative neighbour geometry currently supports " "ellipsoid='WGS84' only."
         )
 
     centers = np.asarray(center_ids)
@@ -454,24 +427,17 @@ def relative_geometry_from_neighbours(
         raise ValueError("'neighbour_ids' must be a two-dimensional padded array.")
     if neighbours.shape[0] != centers.size:
         raise ValueError(
-            "The first dimension of 'neighbour_ids' must match "
-            "the number of 'center_ids'."
+            "The first dimension of 'neighbour_ids' must match " "the number of 'center_ids'."
         )
     if neighbours.dtype == np.bool_ or not np.issubdtype(neighbours.dtype, np.integer):
-        raise TypeError(
-            "'neighbour_ids' must contain integer HEALPix cell IDs or -1 padding."
-        )
+        raise TypeError("'neighbour_ids' must contain integer HEALPix cell IDs or -1 padding.")
     neighbours = neighbours.astype(np.int64, copy=False)
     if np.any(neighbours < -1):
-        raise ValueError(
-            "'neighbour_ids' may contain only valid cell IDs or -1 padding."
-        )
+        raise ValueError("'neighbour_ids' may contain only valid cell IDs or -1 padding.")
 
     number_of_pixels = 12 * 4**refinement_level
     if np.any(centers >= number_of_pixels):
-        raise ValueError(
-            "'center_ids' contains cell IDs outside the requested refinement level."
-        )
+        raise ValueError("'center_ids' contains cell IDs outside the requested refinement level.")
 
     valid_mask = neighbours >= 0
     if np.any(neighbours[valid_mask] >= number_of_pixels):
@@ -585,6 +551,7 @@ def build_relative_geometry(
         ellipsoid=ellipsoid,
     )
 
+
 def build_neighbourhoods(
     cells: np.ndarray,
     radius: float,
@@ -601,10 +568,7 @@ def build_neighbourhoods(
         neighbourhood=neighbourhood,
         ellipsoid=ellipsoid,
     )
-    return [
-        flat[start:stop]
-        for start, stop in zip(offsets[:-1], offsets[1:], strict=True)
-    ]
+    return [flat[start:stop] for start, stop in zip(offsets[:-1], offsets[1:], strict=True)]
 
 
 def build_neighbourhoods_csr(
@@ -650,8 +614,7 @@ def build_neighbourhoods_csr(
 
     if ellipsoid != "WGS84":
         raise NotImplementedError(
-            "Cell-centre geodesic filtering currently supports "
-            "ellipsoid='WGS84' only."
+            "Cell-centre geodesic filtering currently supports " "ellipsoid='WGS84' only."
         )
 
     counts = np.diff(offsets)
@@ -746,9 +709,7 @@ def _cone_candidates(
     ellipsoid: str,
 ) -> np.ndarray:
     """Find candidate cells intersecting a circular neighbourhood."""
-    radius_degrees = np.rad2deg(
-        radius / _WGS84_AUTHALIC_RADIUS_M
-    )
+    radius_degrees = np.rad2deg(radius / _WGS84_AUTHALIC_RADIUS_M)
 
     # healpix-geo currently documents this positional argument as `depth`.
     # Pass refinement_level positionally to remain compatible while exposing
@@ -807,8 +768,7 @@ def _filter_by_cell_center_distance(
 
     if ellipsoid != "WGS84":
         raise NotImplementedError(
-            "Cell-centre geodesic filtering currently supports "
-            "ellipsoid='WGS84' only."
+            "Cell-centre geodesic filtering currently supports " "ellipsoid='WGS84' only."
         )
 
     lon, lat = nested.healpix_to_lonlat(
@@ -827,6 +787,7 @@ def _filter_by_cell_center_distance(
     )
 
     return candidates[distance <= radius]
+
 
 def relative_geometry_from_neighbourhoods(
     center_ids: np.ndarray,
@@ -869,8 +830,7 @@ def metric_geometry_from_neighbourhoods(
     ellipsoid = canonicalize_ellipsoid(ellipsoid)
     if ellipsoid != "WGS84":
         raise NotImplementedError(
-            "Metric neighbour geometry currently supports "
-            "ellipsoid='WGS84' only."
+            "Metric neighbour geometry currently supports " "ellipsoid='WGS84' only."
         )
 
     centers = np.asarray(center_ids, dtype=np.uint64)
@@ -900,8 +860,8 @@ def metric_geometry_from_neighbourhoods(
         refinement_level,
         ellipsoid=ellipsoid,
     )
-    center_inverse = inverse[:centers.size]
-    neighbour_inverse = inverse[centers.size:]
+    center_inverse = inverse[: centers.size]
+    neighbour_inverse = inverse[centers.size :]
 
     flat_distance_m = _wgs84_distance(
         unique_lon[center_inverse[row_indices]],
@@ -936,8 +896,7 @@ def build_metric_neighbourhood_geometry(
     ellipsoid = canonicalize_ellipsoid(ellipsoid)
     if ellipsoid != "WGS84":
         raise NotImplementedError(
-            "Metric neighbour geometry currently supports "
-            "ellipsoid='WGS84' only."
+            "Metric neighbour geometry currently supports " "ellipsoid='WGS84' only."
         )
 
     centers = np.asarray(cells, dtype=np.uint64)
@@ -994,9 +953,7 @@ def build_metric_neighbourhood_geometry(
     positions = np.searchsorted(sorted_domain, flat_candidates)
     in_domain = positions < number_of_centers
     possible = np.flatnonzero(in_domain)
-    in_domain[possible] = (
-        sorted_domain[positions[possible]] == flat_candidates[possible]
-    )
+    in_domain[possible] = sorted_domain[positions[possible]] == flat_candidates[possible]
 
     flat_candidates = flat_candidates[in_domain]
     candidate_rows = candidate_rows[in_domain]
@@ -1017,9 +974,7 @@ def build_metric_neighbourhood_geometry(
         neighbour_rows,
         minlength=number_of_centers,
     )
-    row_offsets = np.concatenate(
-        (np.zeros(1, dtype=np.int64), np.cumsum(row_counts))
-    )
+    row_offsets = np.concatenate((np.zeros(1, dtype=np.int64), np.cumsum(row_counts)))
 
     return CompactMetricNeighbourhoodGeometry(
         centers.copy(),
@@ -1052,8 +1007,7 @@ def build_outside_domain_distances(
     ellipsoid = canonicalize_ellipsoid(ellipsoid)
     if ellipsoid != "WGS84":
         raise NotImplementedError(
-            "Metric neighbour geometry currently supports "
-            "ellipsoid='WGS84' only."
+            "Metric neighbour geometry currently supports " "ellipsoid='WGS84' only."
         )
 
     centers = np.asarray(cells, dtype=np.uint64)
@@ -1111,9 +1065,7 @@ def build_outside_domain_distances(
         candidate_rows[within_radius],
         minlength=number_of_centers,
     )
-    row_offsets = np.concatenate(
-        (np.zeros(1, dtype=np.int64), np.cumsum(row_counts))
-    )
+    row_offsets = np.concatenate((np.zeros(1, dtype=np.int64), np.cumsum(row_counts)))
     return row_offsets, distance_m[within_radius]
 
 
@@ -1143,8 +1095,7 @@ def build_metric_geometry_from_vectorized_ring(
     ellipsoid = canonicalize_ellipsoid(ellipsoid)
     if ellipsoid != "WGS84":
         raise NotImplementedError(
-            "Metric neighbour geometry currently supports "
-            "ellipsoid='WGS84' only."
+            "Metric neighbour geometry currently supports " "ellipsoid='WGS84' only."
         )
     ring = validate_ring(ring)
     if not np.isfinite(radius) or radius < 0.0:
@@ -1156,9 +1107,8 @@ def build_metric_geometry_from_vectorized_ring(
         raise TypeError("'num_threads' must be a positive integer.")
     if int(num_threads) < 1:
         raise ValueError("'num_threads' must be a positive integer.")
-    if (
-        isinstance(max_candidate_pairs, (bool, np.bool_))
-        or not isinstance(max_candidate_pairs, (int, np.integer))
+    if isinstance(max_candidate_pairs, (bool, np.bool_)) or not isinstance(
+        max_candidate_pairs, (int, np.integer)
     ):
         raise TypeError("'max_candidate_pairs' must be a positive integer.")
     if int(max_candidate_pairs) < 1:
@@ -1237,10 +1187,7 @@ def build_metric_geometry_from_vectorized_ring(
         positions = np.searchsorted(sorted_domain, flat_candidates)
         in_domain = positions < number_of_centers
         possible = np.flatnonzero(in_domain)
-        in_domain[possible] = (
-            sorted_domain[positions[possible]]
-            == flat_candidates[possible]
-        )
+        in_domain[possible] = sorted_domain[positions[possible]] == flat_candidates[possible]
         candidate_rows = candidate_rows[in_domain]
         domain_positions = domain_order[positions[in_domain]]
 
@@ -1248,8 +1195,7 @@ def build_metric_geometry_from_vectorized_ring(
         delta_y = ecef_y[candidate_rows] - ecef_y[domain_positions]
         delta_z = ecef_z[candidate_rows] - ecef_z[domain_positions]
         chord_candidate = (
-            delta_x * delta_x + delta_y * delta_y + delta_z * delta_z
-            <= chord_limit_squared
+            delta_x * delta_x + delta_y * delta_y + delta_z * delta_z <= chord_limit_squared
         )
         candidate_rows = candidate_rows[chord_candidate]
         domain_positions = domain_positions[chord_candidate]
@@ -1272,15 +1218,14 @@ def build_metric_geometry_from_vectorized_ring(
         neighbour_rows,
         minlength=number_of_centers,
     )
-    row_offsets = np.concatenate(
-        (np.zeros(1, dtype=np.int64), np.cumsum(row_counts))
-    )
+    row_offsets = np.concatenate((np.zeros(1, dtype=np.int64), np.cumsum(row_counts)))
     return CompactMetricNeighbourhoodGeometry(
         centers.copy(),
         neighbour_indices.astype(index_dtype, copy=False),
         row_offsets,
         flat_distance_m,
     )
+
 
 __all__ = [
     "NeighbourhoodMethod",

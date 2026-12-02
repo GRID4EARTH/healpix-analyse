@@ -129,9 +129,7 @@ def windowing_weights_bbox(
     """
     xmin, ymin, xmax, ymax = (float(v) for v in bbox)
     if not (xmin < xmax and ymin < ymax):
-        raise ValueError(
-            "bbox must be [xmin, ymin, xmax, ymax] with xmin < xmax and ymin < ymax."
-        )
+        raise ValueError("bbox must be [xmin, ymin, xmax, ymax] with xmin < xmax and ymin < ymax.")
     vertices = np.array([[xmin, ymin], [xmax, ymin], [xmax, ymax], [xmin, ymax]])
     return windowing_weights_polygon(x, y, vertices, length=length)
 
@@ -141,9 +139,7 @@ def get_bounds(*coordinates: npt.ArrayLike) -> list[tuple[float, float]]:
     return [(float(np.min(x)), float(np.max(x))) for x in coordinates]
 
 
-def _coordinate_groups(
-    x: np.ndarray, rtol: float = 1e-8
-) -> tuple[np.ndarray, np.ndarray]:
+def _coordinate_groups(x: np.ndarray, rtol: float = 1e-8) -> tuple[np.ndarray, np.ndarray]:
     """Cluster repeated coordinates using spacing and floating-point precision.
 
     Work relative to the smallest coordinate, without quantizing to integer
@@ -191,9 +187,7 @@ def _is_regular(x: np.ndarray, y: np.ndarray) -> bool:
     return np.unique(ix * y1d.size + iy).size == x.size
 
 
-def period_vertices(
-    x_vertices: npt.NDArray, y_vertices: npt.NDArray
-) -> tuple[float, float]:
+def period_vertices(x_vertices: npt.NDArray, y_vertices: npt.NDArray) -> tuple[float, float]:
     """Return the exact period from the extent of HEALPix cells.
 
     Parameters
@@ -225,9 +219,7 @@ def period_vertices(
     return float(np.ptp(x_vertices)), float(np.ptp(y_vertices))
 
 
-def period_area(
-    n_samples: int, bounds: Sequence[tuple[float, float]]
-) -> tuple[float, float]:
+def period_area(n_samples: int, bounds: Sequence[tuple[float, float]]) -> tuple[float, float]:
     """Return a period computed from the estimated average pixel size.
 
     This estimates the average pixel size from the extent of both coordinates
@@ -370,9 +362,7 @@ def nufft(
     n_frequencies: Sequence[int],
     period: Sequence[float] | Literal["auto", "median", "area"] = "auto",
     rtol: float = 1e-6,
-) -> tuple[
-    npt.NDArray[np.float64], npt.NDArray[np.float64], npt.NDArray[np.complex128]
-]:
+) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64], npt.NDArray[np.complex128]]:
     """Compute a two-dimensional non-uniform FFT.
 
     This is a thin wrapper around ``finufft.nufft2d1``. It returns

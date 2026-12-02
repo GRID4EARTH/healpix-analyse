@@ -118,9 +118,7 @@ def test_batched_neighbourhoods_match_single_cell_queries(neighbourhood):
         for cell in cells
     ]
 
-    np.testing.assert_array_equal(
-        [row.size for row in actual], [row.size for row in expected]
-    )
+    np.testing.assert_array_equal([row.size for row in actual], [row.size for row in expected])
     np.testing.assert_array_equal(np.concatenate(actual), np.concatenate(expected))
 
 
@@ -167,8 +165,7 @@ def test_fused_metric_geometry_matches_legacy_two_pass_pipeline():
         ellipsoid="WGS84",
     )
     legacy_neighbourhoods = [
-        neighbours[np.isin(neighbours, domain)]
-        for neighbours in neighbourhoods
+        neighbours[np.isin(neighbours, domain)] for neighbours in neighbourhoods
     ]
     legacy = metric_geometry_from_neighbourhoods(
         domain,
@@ -183,9 +180,7 @@ def test_fused_metric_geometry_matches_legacy_two_pass_pipeline():
     )
 
     legacy_counts = np.sum(legacy.valid_mask, axis=1)
-    legacy_offsets = np.concatenate(
-        (np.zeros(1, dtype=np.int64), np.cumsum(legacy_counts))
-    )
+    legacy_offsets = np.concatenate((np.zeros(1, dtype=np.int64), np.cumsum(legacy_counts)))
     np.testing.assert_array_equal(fused.center_ids, legacy.center_ids)
     np.testing.assert_array_equal(
         fused.center_ids[fused.neighbour_indices],
@@ -229,9 +224,7 @@ def test_vectorized_ring_geometry_matches_cone_geometry_when_ring_covers():
             vectorized.row_offsets[row + 1],
         )
         cone_ids = domain[cone.neighbour_indices[cone_slice]]
-        vectorized_ids = domain[
-            vectorized.neighbour_indices[vectorized_slice]
-        ]
+        vectorized_ids = domain[vectorized.neighbour_indices[vectorized_slice]]
         cone_order = np.argsort(cone_ids)
         vectorized_order = np.argsort(vectorized_ids)
         np.testing.assert_array_equal(
@@ -262,9 +255,7 @@ def test_vectorized_ring_geometry_matches_cone_geometry_when_ring_covers():
 def test_validate_ring_accepts_non_negative_integers(
     ring,
 ):
-    result = validate_ring(
-        ring
-    )
+    result = validate_ring(ring)
 
     assert isinstance(
         result,
@@ -288,9 +279,7 @@ def test_validate_ring_rejects_negative_values(
         ValueError,
         match="greater than or equal to zero",
     ):
-        validate_ring(
-            ring
-        )
+        validate_ring(ring)
 
 
 @pytest.mark.parametrize(
@@ -311,9 +300,7 @@ def test_validate_ring_rejects_non_integer_values(
         TypeError,
         match="non-negative integer",
     ):
-        validate_ring(
-            ring
-        )
+        validate_ring(ring)
 
 
 # ---------------------------------------------------------------------------
@@ -431,9 +418,7 @@ def test_level_zero_neighbourhood_does_not_assume_seven_or_eight():
 
     assert neighbours.size > 0
 
-    assert np.all(
-        neighbours < 12
-    )
+    assert np.all(neighbours < 12)
 
     assert 0 not in neighbours
 
@@ -458,35 +443,25 @@ def test_ring_two_contains_ring_one(
 
     center = 0
 
-    ring_one = (
-        build_ring_neighbourhoods(
-            np.array(
-                [center],
-                dtype=np.uint64,
-            ),
-            refinement_level,
-            ring=1,
-        )[0]
-    )
+    ring_one = build_ring_neighbourhoods(
+        np.array(
+            [center],
+            dtype=np.uint64,
+        ),
+        refinement_level,
+        ring=1,
+    )[0]
 
-    ring_two = (
-        build_ring_neighbourhoods(
-            np.array(
-                [center],
-                dtype=np.uint64,
-            ),
-            refinement_level,
-            ring=2,
-        )[0]
-    )
+    ring_two = build_ring_neighbourhoods(
+        np.array(
+            [center],
+            dtype=np.uint64,
+        ),
+        refinement_level,
+        ring=2,
+    )[0]
 
-    assert set(
-        ring_one.tolist()
-    ).issubset(
-        set(
-            ring_two.tolist()
-        )
-    )
+    assert set(ring_one.tolist()).issubset(set(ring_two.tolist()))
 
     assert ring_two.size >= ring_one.size
 
@@ -517,6 +492,7 @@ def test_ring_two_at_level_zero_reports_backend_limitation():
             refinement_level=0,
             ring=2,
         )
+
 
 def test_level_zero_cell_zero_has_six_immediate_neighbours():
     """Document the real level-0 HEALPix base-pixel topology.
@@ -549,6 +525,7 @@ def test_level_zero_cell_zero_has_six_immediate_neighbours():
         ),
     )
 
+
 def test_missing_neighbour_slots_are_removed():
     """The -1 sentinel returned by healpix-geo must never leak to callers."""
 
@@ -563,13 +540,10 @@ def test_missing_neighbour_slots_are_removed():
 
     neighbours = result[0]
 
-    assert np.all(
-        neighbours >= 0
-    )
+    assert np.all(neighbours >= 0)
 
-    assert np.all(
-        neighbours < 12
-    )
+    assert np.all(neighbours < 12)
+
 
 # ---------------------------------------------------------------------------
 # vectorisation
@@ -595,9 +569,7 @@ def test_multiple_cells_are_processed_in_one_call():
         ring=1,
     )
 
-    assert len(result) == len(
-        cells
-    )
+    assert len(result) == len(cells)
 
     for center, neighbours in zip(
         cells,
@@ -651,10 +623,7 @@ def test_wrapper_matches_healpix_geo_valid_cell_ids():
         )
     )
 
-    number_of_pixels = (
-        12
-        * 4**refinement_level
-    )
+    number_of_pixels = 12 * 4**refinement_level
 
     for center, row, actual in zip(
         cells,
@@ -662,24 +631,12 @@ def test_wrapper_matches_healpix_geo_valid_cell_ids():
         wrapped,
         strict=True,
     ):
-        expected = row[
-            (row >= 0)
-            & (
-                row
-                < number_of_pixels
-            )
-            & (
-                row
-                != center
-            )
-        ].astype(
+        expected = row[(row >= 0) & (row < number_of_pixels) & (row != center)].astype(
             np.uint64,
             copy=False,
         )
 
-        expected = np.unique(
-            expected
-        )
+        expected = np.unique(expected)
 
         np.testing.assert_array_equal(
             actual,
@@ -697,47 +654,32 @@ def test_ring_neighbourhood_can_cross_base_pixel_boundary():
 
     refinement_level = 3
 
-    cells_per_base_pixel = (
-        4**refinement_level
-    )
+    cells_per_base_pixel = 4**refinement_level
 
-    number_of_pixels = (
-        12
-        * cells_per_base_pixel
-    )
+    number_of_pixels = 12 * cells_per_base_pixel
 
     found_crossing = False
 
-    for center in range(
-        number_of_pixels
-    ):
-        neighbours = (
-            build_ring_neighbourhoods(
-                np.array(
-                    [center],
-                    dtype=np.uint64,
-                ),
-                refinement_level,
-                ring=1,
-            )[0]
-        )
+    for center in range(number_of_pixels):
+        neighbours = build_ring_neighbourhoods(
+            np.array(
+                [center],
+                dtype=np.uint64,
+            ),
+            refinement_level,
+            ring=1,
+        )[0]
 
-        center_base_pixel = (
-            center
-            // cells_per_base_pixel
-        )
+        center_base_pixel = center // cells_per_base_pixel
 
         if any(
-            int(neighbour)
-            // cells_per_base_pixel
-            != center_base_pixel
-            for neighbour
-            in neighbours
+            int(neighbour) // cells_per_base_pixel != center_base_pixel for neighbour in neighbours
         ):
             found_crossing = True
             break
 
     assert found_crossing
+
 
 # ---------------------------------------------------------------------------
 # Relative geographic geometry

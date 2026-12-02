@@ -111,8 +111,13 @@ def compare(folder, sigma_day=SIGMA_DAY, verbose=True):
         ("prototype (water) contacts", (first, second)),
     ):
         rows, cols, d = _water_pairs(
-            levels, ids, 8 * sigma_km * 1000, "none",
-            np.zeros(n, bool), contacts, "WGS84",
+            levels,
+            ids,
+            8 * sigma_km * 1000,
+            "none",
+            np.zeros(n, bool),
+            contacts,
+            "WGS84",
         )
         ref = dist[rows, cols]
         use = ref > 0
@@ -125,8 +130,13 @@ def compare(folder, sigma_day=SIGMA_DAY, verbose=True):
             "share_more_than_0.1pct_shorter": float((d / 1000 < ref * 0.999).mean()),
         }
         op = multiorder_filter_operator(
-            levels, ids, sigma_m=sigma_km * 1000, truncate=TRUNCATE,
-            normalization="source", wet_fraction=wet, water_contacts=contacts,
+            levels,
+            ids,
+            sigma_m=sigma_km * 1000,
+            truncate=TRUNCATE,
+            normalization="source",
+            wet_fraction=wet,
+            water_contacts=contacts,
         )
         m = np.zeros((n, n))
         r = np.repeat(np.arange(n), np.diff(op.row_offsets))

@@ -10,10 +10,10 @@ from healpix_analyse._ellipsoid import authalic_scale
 from healpix_analyse.dino import DINOV3_PATCH, GetDINOV3SAT
 from healpix_analyse.patches import HealPixPatches
 
-L = 10                      # data level
-PL = 5                      # image centres: cells of 32 px
-TILE = 64                   # 4 x 4 tokens per image
-BLOCK_LEVEL = 3             # domain: one level-3 cell (128 x 128 cells of level 10)
+L = 10  # data level
+PL = 5  # image centres: cells of 32 px
+TILE = 64  # 4 x 4 tokens per image
+BLOCK_LEVEL = 3  # domain: one level-3 cell (128 x 128 cells of level 10)
 CPU = dict(device="cpu")
 
 
@@ -29,24 +29,39 @@ class TokenMean(nn.Module):
     def forward_features(self, x):
         self.seen.append(x.detach().clone())
         B, C, H, W = x.shape
-        t = nn.functional.avg_pool2d(x, DINOV3_PATCH)            # [B, C, T, T]
-        return {"x_norm_clstoken": x.mean(dim=(2, 3)),
-                "x_norm_patchtokens": t.flatten(2).transpose(1, 2)}
+        t = nn.functional.avg_pool2d(x, DINOV3_PATCH)  # [B, C, T, T]
+        return {
+            "x_norm_clstoken": x.mean(dim=(2, 3)),
+            "x_norm_patchtokens": t.flatten(2).transpose(1, 2),
+        }
 
 
 def _domain(block=None):
     if block is None:
-        block = int(healpix_geo.nested.lonlat_to_healpix(
-            np.array([2.0]), np.array([46.0]), BLOCK_LEVEL, ellipsoid="sphere")[0])
+        block = int(
+            healpix_geo.nested.lonlat_to_healpix(
+                np.array([2.0]), np.array([46.0]), BLOCK_LEVEL, ellipsoid="sphere"
+            )[0]
+        )
     q = 4 ** (L - BLOCK_LEVEL)
     return np.arange(block * q, (block + 1) * q, dtype=np.int64)
 
 
 def _run(data, ids, **kw):
     kw.setdefault("model", TokenMean())
-    return GetDINOV3SAT(data, ids, L, PL, tile_px=TILE, input_range="unit",
-                        mean=(0.0, 0.0, 0.0), std=(1.0, 1.0, 1.0), verbose=False,
-                        device="cpu", **kw)
+    return GetDINOV3SAT(
+        data,
+        ids,
+        L,
+        PL,
+        tile_px=TILE,
+        input_range="unit",
+        mean=(0.0, 0.0, 0.0),
+        std=(1.0, 1.0, 1.0),
+        verbose=False,
+        device="cpu",
+        **kw,
+    )
 
 
 def test_tokens_land_on_their_own_cell():
@@ -54,18 +69,17 @@ def test_tokens_land_on_their_own_cell():
     on a neighbour: no half-cell shift between the tokens and the cells."""
     ids = _domain()
     rng = np.random.default_rng(0)
-    parent = ids >> 8                                             # level L - 4
+    parent = ids >> 8  # level L - 4
     up, inv = np.unique(parent, return_inverse=True)
     f = rng.random(up.size)
     data = np.repeat(f[inv][:, None], 3, axis=1).astype(np.float32)
     res = _run(data, ids)
     assert res.cell_level == L - 4
-    assert np.array_equal(res.cell_id, up)                         # every cell, once
+    assert np.array_equal(res.cell_id, up)  # every cell, once
     got = res.embedding[:, 0]
     truth = f[np.searchsorted(up, res.cell_id)]
     # interior cells (their images see only data): compare with every neighbour
-    nb = healpix_geo.nested.neighbours(res.cell_id.astype(np.uint64), L - 4,
-                                       connectivity="all")
+    nb = healpix_geo.nested.neighbours(res.cell_id.astype(np.uint64), L - 4, connectivity="all")
     nb = np.asarray(getattr(nb, "data", nb)).astype(np.int64)
     inside = np.isin(nb, up).all(axis=1)
     c_self = np.corrcoef(got[inside], truth[inside])[0, 1]
@@ -86,19 +100,18 @@ def test_constant_field_is_kept_and_coverage_is_one():
 
 def test_images_are_north_up_east_right():
     ids = _domain()
-    lon, lat = healpix_geo.nested.healpix_to_lonlat(ids.astype(np.uint64), L,
-                                                    ellipsoid="sphere")
+    lon, lat = healpix_geo.nested.healpix_to_lonlat(ids.astype(np.uint64), L, ellipsoid="sphere")
     lon = np.asarray(lon, np.float64)
     lat = np.asarray(lat, np.float64)
     norm = lambda v: ((v - v.min()) / (v.max() - v.min())).astype(np.float32)
     data = np.stack([norm(lat), norm(lon), np.zeros_like(lat, np.float32)], 1)
     model = TokenMean()
     _run(data, ids, model=model, min_coverage=0.99)
-    img = torch.cat(model.seen)                                   # [M, 3, N, N]
-    rows = img[:, 0].mean(dim=2)                                  # latitude per row
-    cols = img[:, 1].mean(dim=1)                                  # longitude per column
-    assert bool((rows[:, 0] > rows[:, -1]).all())                 # north at the top
-    assert bool((cols[:, -1] > cols[:, 0]).all())                 # east on the right
+    img = torch.cat(model.seen)  # [M, 3, N, N]
+    rows = img[:, 0].mean(dim=2)  # latitude per row
+    cols = img[:, 1].mean(dim=1)  # longitude per column
+    assert bool((rows[:, 0] > rows[:, -1]).all())  # north at the top
+    assert bool((cols[:, -1] > cols[:, 0]).all())  # east on the right
 
 
 def test_four_rotations_match_one_for_an_equivariant_backbone():
@@ -113,9 +126,9 @@ def test_four_rotations_match_one_for_an_equivariant_backbone():
 def test_missing_cells_and_regional_output():
     ids = _domain()
     data = np.random.default_rng(2).random((ids.size, 3)).astype(np.float32)
-    data[: ids.size // 2] = np.nan                                # half the block missing
+    data[: ids.size // 2] = np.nan  # half the block missing
     res = _run(data, ids)
-    present = np.unique(ids[ids.size // 2:] >> 8)
+    present = np.unique(ids[ids.size // 2 :] >> 8)
     assert set(res.cell_id) == set(present)
     assert np.isfinite(res.embedding).all()
     assert (res.coverage > 0).all() and (res.coverage <= 1 + 1e-6).all()
@@ -134,13 +147,17 @@ def test_gauge_errors():
     ids = _domain()
     data = np.random.default_rng(4).random((ids.size, 3)).astype(np.float32)
     with pytest.raises(ValueError, match="power of two"):
-        _run(data, ids, tile_px=48) if False else GetDINOV3SAT(
-            data, ids, L, PL, tile_px=48, model=TokenMean(), verbose=False, device="cpu")
+        (
+            _run(data, ids, tile_px=48)
+            if False
+            else GetDINOV3SAT(
+                data, ids, L, PL, tile_px=48, model=TokenMean(), verbose=False, device="cpu"
+            )
+        )
     with pytest.raises(ValueError, match="over_sample and stride"):
         _run(data, ids, over_sample=2)
     with pytest.raises(ValueError, match="smaller than the cell"):
-        GetDINOV3SAT(data, ids, L, PL, tile_px=16, model=TokenMean(), verbose=False,
-                     device="cpu")
+        GetDINOV3SAT(data, ids, L, PL, tile_px=16, model=TokenMean(), verbose=False, device="cpu")
     with pytest.raises(ValueError, match="rotations"):
         _run(data, ids, rotations=2)
 
@@ -148,6 +165,7 @@ def test_gauge_errors():
 # ---------------------------------------------------------------------------
 # HealPixPatches: centres at any level, centre_ids, ellipsoid
 # ---------------------------------------------------------------------------
+
 
 def test_centres_level_matches_coarse_and_all():
     lev, N = 4, 4
@@ -183,8 +201,9 @@ def test_authalic_scale():
     assert abs(k[0] - 6378137.0 / 6371007.1809) < 1e-6
     assert np.all(np.abs(k - 1) < 3.4e-3)
     # against healpix-geo's own authalic latitude: k = N cos(phi) / (R_a cos(beta))
-    ids = healpix_geo.nested.lonlat_to_healpix(np.array([3.0, 3.0]), np.array([30.0, 60.0]),
-                                               20, ellipsoid="WGS84")
+    ids = healpix_geo.nested.lonlat_to_healpix(
+        np.array([3.0, 3.0]), np.array([30.0, 60.0]), 20, ellipsoid="WGS84"
+    )
     _, phi = healpix_geo.nested.healpix_to_lonlat(ids, 20, ellipsoid="WGS84")
     _, beta = healpix_geo.nested.healpix_to_lonlat(ids, 20, ellipsoid="sphere")
     phi, beta = np.radians(np.asarray(phi)), np.radians(np.asarray(beta))
@@ -207,7 +226,7 @@ def test_wgs84_patches_same_centres_small_change():
     lon_s, lat_s = sph.centre_lonlat()
     lon_w, lat_w = wgs.centre_lonlat()
     np.testing.assert_allclose(lon_s, lon_w)
-    assert np.abs(lat_w - lat_s).max() > 0.1                      # geodetic vs authalic
+    assert np.abs(lat_w - lat_s).max() > 0.1  # geodetic vs authalic
     ys, yw = sph(x), wgs(x)
     assert not torch.equal(ys, yw)
     # a 0.3 % stretch of an 8-px patch moves the outer samples by < 0.02 cell

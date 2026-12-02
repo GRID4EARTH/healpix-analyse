@@ -51,9 +51,7 @@ def _linear_patch(
     neighbours = geometry.neighbour_ids[
         0,
         geometry.valid_mask[0],
-    ].astype(
-        np.uint64
-    )
+    ].astype(np.uint64)
 
     cell_ids = np.concatenate(
         [
@@ -79,13 +77,7 @@ def _linear_patch(
         geometry.valid_mask[0],
     ]
 
-    values[1:] = (
-        constant
-        + gradient_east
-        * east
-        + gradient_north
-        * north
-    )
+    values[1:] = constant + gradient_east * east + gradient_north * north
 
     return (
         cell_ids,
@@ -278,9 +270,7 @@ def test_directional_derivative_arbitrary_azimuth():
     expected_east = 1.2e-3
     expected_north = -9.0e-4
 
-    azimuth = np.deg2rad(
-        37.0
-    )
+    azimuth = np.deg2rad(37.0)
 
     cell_ids, values = _linear_patch(
         1000,
@@ -296,16 +286,7 @@ def test_directional_derivative_arbitrary_azimuth():
         azimuth_rad=azimuth,
     )
 
-    expected = (
-        expected_east
-        * np.sin(
-            azimuth
-        )
-        + expected_north
-        * np.cos(
-            azimuth
-        )
-    )
+    expected = expected_east * np.sin(azimuth) + expected_north * np.cos(azimuth)
 
     assert derivative[0] == pytest.approx(
         expected,
@@ -340,9 +321,7 @@ def test_outside_domain_neighbour_does_not_contribute():
     # that value cannot affect the centre-cell gradient.
     values[-1] = 1.0e30
 
-    domain = cell_ids[
-        :-1
-    ]
+    domain = cell_ids[:-1]
 
     east, north = gradient(
         values,
@@ -376,9 +355,7 @@ def test_insufficient_domain_neighbourhood_returns_nan():
         gradient_north=2.0e-3,
     )
 
-    domain = cell_ids[
-        :2
-    ]
+    domain = cell_ids[:2]
 
     east, north = gradient(
         values,
@@ -387,13 +364,9 @@ def test_insufficient_domain_neighbourhood_returns_nan():
         domain=domain,
     )
 
-    assert np.isnan(
-        east[0]
-    )
+    assert np.isnan(east[0])
 
-    assert np.isnan(
-        north[0]
-    )
+    assert np.isnan(north[0])
 
 
 def test_domain_must_be_subset_of_cell_ids():
@@ -482,13 +455,9 @@ def test_missing_center_returns_nan():
         refinement_level,
     )
 
-    assert np.isnan(
-        east[0]
-    )
+    assert np.isnan(east[0])
 
-    assert np.isnan(
-        north[0]
-    )
+    assert np.isnan(north[0])
 
 
 # ---------------------------------------------------------------------------
@@ -615,20 +584,13 @@ def test_gradient_across_base_pixel_boundary():
 
     refinement_level = 3
 
-    cells_per_base_pixel = (
-        4**refinement_level
-    )
+    cells_per_base_pixel = 4**refinement_level
 
-    number_of_pixels = (
-        12
-        * cells_per_base_pixel
-    )
+    number_of_pixels = 12 * cells_per_base_pixel
 
     center = None
 
-    for candidate in range(
-        number_of_pixels
-    ):
+    for candidate in range(number_of_pixels):
         neighbours = build_ring_neighbourhoods(
             np.array(
                 [candidate],
@@ -638,16 +600,10 @@ def test_gradient_across_base_pixel_boundary():
             ring=1,
         )[0]
 
-        candidate_base = (
-            candidate
-            // cells_per_base_pixel
-        )
+        candidate_base = candidate // cells_per_base_pixel
 
         if any(
-            int(neighbour)
-            // cells_per_base_pixel
-            != candidate_base
-            for neighbour in neighbours
+            int(neighbour) // cells_per_base_pixel != candidate_base for neighbour in neighbours
         ):
             center = candidate
             break
@@ -693,10 +649,7 @@ def test_gradient_across_longitude_wrap():
 
     refinement_level = 4
 
-    number_of_pixels = (
-        12
-        * 4**refinement_level
-    )
+    number_of_pixels = 12 * 4**refinement_level
 
     cells = np.arange(
         number_of_pixels,
@@ -722,24 +675,10 @@ def test_gradient_across_longitude_wrap():
         )[0]
 
         if any(
-            abs(
-                float(
-                    lon[
-                        int(candidate)
-                    ]
-                )
-                - float(
-                    lon[
-                        int(neighbour)
-                    ]
-                )
-            )
-            > 180.0
+            abs(float(lon[int(candidate)]) - float(lon[int(neighbour)])) > 180.0
             for neighbour in neighbours
         ):
-            center = int(
-                candidate
-            )
+            center = int(candidate)
             break
 
     assert center is not None
@@ -846,26 +785,15 @@ def test_torch_gradient_preserves_autograd():
         refinement_level,
     )
 
-    loss = (
-        east[0]
-        + 2.0
-        * north[0]
-    )
+    loss = east[0] + 2.0 * north[0]
 
     loss.backward()
 
     assert tensor.grad is not None
 
-    assert torch.all(
-        torch.isfinite(
-            tensor.grad
-        )
-    )
+    assert torch.all(torch.isfinite(tensor.grad))
 
-    assert torch.any(
-        tensor.grad
-        != 0
-    )
+    assert torch.any(tensor.grad != 0)
 
 
 @pytest.mark.skipif(
@@ -899,16 +827,12 @@ def test_torch_mps_roundtrip():
     assert east.device.type == "mps"
     assert north.device.type == "mps"
 
-    assert float(
-        east[0].cpu()
-    ) == pytest.approx(
+    assert float(east[0].cpu()) == pytest.approx(
         1.0e-3,
         rel=1e-4,
     )
 
-    assert float(
-        north[0].cpu()
-    ) == pytest.approx(
+    assert float(north[0].cpu()) == pytest.approx(
         -5.0e-4,
         rel=1e-4,
     )
@@ -944,6 +868,7 @@ def test_torch_cuda_roundtrip():
 
     assert east.device.type == "cuda"
     assert north.device.type == "cuda"
+
 
 # ---------------------------------------------------------------------------
 # Rotationally symmetric fields
@@ -1015,10 +940,7 @@ def test_rotationally_symmetric_field_has_zero_gradient_at_center():
     #
     # Using distance**2 avoids a cusp at the centre and gives a true
     # zero analytical gradient there.
-    values[1:] = (
-        distance
-        * distance
-    )
+    values[1:] = distance * distance
 
     east, north = gradient(
         values,
@@ -1031,26 +953,13 @@ def test_rotationally_symmetric_field_has_zero_gradient_at_center():
     #
     # Compare the residual gradient with the natural scale of this local
     # quadratic field rather than demanding exact cancellation.
-    characteristic_gradient = (
-        2.0
-        * np.max(
-            distance
-        )
-    )
+    characteristic_gradient = 2.0 * np.max(distance)
 
-    assert abs(
-        east[0]
-    ) < (
-        0.15
-        * characteristic_gradient
-    )
+    assert abs(east[0]) < (0.15 * characteristic_gradient)
 
-    assert abs(
-        north[0]
-    ) < (
-        0.15
-        * characteristic_gradient
-    )
+    assert abs(north[0]) < (0.15 * characteristic_gradient)
+
+
 # ---------------------------------------------------------------------------
 # API and domain-contract regression tests
 # ---------------------------------------------------------------------------
@@ -1069,10 +978,7 @@ def test_domain_output_follows_domain_order():
 
     refinement_level = 1
 
-    number_of_pixels = (
-        12
-        * 4**refinement_level
-    )
+    number_of_pixels = 12 * 4**refinement_level
 
     cell_ids = np.arange(
         number_of_pixels,
@@ -1081,17 +987,7 @@ def test_domain_output_follows_domain_order():
 
     # An arbitrary non-constant scalar field is sufficient here.  This test
     # concerns output ordering, not analytical gradient accuracy.
-    values = (
-        0.25
-        * cell_ids.astype(
-            np.float64
-        )
-        + np.sin(
-            cell_ids.astype(
-                np.float64
-            )
-        )
-    )
+    values = 0.25 * cell_ids.astype(np.float64) + np.sin(cell_ids.astype(np.float64))
 
     east_reference, north_reference = gradient(
         values,
@@ -1099,9 +995,7 @@ def test_domain_output_follows_domain_order():
         refinement_level,
     )
 
-    reversed_domain = cell_ids[
-        ::-1
-    ].copy()
+    reversed_domain = cell_ids[::-1].copy()
 
     east_reversed, north_reversed = gradient(
         values,
@@ -1121,6 +1015,7 @@ def test_domain_output_follows_domain_order():
         north_reference[::-1],
         equal_nan=True,
     )
+
 
 def test_invalid_gradient_method_raises():
     """Unknown gradient-estimation methods must fail explicitly."""
@@ -1143,6 +1038,7 @@ def test_invalid_gradient_method_raises():
             refinement_level,
             method="sobel",
         )
+
 
 @pytest.mark.parametrize(
     "method",

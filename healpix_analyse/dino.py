@@ -67,7 +67,7 @@ SAT493M_STD: tuple[float, float, float] = (0.213, 0.156, 0.143)
 
 # DINOv3 patch size (all released models).
 DINOV3_PATCH: int = 16
-DINOV3_PATCH_LEVELS: int = 4          # 16 px  == 4 HEALPix levels
+DINOV3_PATCH_LEVELS: int = 4  # 16 px  == 4 HEALPix levels
 
 _HF_SAT_IDS = {
     "dinov3_vitl16": "facebook/dinov3-vitl16-pretrain-sat493m",
@@ -114,7 +114,7 @@ def set_ellipsoid(name: str) -> str:
     candidate = canonicalize_ellipsoid(name)
     try:
         _ell.resolve(candidate)
-    except Exception:                          # noqa: BLE001
+    except Exception:  # noqa: BLE001
         pass
     else:
         global HEALPIX_ELLIPSOID
@@ -152,8 +152,7 @@ def _unmask(a, fill):
 
 def _pix2ang(level: int, ids: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Cell centres as (lon, lat) in degrees."""
-    lon, lat = _hpx.healpix_to_lonlat(_as_ids(ids), int(level),
-                                      ellipsoid=HEALPIX_ELLIPSOID)
+    lon, lat = _hpx.healpix_to_lonlat(_as_ids(ids), int(level), ellipsoid=HEALPIX_ELLIPSOID)
     return np.asarray(lon, dtype=np.float64), np.asarray(lat, dtype=np.float64)
 
 
@@ -173,25 +172,20 @@ def _ang2pix(level: int, lon: np.ndarray, lat: np.ndarray) -> np.ndarray:
 
 def _pix2vec(level: int, ids: np.ndarray) -> np.ndarray:
     """Cell centres as **unit** 3-D vectors, shape ``[3, ...]``."""
-    x, y, z = _hpx.healpix_to_cartesian(_as_ids(ids), int(level),
-                                        ellipsoid=HEALPIX_ELLIPSOID)
+    x, y, z = _hpx.healpix_to_cartesian(_as_ids(ids), int(level), ellipsoid=HEALPIX_ELLIPSOID)
     v = np.stack([np.asarray(x), np.asarray(y), np.asarray(z)])
     # healpix-geo returns metres on the chosen ellipsoid, whose radius varies
     # with latitude; normalise rather than dividing by a constant.
     return v / np.linalg.norm(v, axis=0)
 
 
-def _boundaries_lonlat(level: int, ids: np.ndarray, step: int = 4
-                       ) -> tuple[np.ndarray, np.ndarray]:
+def _boundaries_lonlat(level: int, ids: np.ndarray, step: int = 4) -> tuple[np.ndarray, np.ndarray]:
     """Cell outlines as (lon, lat) in degrees, shape ``[M, 4 * step]``."""
-    lon, lat = _hpx.vertices(_as_ids(ids), int(level), step=int(step),
-                             ellipsoid=HEALPIX_ELLIPSOID)
-    return (_unmask(lon, np.nan).astype(np.float64),
-            _unmask(lat, np.nan).astype(np.float64))
+    lon, lat = _hpx.vertices(_as_ids(ids), int(level), step=int(step), ellipsoid=HEALPIX_ELLIPSOID)
+    return (_unmask(lon, np.nan).astype(np.float64), _unmask(lat, np.nan).astype(np.float64))
 
 
-def _interp_weights(level: int, lon: np.ndarray, lat: np.ndarray
-                    ) -> tuple[np.ndarray, np.ndarray]:
+def _interp_weights(level: int, lon: np.ndarray, lat: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """
     Bilinear interpolation stencil: ids and weights, both shape ``[4, P]``.
 
@@ -199,11 +193,12 @@ def _interp_weights(level: int, lon: np.ndarray, lat: np.ndarray
     the "one row per stencil corner" layout the sampling code is written around.
     """
     ids, wgt = _hpx.bilinear_interpolation(
-        np.asarray(lon, dtype=np.float64), np.asarray(lat, dtype=np.float64), int(level),
+        np.asarray(lon, dtype=np.float64),
+        np.asarray(lat, dtype=np.float64),
+        int(level),
         ellipsoid=HEALPIX_ELLIPSOID,
     )
-    return (_unmask(ids, -1).astype(np.int64).T,
-            _unmask(wgt, 0.0).astype(np.float64).T)
+    return (_unmask(ids, -1).astype(np.int64).T, _unmask(wgt, 0.0).astype(np.float64).T)
 
 
 def _neighbours(level: int, ids: np.ndarray) -> np.ndarray:
@@ -215,8 +210,8 @@ def _neighbours(level: int, ids: np.ndarray) -> np.ndarray:
 # Public names for the HEALPix primitives, so that notebooks and scripts built
 # on this module never have to reach for healpy either.
 
-def cell_centres_lonlat(level: int, cell_id: np.ndarray
-                        ) -> tuple[np.ndarray, np.ndarray]:
+
+def cell_centres_lonlat(level: int, cell_id: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Centres of NESTED cells at ``level``, as (lon, lat) in degrees."""
     return _pix2ang(level, cell_id)
 
@@ -294,6 +289,7 @@ def xy_to_nested(x: np.ndarray, y: np.ndarray) -> np.ndarray:
 # NESTED block <-> square tile
 # ---------------------------------------------------------------------------
 
+
 def _as_numpy(x: ArrayLike) -> np.ndarray:
     if isinstance(x, torch.Tensor):
         return x.detach().cpu().numpy()
@@ -314,7 +310,7 @@ def _deduplicate(
     the first occurrence is kept.
     """
     uniq_ids, inv = np.unique(ids, return_inverse=True)
-    inv = np.asarray(inv).ravel()      # numpy >= 2 may return the input shape
+    inv = np.asarray(inv).ravel()  # numpy >= 2 may return the input shape
     n_dup = ids.shape[0] - uniq_ids.shape[0]
     if n_dup == 0:
         return d, ids
@@ -392,9 +388,7 @@ def nested_to_tiles(
     """
     k = int(level) - int(parent_level)
     if k < 1:
-        raise ValueError(
-            f"level ({level}) must be larger than parent_level ({parent_level})"
-        )
+        raise ValueError(f"level ({level}) must be larger than parent_level ({parent_level})")
     if k > 15:
         raise ValueError("level - parent_level > 15 is not supported")
     S = 1 << k
@@ -415,7 +409,7 @@ def nested_to_tiles(
 
     parent = ids >> (2 * k)
     parent_ids, tile_idx = np.unique(parent, return_inverse=True)
-    tile_idx = np.asarray(tile_idx).ravel()      # numpy >= 2 may return (N, 1)
+    tile_idx = np.asarray(tile_idx).ravel()  # numpy >= 2 may return (N, 1)
     rel = ids - (parent_ids[tile_idx] << (2 * k))
     x, y = nested_to_xy(rel)
     row = (S - 1) - y
@@ -433,16 +427,16 @@ def nested_to_tiles(
     if fill == "mean":
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", category=RuntimeWarning)
-            m = np.nanmean(tiles.reshape(M, S * S, C), axis=1)      # [M, C]
+            m = np.nanmean(tiles.reshape(M, S * S, C), axis=1)  # [M, C]
         m = np.where(np.isfinite(m), m, 0.0).astype(np.float32)
-        bad = ~np.isfinite(tiles)                                   # [M,S,S,C]
+        bad = ~np.isfinite(tiles)  # [M,S,S,C]
         tiles = np.where(bad, np.broadcast_to(m[:, None, None, :], tiles.shape), tiles)
     elif fill == "zero":
         tiles = np.nan_to_num(tiles, nan=0.0)
     elif fill != "nan":
         raise ValueError("fill must be 'mean', 'zero' or 'nan'")
 
-    tiles = np.ascontiguousarray(np.transpose(tiles, (0, 3, 1, 2)))   # [M,C,S,S]
+    tiles = np.ascontiguousarray(np.transpose(tiles, (0, 3, 1, 2)))  # [M,C,S,S]
     return tiles, parent_ids, valid, coverage
 
 
@@ -492,7 +486,7 @@ def tile_grid_cell_ids(
         raise ValueError("sub_level must be >= parent_level")
     S = 1 << k
     row, col = np.meshgrid(np.arange(S), np.arange(S), indexing="ij")
-    rel = xy_to_nested(col, (S - 1) - row)                          # [S, S]
+    rel = xy_to_nested(col, (S - 1) - row)  # [S, S]
     parent_ids = np.asarray(parent_ids, dtype=np.int64)
     return (parent_ids[:, None, None] << (2 * k)) + rel[None]
 
@@ -573,7 +567,7 @@ def tangent_grid_lonlat(
     xi = (np.arange(cols, dtype=np.float64) - (cols - 1) / 2.0 + shift[1]) * gsd_rad
     # rows grow southwards, so a positive row shift lowers eta
     eta = ((rows - 1) / 2.0 - np.arange(rows, dtype=np.float64) - shift[0]) * gsd_rad
-    ETA, XI = np.meshgrid(eta, xi, indexing="ij")                     # [rows, cols]
+    ETA, XI = np.meshgrid(eta, xi, indexing="ij")  # [rows, cols]
     return offsets_to_lonlat(centre_lon, centre_lat, XI, ETA)
 
 
@@ -654,7 +648,7 @@ def parent_cover_px(
     sides are rounded up to a multiple of the DINOv3 patch.
     """
     clon, clat = _pix2ang(parent_level, centre_ids)
-    blon, blat = _boundaries_lonlat(parent_level, centre_ids, step=4)   # [M, 16]
+    blon, blat = _boundaries_lonlat(parent_level, centre_ids, step=4)  # [M, 16]
     xi, eta = lonlat_to_offsets(clon, clat, blon, blat)
     px = gsd_m / radius
     w = 2 * np.abs(xi).max() / px + margin_px
@@ -689,10 +683,10 @@ def sample_healpix(
     lat = np.asarray(lat, dtype=np.float64).reshape(-1)
 
     if interpolation == "nearest":
-        pix = _ang2pix(level, lon, lat)[None]                              # [1, P]
+        pix = _ang2pix(level, lon, lat)[None]  # [1, P]
         wgt = np.ones_like(pix, dtype=np.float64)
     elif interpolation == "bilinear":
-        pix, wgt = _interp_weights(level, lon, lat)                        # [4, P]
+        pix, wgt = _interp_weights(level, lon, lat)  # [4, P]
     else:
         raise ValueError("interpolation must be 'bilinear' or 'nearest'")
 
@@ -701,22 +695,27 @@ def sample_healpix(
     pos = np.searchsorted(sorted_ids, pix)
     pos = np.clip(pos, 0, sorted_ids.size - 1)
     present = sorted_ids[pos] == pix
-    src = order[pos]                                                   # [K, P]
+    src = order[pos]  # [K, P]
 
-    vals = np.where(present[..., None], data[src], 0.0)                # [K, P, C]
+    vals = np.where(present[..., None], data[src], 0.0)  # [K, P, C]
     finite = present[..., None] & np.isfinite(data[src])
     w = np.where(finite, wgt[..., None], 0.0)
-    tot = w.sum(axis=0)                                                # [P, C]
+    tot = w.sum(axis=0)  # [P, C]
     with np.errstate(invalid="ignore", divide="ignore"):
         out = np.where(tot > 0, (w * np.nan_to_num(vals)).sum(axis=0) / tot, np.nan)
 
     valid = (tot > 0).all(axis=-1)
-    return (out.astype(np.float32).reshape(*shape, data.shape[1]),
-            valid.reshape(shape))
+    return (out.astype(np.float32).reshape(*shape, data.shape[1]), valid.reshape(shape))
 
 
-def pow2_cover_px(centre_ids: np.ndarray, parent_level: int, gsd_m: float,
-                  *, margin_px: int = 8, radius: float = EARTH_RADIUS_M) -> int:
+def pow2_cover_px(
+    centre_ids: np.ndarray,
+    parent_level: int,
+    gsd_m: float,
+    *,
+    margin_px: int = 8,
+    radius: float = EARTH_RADIUS_M,
+) -> int:
     """
     Side of the smallest **square power-of-two** image containing every parent cell.
 
@@ -725,8 +724,7 @@ def pow2_cover_px(centre_ids: np.ndarray, parent_level: int, gsd_m: float,
     the cell always falls outside it.  Those cells then have no token of their
     own.  Doubling the side fixes it and keeps the shape a ViT expects.
     """
-    H, W = parent_cover_px(centre_ids, parent_level, gsd_m, margin_px=margin_px,
-                           radius=radius)
+    H, W = parent_cover_px(centre_ids, parent_level, gsd_m, margin_px=margin_px, radius=radius)
     need = max(int(H), int(W))
     side = DINOV3_PATCH
     while side < need:
@@ -788,12 +786,11 @@ def tangent_tiles(
         H = W = pow2_cover_px(centre_ids, parent_level, gsd, radius=radius)
     elif isinstance(tile_px, str):
         if tile_px == "exact":
-            H = W = 2 ** k
+            H = W = 2**k
         elif tile_px == "cover":
             H, W = parent_cover_px(centre_ids, parent_level, gsd, radius=radius)
         else:
-            raise ValueError("tile_px must be an int, a (rows, cols) pair, "
-                             "'exact' or 'cover'")
+            raise ValueError("tile_px must be an int, a (rows, cols) pair, " "'exact' or 'cover'")
     elif np.isscalar(tile_px):
         H = W = int(tile_px)
     else:
@@ -801,10 +798,19 @@ def tangent_tiles(
 
     clon, clat = _pix2ang(parent_level, centre_ids)
     tiles, valid, coverage, lon, lat = _tangent_images(
-        d, ids, level, clon, clat, H, W, gsd / radius, shift=shift,
-        interpolation=interpolation, fill=fill)
+        d,
+        ids,
+        level,
+        clon,
+        clat,
+        H,
+        W,
+        gsd / radius,
+        shift=shift,
+        interpolation=interpolation,
+        fill=fill,
+    )
     return tiles, centre_ids, valid, coverage, lon, lat
-
 
 
 def _tangent_images(
@@ -849,7 +855,8 @@ def _tangent_images(
         b_ = min(a + chunk, M)
         lo_, la_ = tangent_grid_lonlat(clon[a:b_], clat[a:b_], (H, W), gsd_rad, shift=shift)
         vals[a:b_], valid[a:b_] = sample_healpix(
-            d, ids, level, lo_, la_, interpolation=interpolation)
+            d, ids, level, lo_, la_, interpolation=interpolation
+        )
         if keep_lonlat:
             lon[a:b_], lat[a:b_] = lo_, la_
 
@@ -866,7 +873,7 @@ def _tangent_images(
     elif fill != "nan":
         raise ValueError("fill must be 'mean', 'zero' or 'nan'")
 
-    tiles = np.ascontiguousarray(np.transpose(vals, (0, 3, 1, 2)))     # [M, C, H, W]
+    tiles = np.ascontiguousarray(np.transpose(vals, (0, 3, 1, 2)))  # [M, C, H, W]
     return tiles, valid, coverage, lon, lat
 
 
@@ -906,8 +913,19 @@ def tangent_images(
     d, ids = _deduplicate(d, ids, duplicates)
     H, W = (int(tile_px), int(tile_px)) if np.isscalar(tile_px) else (int(v) for v in tile_px)
     gsd = float(gsd_m) if gsd_m is not None else healpix_gsd_m(level, radius)
-    return _tangent_images(d, ids, level, centre_lon, centre_lat, H, W, gsd / radius,
-                           shift=shift, interpolation=interpolation, fill=fill)
+    return _tangent_images(
+        d,
+        ids,
+        level,
+        centre_lon,
+        centre_lat,
+        H,
+        W,
+        gsd / radius,
+        shift=shift,
+        interpolation=interpolation,
+        fill=fill,
+    )
 
 
 def _stride_n(stride: float) -> int:
@@ -959,13 +977,12 @@ def stride_centres(
         lon, lat = _pix2ang(parent_level, parents)
         return parents, int(parent_level), lon, lat, np.ones(parents.size, bool)
     m = int(np.log2(n))
-    child = ((parents[:, None] << (2 * m)) + np.arange(4 ** m, dtype=np.int64)[None]).reshape(-1)
-    blon, blat = _boundaries_lonlat(parent_level + m, child, step=1)    # [M, 4]
+    child = ((parents[:, None] << (2 * m)) + np.arange(4**m, dtype=np.int64)[None]).reshape(-1)
+    blon, blat = _boundaries_lonlat(parent_level + m, child, step=1)  # [M, 4]
     # corner 2 of healpix-geo's outline is the north corner (largest x and y)
-    lx, ly = nested_to_xy(child & (4 ** m - 1))
+    lx, ly = nested_to_xy(child & (4**m - 1))
     on_grid = (lx == n // 2 - 1) & (ly == n // 2 - 1)
     return child, int(parent_level) + m, blon[:, 2], blat[:, 2], on_grid
-
 
 
 # ---------------------------------------------------------------------------
@@ -980,7 +997,7 @@ def stride_centres(
 # black image whose tokens carry almost nothing but position.  Every call to
 # GetDINOV3SAT therefore maps its input through ``input_range`` first.
 
-REFLECTANCE_WHITE: float = 0.3      # reflectance shown as white in "reflectance" mode
+REFLECTANCE_WHITE: float = 0.3  # reflectance shown as white in "reflectance" mode
 
 
 def _fmt_range(v) -> str:
@@ -1015,6 +1032,7 @@ def input_range_of(
         A ``(lo, hi)`` pair, scalars or per band: explicit -- the way to apply
         the mapping of a first date unchanged to the next ones.
     """
+
     def _finite_sample(x):
         if x.shape[0] > sample:
             x = x[np.random.default_rng(0).integers(0, x.shape[0], sample)]
@@ -1022,7 +1040,8 @@ def input_range_of(
 
     if not isinstance(input_range, str):
         lo, hi = input_range
-        lo = np.asarray(lo, dtype=np.float64); hi = np.asarray(hi, dtype=np.float64)
+        lo = np.asarray(lo, dtype=np.float64)
+        hi = np.asarray(hi, dtype=np.float64)
         lo = float(lo) if lo.ndim == 0 else lo
         hi = float(hi) if hi.ndim == 0 else hi
         how = "fixed"
@@ -1045,7 +1064,8 @@ def input_range_of(
         C = x.shape[1]
         if C != len(SAT493M_MEAN):
             raise ValueError(f"'sat493m' needs {len(SAT493M_MEAN)} bands, got {C}")
-        lo = np.empty(C); hi = np.empty(C)
+        lo = np.empty(C)
+        hi = np.empty(C)
         for c in range(C):
             v = x[:, c][np.isfinite(x[:, c])]
             if v.size == 0:
@@ -1055,13 +1075,15 @@ def input_range_of(
             mu, sd = float(v.mean()), float(v.std())
             if not sd > 0:
                 raise ValueError("constant band: 'sat493m' cannot scale it")
-            span = sd / SAT493M_STD[c]                 # input units per [0, 1]
+            span = sd / SAT493M_STD[c]  # input units per [0, 1]
             lo[c] = mu - SAT493M_MEAN[c] * span
             hi[c] = lo[c] + span
         how = "sat493m"
     else:
-        raise ValueError("input_range must be 'auto', 'percentile', 'sat493m', 'reflectance', "
-                         "'uint8', 'unit' or a (lo, hi) pair")
+        raise ValueError(
+            "input_range must be 'auto', 'percentile', 'sat493m', 'reflectance', "
+            "'uint8', 'unit' or a (lo, hi) pair"
+        )
     if not np.all(np.asarray(hi) > np.asarray(lo)):
         raise ValueError(f"empty input range ({lo}, {hi}): constant data?")
     return lo, hi, how
@@ -1083,32 +1105,45 @@ def scale_input(
     """
     d = np.asarray(_as_numpy(data), dtype=np.float32)
     lo, hi, how = input_range_of(d, input_range)
-    lo32 = np.asarray(lo, dtype=np.float32); span32 = np.asarray(hi, dtype=np.float32) - lo32
+    lo32 = np.asarray(lo, dtype=np.float32)
+    span32 = np.asarray(hi, dtype=np.float32) - lo32
     out = (d - lo32) / span32
     fin = np.isfinite(out)
-    sat = float(((out[fin] < 0) | (out[fin] > 1)).mean()) if fin.any() else 0.0   # strictly outside
+    sat = float(((out[fin] < 0) | (out[fin] > 1)).mean()) if fin.any() else 0.0  # strictly outside
     out = np.where(fin, np.clip(out, 0.0, 1.0), np.nan).astype(np.float32)
     if verbose:
         raw = d[np.isfinite(d)]
         q = np.percentile(raw, [1, 50, 99]) if raw.size else [np.nan] * 3
         m = np.nanmedian(out) if fin.any() else np.nan
-        print(f"DINO input: raw p1 {q[0]:.4g}  median {q[1]:.4g}  p99 {q[2]:.4g} -> "
-              f"'{how}' lo {_fmt_range(lo)} hi {_fmt_range(hi)} -> [0, 1], "
-              f"{100 * sat:.1f}% clipped")
+        print(
+            f"DINO input: raw p1 {q[0]:.4g}  median {q[1]:.4g}  p99 {q[2]:.4g} -> "
+            f"'{how}' lo {_fmt_range(lo)} hi {_fmt_range(hi)} -> [0, 1], "
+            f"{100 * sat:.1f}% clipped"
+        )
         if out.ndim == 2 and out.shape[1] == len(SAT493M_MEAN):
-            mu = 255 * np.nanmean(out, axis=0); sd = 255 * np.nanstd(out, axis=0)
-            tm = 255 * np.asarray(SAT493M_MEAN); ts = 255 * np.asarray(SAT493M_STD)
-            print("  per band, 0-255 levels: mean " + " / ".join(f"{v:.0f}" for v in mu)
-                  + " (SAT-493M " + " / ".join(f"{v:.0f}" for v in tm) + "), std "
-                  + " / ".join(f"{v:.0f}" for v in sd)
-                  + " (SAT-493M " + " / ".join(f"{v:.0f}" for v in ts) + ")")
+            mu = 255 * np.nanmean(out, axis=0)
+            sd = 255 * np.nanstd(out, axis=0)
+            tm = 255 * np.asarray(SAT493M_MEAN)
+            ts = 255 * np.asarray(SAT493M_STD)
+            print(
+                "  per band, 0-255 levels: mean "
+                + " / ".join(f"{v:.0f}" for v in mu)
+                + " (SAT-493M "
+                + " / ".join(f"{v:.0f}" for v in tm)
+                + "), std "
+                + " / ".join(f"{v:.0f}" for v in sd)
+                + " (SAT-493M "
+                + " / ".join(f"{v:.0f}" for v in ts)
+                + ")"
+            )
         if sat > 0.2:
-            print("  /!\\ more than 20% of the values clipped: input_range is probably wrong "
-                  "for these units")
+            print(
+                "  /!\\ more than 20% of the values clipped: input_range is probably wrong "
+                "for these units"
+            )
         if fin.any() and (m < 0.05 or m > 0.95):
             print("  /!\\ the scaled image is nearly black or white: check input_range")
     return out, (lo, hi), how
-
 
 
 def _centre_window(tok_h: int, tok_w: int, cell_px: int) -> tuple[int, int, int, int]:
@@ -1125,6 +1160,7 @@ def _centre_window(tok_h: int, tok_w: int, cell_px: int) -> tuple[int, int, int,
             m += 1
         out += [(t - m) // 2, m]
     return tuple(out)
+
 
 def load_dinov3_sat(
     model_name: str = "dinov3_vitl16",
@@ -1152,8 +1188,10 @@ def load_dinov3_sat(
         Torch-hub repo or a local clone of ``facebookresearch/dinov3``.
     device : str or torch.device, optional
     """
-    device = torch.device(device) if device is not None else torch.device(
-        "cuda" if torch.cuda.is_available() else "cpu"
+    device = (
+        torch.device(device)
+        if device is not None
+        else torch.device("cuda" if torch.cuda.is_available() else "cpu")
     )
     if weights is None and source != "hf":
         raise ValueError("DINOv3 SAT-493M weights are gated; pass `weights`.")
@@ -1161,6 +1199,7 @@ def load_dinov3_sat(
     # hub code with an unhelpful message; say it plainly instead.
     if isinstance(weights, str) and weights.endswith(".pth"):
         import os
+
         if not os.path.exists(os.path.expanduser(weights)):
             raise FileNotFoundError(f"checkpoint not found: {weights}")
     errors = []
@@ -1173,17 +1212,18 @@ def load_dinov3_sat(
             # checkpoint was actually loaded so the two are not confused.
             print(f"DINOv3 {model_name}: poids charges depuis {weights}")
             return model.eval().to(device)
-        except Exception as e:                         # noqa: BLE001
+        except Exception as e:  # noqa: BLE001
             errors.append(f"hub: {e!r}")
             if source == "hub":
                 raise
     if source in ("auto", "hf"):
         try:
             from transformers import AutoModel
+
             hf_id = weights if weights is not None else _HF_SAT_IDS[model_name]
             model = AutoModel.from_pretrained(hf_id)
             return model.eval().to(device)
-        except Exception as e:                         # noqa: BLE001
+        except Exception as e:  # noqa: BLE001
             errors.append(f"hf: {e!r}")
     # A missing ancillary package is by far the most common failure: the DINOv3
     # hub code imports a few helpers of its own.  Say which one, and how to fix
@@ -1197,11 +1237,15 @@ def load_dinov3_sat(
     if missing:
         deps = [m for m in missing if m != "transformers"]
         if deps:
-            hint = ("\nThe DINOv3 code needs a package that is not installed here: "
-                    f"pip install {' '.join(deps)}  (then restart the kernel)")
+            hint = (
+                "\nThe DINOv3 code needs a package that is not installed here: "
+                f"pip install {' '.join(deps)}  (then restart the kernel)"
+            )
         elif missing == ["transformers"]:
-            hint = ("\nThe Hugging Face route needs: pip install transformers  "
-                    "(or use the torch-hub route with `weights=<path to the .pth>`)")
+            hint = (
+                "\nThe Hugging Face route needs: pip install transformers  "
+                "(or use the torch-hub route with `weights=<path to the .pth>`)"
+            )
     raise RuntimeError("Could not load DINOv3: " + " | ".join(errors) + hint)
 
 
@@ -1215,14 +1259,15 @@ def _forward(model: nn.Module, x: torch.Tensor) -> tuple[torch.Tensor, torch.Ten
         return out["x_norm_clstoken"], out["x_norm_patchtokens"]
 
     out = model(pixel_values=x)
-    h = out.last_hidden_state                                       # [B, 1+R+P, D]
+    h = out.last_hidden_state  # [B, 1+R+P, D]
     n_reg = int(getattr(model.config, "num_register_tokens", 0))
-    return h[:, 0], h[:, 1 + n_reg:]
+    return h[:, 0], h[:, 1 + n_reg :]
 
 
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
+
 
 @dataclass
 class DINOEmbedding:
@@ -1335,16 +1380,15 @@ def _percell_embeddings(
     mean_t = torch.tensor(mean, dtype=torch.float32, device=dev).view(1, 3, 1, 1)
     std_t = torch.tensor(std, dtype=torch.float32, device=dev).view(1, 3, 1, 1)
     use_ac = autocast and dev.type == "cuda"
-    g = context_px // DINOV3_PATCH                       # tokens per axis
-    centre_token = (g // 2) * g + (g // 2)               # patch holding the centre
+    g = context_px // DINOV3_PATCH  # tokens per axis
+    centre_token = (g // 2) * g + (g // 2)  # patch holding the centre
 
     out, cov = [], []
     with torch.inference_mode():
         for i in range(0, out_cells.size, batch_size):
-            lo, la = lon0[i:i + batch_size], lat0[i:i + batch_size]
+            lo, la = lon0[i : i + batch_size], lat0[i : i + batch_size]
             lon, lat = tangent_grid_lonlat(lo, la, context_px, gsd / EARTH_RADIUS_M)
-            vals, valid = sample_healpix(d, ids, level, lon, lat,
-                                         interpolation=interpolation)
+            vals, valid = sample_healpix(d, ids, level, lon, lat, interpolation=interpolation)
             b, C = vals.shape[0], vals.shape[-1]
             cov.append(valid.reshape(b, -1).mean(axis=1))
             if fill == "mean":
@@ -1352,13 +1396,13 @@ def _percell_embeddings(
                     warnings.simplefilter("ignore", category=RuntimeWarning)
                     m = np.nanmean(vals.reshape(b, -1, C), axis=1)
                 m = np.where(np.isfinite(m), m, 0.0).astype(np.float32)
-                vals = np.where(~np.isfinite(vals),
-                                np.broadcast_to(m[:, None, None, :], vals.shape), vals)
+                vals = np.where(
+                    ~np.isfinite(vals), np.broadcast_to(m[:, None, None, :], vals.shape), vals
+                )
             else:
                 vals = np.nan_to_num(vals, nan=0.0)
 
-            x = torch.from_numpy(np.ascontiguousarray(
-                np.transpose(vals, (0, 3, 1, 2)))).to(dev)
+            x = torch.from_numpy(np.ascontiguousarray(np.transpose(vals, (0, 3, 1, 2)))).to(dev)
             x = (x - mean_t) / std_t
             with torch.autocast(device_type="cuda", dtype=torch.bfloat16, enabled=use_ac):
                 cls, patches = _forward(model, x)
@@ -1447,7 +1491,7 @@ def _gauge_embeddings(
     mean_t = torch.tensor(mean, dtype=torch.float32, device=dev).view(1, 3, 1, 1)
     std_t = torch.tensor(std, dtype=torch.float32, device=dev).view(1, 3, 1, 1)
     use_ac = autocast and dev.type == "cuda"
-    cr0, cnr, cc0, cnc = _centre_window(T, T, 2 ** k)
+    cr0, cnr, cc0, cnc = _centre_window(T, T, 2**k)
     rots = list(range(int(rotations)))
 
     if centre_batch is None:
@@ -1459,12 +1503,19 @@ def _gauge_embeddings(
     img_vec, img_ids, img_cov = [], [], []
     with torch.inference_mode():
         for c0 in range(0, centres_all.size, centre_batch):
-            chunk = centres_all[c0:c0 + centre_batch]
-            P = HealPixPatches(level, N, cell_ids=ids_f, centres=int(parent_level),
-                               centre_ids=chunk, ellipsoid=ellipsoid, device=dev,
-                               backend=backend)
-            img = P(x)[0, :, 0]                                   # [Mc, 3, N, N]
-            cov = P.coverage[:, 0].to(torch.float32)              # [Mc, N, N]
+            chunk = centres_all[c0 : c0 + centre_batch]
+            P = HealPixPatches(
+                level,
+                N,
+                cell_ids=ids_f,
+                centres=int(parent_level),
+                centre_ids=chunk,
+                ellipsoid=ellipsoid,
+                device=dev,
+                backend=backend,
+            )
+            img = P(x)[0, :, 0]  # [Mc, 3, N, N]
+            cov = P.coverage[:, 0].to(torch.float32)  # [Mc, N, N]
             del P
             cov_img = cov.mean(dim=(1, 2))
             keep = torch.nonzero(cov_img >= float(min_coverage)).flatten()
@@ -1472,30 +1523,30 @@ def _gauge_embeddings(
                 continue
             img, cov, cov_img = img[keep], cov[keep], cov_img[keep]
             if fill == "mean":
-                have = (cov > 0).unsqueeze(1)                     # [Mc, 1, N, N]
+                have = (cov > 0).unsqueeze(1)  # [Mc, 1, N, N]
                 cnt = have.sum(dim=(2, 3)).clamp_min(1)
-                m = (img * have).sum(dim=(2, 3)) / cnt             # [Mc, 3]
+                m = (img * have).sum(dim=(2, 3)) / cnt  # [Mc, 3]
                 img = torch.where(have, img, m[:, :, None, None])
             # "zero": HealPixPatches already gives 0 where nothing is read
-            img = img.transpose(-1, -2)                           # north up, east right
+            img = img.transpose(-1, -2)  # north up, east right
 
             toks, vecs = [], []
             for i in range(0, img.shape[0], batch_size):
-                xb = (img[i:i + batch_size] - mean_t) / std_t
+                xb = (img[i : i + batch_size] - mean_t) / std_t
                 tok_b, vec_b = 0.0, 0.0
                 for r in rots:
                     xr = torch.rot90(xb, r, (-2, -1)) if r else xb
-                    with torch.autocast(device_type="cuda", dtype=torch.bfloat16,
-                                        enabled=use_ac):
+                    with torch.autocast(device_type="cuda", dtype=torch.bfloat16, enabled=use_ac):
                         cls, patches = _forward(model, xr)
                     cls, patches = cls.float(), patches.float()
                     if patches.shape[1] != T * T:
                         raise RuntimeError(
                             f"got {patches.shape[1]} patch tokens for a {T}x{T} grid; "
-                            "is the model patch size 16?")
+                            "is the model patch size 16?"
+                        )
                     g = patches.reshape(patches.shape[0], T, T, -1)
                     if r:
-                        g = torch.rot90(g, -r, (1, 2))            # back to north up
+                        g = torch.rot90(g, -r, (1, 2))  # back to north up
                     tok_b = tok_b + g
                     if pooling == "cls":
                         v = cls
@@ -1504,20 +1555,27 @@ def _gauge_embeddings(
                     elif pooling == "cls+mean":
                         v = torch.cat([cls, patches.mean(dim=1)], dim=1)
                     elif pooling == "centre":
-                        v = g[:, cr0:cr0 + cnr, cc0:cc0 + cnc].mean(dim=(1, 2))
+                        v = g[:, cr0 : cr0 + cnr, cc0 : cc0 + cnc].mean(dim=(1, 2))
                     else:
                         raise ValueError("pooling must be 'cls', 'mean', 'cls+mean' or 'centre'")
                     vec_b = vec_b + v
                 toks.append(tok_b / len(rots))
                 vecs.append((vec_b / len(rots)).cpu())
-            tok = torch.cat(toks)                                 # [Mc, T, T, D] north up
+            tok = torch.cat(toks)  # [Mc, T, T, D] north up
             D = tok.shape[-1]
             # north-up [row = south, col = east] -> gauge layout [row = east, col = south]
-            tok = tok.permute(0, 3, 2, 1).contiguous()            # [Mc, D, T, T]
+            tok = tok.permute(0, 3, 2, 1).contiguous()  # [Mc, D, T, T]
 
-            Tm = HealPixPatches(tok_level, T, cell_ids=tok_ids, centres=int(parent_level),
-                                centre_ids=chunk, ellipsoid=ellipsoid, device=dev,
-                               backend=backend)
+            Tm = HealPixPatches(
+                tok_level,
+                T,
+                cell_ids=tok_ids,
+                centres=int(parent_level),
+                centre_ids=chunk,
+                ellipsoid=ellipsoid,
+                device=dev,
+                backend=backend,
+            )
             kk = keep.to(dev)
             if acc is None:
                 acc = torch.zeros(D, tok_ids.size, dtype=torch.float32, device=dev)
@@ -1527,13 +1585,14 @@ def _gauge_embeddings(
             # neighbours inside the domain; multiplying by its coverage gives
             # back the true weights, so that a token lying mostly outside the
             # domain (edge, clouded cell) counts for its overlap only
-            tw = Tm.coverage[kk, 0].to(torch.float32)             # [Mk, T, T]
+            tw = Tm.coverage[kk, 0].to(torch.float32)  # [Mk, T, T]
             acc += Tm.fold((tok * tw[:, None])[None, :, None], index=kk, norm="none")[0]
             wsum += Tm.fold(tw.view(1, -1, 1, 1, T, T), index=kk, norm="none")[0, 0]
             # token coverage: the mean pixel coverage of its 16 x 16 block
             ctok = torch.nn.functional.avg_pool2d(cov[:, None], DINOV3_PATCH)  # [Mk,1,T,T]
-            covsum += Tm.fold((ctok[:, 0] * tw).view(1, -1, 1, 1, T, T),
-                              index=kk, norm="none")[0, 0]
+            covsum += Tm.fold((ctok[:, 0] * tw).view(1, -1, 1, 1, T, T), index=kk, norm="none")[
+                0, 0
+            ]
             del Tm
             img_vec.append(torch.cat(vecs).numpy())
             img_ids.append(chunk[keep.cpu().numpy()])
@@ -1810,17 +1869,21 @@ def GetDINOV3SAT(
         if projection != "tangent":
             raise ValueError("stride is only available with projection='tangent'")
         if n > 1 or return_patches:
-            raise ValueError("stride < 1 cannot be combined with over_sample > 1 "
-                             "or return_patches")
-        _stride_n(stride)                                       # validates the value
+            raise ValueError(
+                "stride < 1 cannot be combined with over_sample > 1 " "or return_patches"
+            )
+        _stride_n(stride)  # validates the value
     if projection == "gauge" and (n > 1 or stride != 1.0):
-        raise ValueError("projection='gauge' already returns one vector per cell of "
-                         "level - 4: over_sample and stride do not apply")
+        raise ValueError(
+            "projection='gauge' already returns one vector per cell of "
+            "level - 4: over_sample and stride do not apply"
+        )
     if int(rotations) not in (1, 4):
         raise ValueError("rotations must be 1 or 4")
     if int(rotations) != 1 and projection != "gauge":
         raise ValueError("rotations is only available with projection='gauge'")
     from healpix_analyse._ellipsoid import canonicalize_ellipsoid
+
     ell = canonicalize_ellipsoid(HEALPIX_ELLIPSOID if ellipsoid is None else ellipsoid)
 
     d = _as_numpy(data)
@@ -1836,45 +1899,73 @@ def GetDINOV3SAT(
     if projection == "gauge":
         if tile_px is None:
             N = pow2_cover_px(np.unique(ids >> (2 * k)), parent_level, healpix_gsd_m(level))
-            N = max(N, 2 ** k, DINOV3_PATCH)
+            N = max(N, 2**k, DINOV3_PATCH)
         elif np.isscalar(tile_px):
             N = int(tile_px)
         else:
             raise ValueError("projection='gauge' takes a single tile_px (square images)")
         if N < DINOV3_PATCH or N & (N - 1):
             raise ValueError(f"tile_px must be a power of two >= {DINOV3_PATCH}")
-        if N < 2 ** k:
-            raise ValueError(f"tile_px={N} is smaller than the cell of parent_level "
-                             f"({2 ** k} px)")
+        if N < 2**k:
+            raise ValueError(
+                f"tile_px={N} is smaller than the cell of parent_level " f"({2 ** k} px)"
+            )
         if model is None:
             model = load_dinov3_sat(model_name, weights, device=device)
         dev = next(model.parameters()).device if device is None else torch.device(device)
         model = model.to(dev).eval()
         out = _gauge_embeddings(
-            d, ids, level, parent_level, tile_px=N, ellipsoid=ell,
-            rotations=int(rotations), fill=fill, min_coverage=min_coverage,
-            model=model, mean=mean, std=std, pooling=pooling, batch_size=batch_size,
-            centre_batch=centre_batch, dev=dev, autocast=autocast, verbose=verbose,
+            d,
+            ids,
+            level,
+            parent_level,
+            tile_px=N,
+            ellipsoid=ell,
+            rotations=int(rotations),
+            fill=fill,
+            min_coverage=min_coverage,
+            model=model,
+            mean=mean,
+            std=std,
+            pooling=pooling,
+            batch_size=batch_size,
+            centre_batch=centre_batch,
+            dev=dev,
+            autocast=autocast,
+            verbose=verbose,
             backend=backend,
         )
         res = DINOEmbedding(
-            embedding=out["embedding"], cell_id=out["cell_id"],
-            parent_level=int(parent_level), coverage=out["coverage"],
-            projection="gauge", gsd_m=healpix_gsd_m(level), tile_px=(N, N),
-            cell_level=out["cell_level"], input_range=in_range, input_scaling=in_how,
-            image_embedding=out["image_embedding"], image_cell_id=out["image_cell_id"],
-            image_coverage=out["image_coverage"], rotations=int(rotations), ellipsoid=ell,
+            embedding=out["embedding"],
+            cell_id=out["cell_id"],
+            parent_level=int(parent_level),
+            coverage=out["coverage"],
+            projection="gauge",
+            gsd_m=healpix_gsd_m(level),
+            tile_px=(N, N),
+            cell_level=out["cell_level"],
+            input_range=in_range,
+            input_scaling=in_how,
+            image_embedding=out["image_embedding"],
+            image_cell_id=out["image_cell_id"],
+            image_coverage=out["image_coverage"],
+            rotations=int(rotations),
+            ellipsoid=ell,
         )
         res.patch_embedding, res.patch_cell_id, res.patch_level = (
-            res.embedding, res.cell_id, out["cell_level"])
+            res.embedding,
+            res.cell_id,
+            out["cell_level"],
+        )
         from healpix_geo import nested as _hg
-        lon, lat = _hg.healpix_to_lonlat(_as_ids(res.cell_id), out["cell_level"],
-                                         ellipsoid=ell)
+
+        lon, lat = _hg.healpix_to_lonlat(_as_ids(res.cell_id), out["cell_level"], ellipsoid=ell)
         res.patch_lon = np.asarray(lon, dtype=np.float64)
         res.patch_lat = np.asarray(lat, dtype=np.float64)
         if res.image_cell_id.size:
-            clon, clat = _hg.healpix_to_lonlat(_as_ids(res.image_cell_id),
-                                               int(parent_level), ellipsoid=ell)
+            clon, clat = _hg.healpix_to_lonlat(
+                _as_ids(res.image_cell_id), int(parent_level), ellipsoid=ell
+            )
             res.centre_lon = np.asarray(clon, dtype=np.float64)
             res.centre_lat = np.asarray(clat, dtype=np.float64)
         return res
@@ -1894,9 +1985,12 @@ def GetDINOV3SAT(
             ctx += DINOV3_PATCH
         context_px = ctx
         gsd = float(gsd_m) if gsd_m is not None else healpix_gsd_m(level)
-        tl = int(parent_level)                      # the output level, one embedding each
-        cells = (np.unique(ids >> (2 * k)) if out_cells is None
-                 else np.unique(_as_numpy(out_cells).astype(np.int64)))
+        tl = int(parent_level)  # the output level, one embedding each
+        cells = (
+            np.unique(ids >> (2 * k))
+            if out_cells is None
+            else np.unique(_as_numpy(out_cells).astype(np.int64))
+        )
 
         if model is None:
             model = load_dinov3_sat(model_name, weights, device=device)
@@ -1904,26 +1998,43 @@ def GetDINOV3SAT(
         model = model.to(dev).eval()
 
         emb, cov = _percell_embeddings(
-            d, ids, level, cells, token_level=tl, context_px=context_px, gsd=gsd,
-            interpolation=interpolation, fill=fill, model=model, mean=mean, std=std,
+            d,
+            ids,
+            level,
+            cells,
+            token_level=tl,
+            context_px=context_px,
+            gsd=gsd,
+            interpolation=interpolation,
+            fill=fill,
+            model=model,
+            mean=mean,
+            std=std,
             pooling=("centre" if pooling == "cls" else pooling),
-            batch_size=batch_size, dev=dev, autocast=autocast,
+            batch_size=batch_size,
+            dev=dev,
+            autocast=autocast,
         )
         keep = cov >= float(min_coverage)
         res = DINOEmbedding(
-            embedding=emb[keep], cell_id=cells[keep], parent_level=tl,
-            coverage=cov[keep], projection="percell", over_sample=1,
-            gsd_m=gsd, tile_px=(context_px, context_px),
-            input_range=in_range, input_scaling=in_how,
+            embedding=emb[keep],
+            cell_id=cells[keep],
+            parent_level=tl,
+            coverage=cov[keep],
+            projection="percell",
+            over_sample=1,
+            gsd_m=gsd,
+            tile_px=(context_px, context_px),
+            input_range=in_range,
+            input_scaling=in_how,
         )
         # the same field is exposed through the patch_* names so that code
         # written for the tiled modes keeps working unchanged
-        res.patch_embedding, res.patch_cell_id, res.patch_level = (
-            res.embedding, res.cell_id, tl)
+        res.patch_embedding, res.patch_cell_id, res.patch_level = (res.embedding, res.cell_id, tl)
         res.patch_lon, res.patch_lat = _pix2ang(tl, res.cell_id)
         return res
 
-    step = DINOV3_PATCH // n                       # window stride, in pixels
+    step = DINOV3_PATCH // n  # window stride, in pixels
     shifts = [(a * step, b * step) for a in range(n) for b in range(n)]
 
     # ---- build the images ------------------------------------------------
@@ -1934,12 +2045,13 @@ def GetDINOV3SAT(
             H = W = pow2_cover_px(all_centres, parent_level, gsd)
         elif isinstance(tile_px, str):
             if tile_px == "exact":
-                H = W = 2 ** k
+                H = W = 2**k
             elif tile_px == "cover":
                 H, W = parent_cover_px(all_centres, parent_level, gsd)
             else:
-                raise ValueError("tile_px must be an int, a (rows, cols) pair, "
-                                 "'exact' or 'cover'")
+                raise ValueError(
+                    "tile_px must be an int, a (rows, cols) pair, " "'exact' or 'cover'"
+                )
         elif np.isscalar(tile_px):
             H = W = int(tile_px)
         else:
@@ -1950,14 +2062,32 @@ def GetDINOV3SAT(
         if stride != 1.0:
             # sliding window over the images: centres every `stride` cell
             centre_ids, cell_level, c_lon, c_lat, on_grid = stride_centres(
-                all_centres, parent_level, stride)
+                all_centres, parent_level, stride
+            )
             tiles0, _valid, coverage, _lon, _lat = _tangent_images(
-                d, ids, level, c_lon, c_lat, H, W, gsd / EARTH_RADIUS_M,
-                interpolation=interpolation, fill=fill, keep_lonlat=False)
+                d,
+                ids,
+                level,
+                c_lon,
+                c_lat,
+                H,
+                W,
+                gsd / EARTH_RADIUS_M,
+                interpolation=interpolation,
+                fill=fill,
+                keep_lonlat=False,
+            )
         else:
             tiles0, centre_ids, _valid, coverage, _lon, _lat = tangent_tiles(
-                d, ids, level, parent_level, tile_px=(H, W), gsd_m=gsd,
-                interpolation=interpolation, fill=fill, duplicates=duplicates,
+                d,
+                ids,
+                level,
+                parent_level,
+                tile_px=(H, W),
+                gsd_m=gsd,
+                interpolation=interpolation,
+                fill=fill,
+                duplicates=duplicates,
             )
             cell_level, on_grid = int(parent_level), np.ones(centre_ids.size, bool)
             c_lon, c_lat = _pix2ang(parent_level, centre_ids)
@@ -1969,10 +2099,20 @@ def GetDINOV3SAT(
             if sh == (0.0, 0.0):
                 views.append(tiles0[keep])
             else:
-                views.append(tangent_tiles(
-                    d, ids, level, parent_level, tile_px=(H, W), gsd_m=gsd, shift=sh,
-                    interpolation=interpolation, fill=fill, duplicates=duplicates,
-                )[0][keep])
+                views.append(
+                    tangent_tiles(
+                        d,
+                        ids,
+                        level,
+                        parent_level,
+                        tile_px=(H, W),
+                        gsd_m=gsd,
+                        shift=sh,
+                        interpolation=interpolation,
+                        fill=fill,
+                        duplicates=duplicates,
+                    )[0][keep]
+                )
         tok_h, tok_w = H // DINOV3_PATCH, W // DINOV3_PATCH
     else:
         S = int(tile_px) if tile_px is not None else (1 << k)
@@ -1985,9 +2125,9 @@ def GetDINOV3SAT(
         tiles0, centre_ids, coverage = tiles0[keep], centre_ids[keep], coverage[keep]
         tok_h = tok_w = S // DINOV3_PATCH - (1 if n > 1 else 0)
         views = []
-        for (dy, dx) in shifts:
+        for dy, dx in shifts:
             h, w = DINOV3_PATCH * tok_h, DINOV3_PATCH * tok_w
-            views.append(np.ascontiguousarray(tiles0[:, :, dy:dy + h, dx:dx + w]))
+            views.append(np.ascontiguousarray(tiles0[:, :, dy : dy + h, dx : dx + w]))
         H, W = S, S
 
     M = views[0].shape[0]
@@ -2005,15 +2145,15 @@ def GetDINOV3SAT(
     # "centre" pooling: the tokens covering a square of the parent cell's size
     # (2**k px) at the image centre -- the cell itself, while the network
     # still sees the whole image as context
-    cr0, cnr, cc0, cnc = _centre_window(tok_h, tok_w, 2 ** k)
+    cr0, cnr, cc0, cnc = _centre_window(tok_h, tok_w, 2**k)
 
     cls_sum, D = None, 0
-    tok = None                                     # [M, n*tok_h, n*tok_w, D]
+    tok = None  # [M, n*tok_h, n*tok_w, D]
     with torch.inference_mode():
         for v, (a, b) in zip(views, [(a, b) for a in range(n) for b in range(n)]):
             cls_out, patch_out = [], []
             for i in range(0, M, batch_size):
-                x = torch.from_numpy(v[i:i + batch_size]).to(dev)
+                x = torch.from_numpy(v[i : i + batch_size]).to(dev)
                 x = (x - mean_t) / std_t
                 with torch.autocast(device_type="cuda", dtype=torch.bfloat16, enabled=use_ac):
                     cls, patches = _forward(model, x)
@@ -2026,7 +2166,7 @@ def GetDINOV3SAT(
                     val = torch.cat([cls, patches.mean(dim=1)], dim=1)
                 elif pooling == "centre":
                     g = patches.reshape(patches.shape[0], tok_h, tok_w, -1)
-                    val = g[:, cr0:cr0 + cnr, cc0:cc0 + cnc].mean(dim=(1, 2))
+                    val = g[:, cr0 : cr0 + cnr, cc0 : cc0 + cnc].mean(dim=(1, 2))
                 else:
                     raise ValueError("pooling must be 'cls', 'mean', 'cls+mean' or 'centre'")
                 cls_out.append(val.cpu())
@@ -2071,16 +2211,17 @@ def GetDINOV3SAT(
 
     if projection == "nested":
         Fh, Fw = tok_h * n, tok_w * n
-        full = S * n // DINOV3_PATCH               # cells per axis at token_level
+        full = S * n // DINOV3_PATCH  # cells per axis at token_level
         off = int((DINOV3_PATCH - 1) / 2.0 // step)
         f = np.arange(Fh) + off
         col = np.tile(f, (Fh, 1))
         row = np.repeat(f[:, None], Fw, axis=1)
-        rel = xy_to_nested(col, (full - 1) - row)             # [Fh, Fw]
+        rel = xy_to_nested(col, (full - 1) - row)  # [Fh, Fw]
         shift_bits = 2 * (token_level - int(parent_level))
         res.patch_cell_id = ((centre_ids[:, None, None] << shift_bits) + rel[None]).reshape(-1)
-        res.patch_embedding = (tok.reshape(-1, D) if tok is not None
-                               else np.zeros((0, 0), np.float32))
+        res.patch_embedding = (
+            tok.reshape(-1, D) if tok is not None else np.zeros((0, 0), np.float32)
+        )
         return res
 
     # Tangent mode: the tokens sit on a square metric grid while the HEALPix
@@ -2091,36 +2232,37 @@ def GetDINOV3SAT(
     # field at their positions.  Every cell then carries exactly one embedding
     # and the output has no holes.
     c_lev = token_level - int(parent_level)
-    child = ((centre_ids[:, None] << (2 * c_lev))
-             + np.arange(4 ** c_lev, dtype=np.int64)[None])          # [M, Nc]
+    child = (centre_ids[:, None] << (2 * c_lev)) + np.arange(4**c_lev, dtype=np.int64)[
+        None
+    ]  # [M, Nc]
     lon, lat = _pix2ang(token_level, child.reshape(-1))
     lon, lat = lon.reshape(child.shape), lat.reshape(child.shape)
 
     clon, clat = _pix2ang(parent_level, centre_ids)
-    xi, eta = lonlat_to_offsets(clon, clat, lon, lat)                # [M, Nc]
+    xi, eta = lonlat_to_offsets(clon, clat, lon, lat)  # [M, Nc]
 
     px = gsd / EARTH_RADIUS_M
     half = (DINOV3_PATCH - 1) / 2.0
     col = (xi / px + (W - 1) / 2.0 - half) / step
     row = ((H - 1) / 2.0 - eta / px - half) / step
-    outside = ((col < -0.5) | (col > tok_w * n - 0.5)
-               | (row < -0.5) | (row > tok_h * n - 0.5))
+    outside = (col < -0.5) | (col > tok_w * n - 0.5) | (row < -0.5) | (row > tok_h * n - 0.5)
     if outside.any():
         warnings.warn(
             f"{int(outside.sum())} of {outside.size} cells fall outside the tangent "
             "image and take the nearest token; use a larger tile_px",
-            RuntimeWarning, stacklevel=2,
+            RuntimeWarning,
+            stacklevel=2,
         )
     ci = np.clip(np.rint(col).astype(np.int64), 0, tok_w * n - 1)
     ri = np.clip(np.rint(row).astype(np.int64), 0, tok_h * n - 1)
 
     m = np.arange(child.shape[0])[:, None]
-    res.patch_embedding = (tok[m, ri, ci].reshape(-1, D) if tok is not None
-                           else np.zeros((0, 0), np.float32))
+    res.patch_embedding = (
+        tok[m, ri, ci].reshape(-1, D) if tok is not None else np.zeros((0, 0), np.float32)
+    )
     res.patch_cell_id = child.reshape(-1)
     res.patch_lon, res.patch_lat = lon.reshape(-1), lat.reshape(-1)
     return res
-
 
 
 __all__ = [

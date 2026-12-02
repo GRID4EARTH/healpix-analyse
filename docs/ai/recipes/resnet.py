@@ -30,14 +30,16 @@ class ResBlock(nn.Module):
     def __init__(self, level, cell_ids, channels, groups=4):
         super().__init__()
         self.norm1 = HealPixGroupNorm(groups, channels)
-        self.conv1 = HealPixConv(level, channels, channels, kernel_sz=3,
-                                 cell_ids=cell_ids, device=DEVICE)
+        self.conv1 = HealPixConv(
+            level, channels, channels, kernel_sz=3, cell_ids=cell_ids, device=DEVICE
+        )
         self.norm2 = HealPixGroupNorm(groups, channels)
-        self.conv2 = HealPixConv(level, channels, channels, kernel_sz=3,
-                                 cell_ids=cell_ids, device=DEVICE)
+        self.conv2 = HealPixConv(
+            level, channels, channels, kernel_sz=3, cell_ids=cell_ids, device=DEVICE
+        )
         self.act = nn.GELU()
 
-    def forward(self, x, mask):           # x [B, C, N], mask [B, N] bool
+    def forward(self, x, mask):  # x [B, C, N], mask [B, N] bool
         h = self.conv1(self.act(self.norm1(x, mask)))
         h = self.conv2(self.act(self.norm2(h, mask)))
         return x + h
@@ -52,8 +54,8 @@ class Pool(nn.Module):
         self.cell_ids_out = np.unique(np.asarray(cell_ids) // 4)  # the output cells
 
     def forward(self, x, mask):
-        y, _ = self.down(x)                    # [B, C, N] -> [B, C, N / 4]
-        m, _ = self.down(mask.to(x.dtype))     # fraction of valid children
+        y, _ = self.down(x)  # [B, C, N] -> [B, C, N / 4]
+        m, _ = self.down(mask.to(x.dtype))  # fraction of valid children
         return y, m > 0
 
 
@@ -61,20 +63,21 @@ class Classifier(nn.Module):
     def __init__(self, level, cell_ids, in_channels, n_classes, width=16):
         super().__init__()
         ids1 = np.asarray(cell_ids)
-        self.stem = HealPixConv(level, in_channels + 1, width, kernel_sz=3,
-                                cell_ids=ids1, device=DEVICE)
+        self.stem = HealPixConv(
+            level, in_channels + 1, width, kernel_sz=3, cell_ids=ids1, device=DEVICE
+        )
         self.block1 = ResBlock(level, ids1, width)
         self.pool = Pool(level, ids1)
         self.block2 = ResBlock(level - 1, self.pool.cell_ids_out, width)
         self.head = nn.Linear(width, n_classes)
 
-    def forward(self, x):                  # x [B, C, N], NaN = missing
-        mask = torch.isfinite(x).all(dim=1)                     # [B, N]
+    def forward(self, x):  # x [B, C, N], NaN = missing
+        mask = torch.isfinite(x).all(dim=1)  # [B, N]
         x = torch.cat([torch.nan_to_num(x), mask[:, None].to(x.dtype)], dim=1)
         h = self.block1(self.stem(x), mask)
         h, mask = self.pool(h, mask)
         h = self.block2(h, mask)
-        return self.head(global_pool(h, mask))                  # [B, n_classes]
+        return self.head(global_pool(h, mask))  # [B, n_classes]
 
 
 def main(level=4):
@@ -83,7 +86,7 @@ def main(level=4):
     model = Classifier(level, cell_ids, in_channels=3, n_classes=5).to(DEVICE)
 
     x = torch.randn(8, 3, len(cell_ids), device=DEVICE)
-    x[:, :, :50] = float("nan")                                 # a gap
+    x[:, :, :50] = float("nan")  # a gap
     logits = model(x)
     loss = nn.functional.cross_entropy(logits, torch.randint(0, 5, (8,), device=DEVICE))
     loss.backward()

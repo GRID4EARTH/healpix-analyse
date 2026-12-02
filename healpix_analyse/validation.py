@@ -55,7 +55,8 @@ def smooth_test_field(cell_ids: np.ndarray, level: int, ellipsoid: str = "sphere
     reported separately rather than folded into one number.
     """
     lon_deg, lat_deg = healpix_geo.nested.healpix_to_lonlat(
-        np.asarray(cell_ids, dtype=np.int64).tolist(), level,
+        np.asarray(cell_ids, dtype=np.int64).tolist(),
+        level,
         ellipsoid=canonicalize_ellipsoid(ellipsoid),
     )
     lon = np.radians(np.asarray(lon_deg, dtype=np.float64))
@@ -69,9 +70,7 @@ def _pixel_unit_vectors(cell_ids: np.ndarray, level: int, ellipsoid: str) -> np.
     )
     lon = np.radians(np.asarray(lon_deg, dtype=np.float64))
     lat = np.radians(np.asarray(lat_deg, dtype=np.float64))
-    return np.stack(
-        [np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)], axis=-1
-    )
+    return np.stack([np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)], axis=-1)
 
 
 def direct_spherical_convolution(
@@ -128,7 +127,7 @@ def direct_spherical_convolution(
         raise ValueError("x and cell_ids must have the same length")
 
     nside = 2 ** int(level)
-    alpha_pix = np.sqrt(4.0 * np.pi / (12.0 * nside ** 2))
+    alpha_pix = np.sqrt(4.0 * np.pi / (12.0 * nside**2))
     max_rho_pix = (kernel_sz // 2) * np.sqrt(2.0) + 0.5
     radius_rad = min(max_rho_pix * alpha_pix, np.pi)
 
@@ -189,9 +188,15 @@ def direct_reference_operator_factory(
     def reference_fn(cell_ids, level):
         def operator(x):
             return direct_spherical_convolution(
-                x, cell_ids, level, kernel,
-                weights=weights, kernel_sz=kernel_sz, ellipsoid=ellipsoid,
-                restore_mask=False, normalize=normalize,
+                x,
+                cell_ids,
+                level,
+                kernel,
+                weights=weights,
+                kernel_sz=kernel_sz,
+                ellipsoid=ellipsoid,
+                restore_mask=False,
+                normalize=normalize,
             )
 
         return operator

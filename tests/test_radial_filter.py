@@ -101,16 +101,12 @@ def _immediate_neighbours(
     )
 
     row = np.asarray(raw, dtype=np.int64)[0]
-    valid = row[
-        row >= 0
-    ].astype(
+    valid = row[row >= 0].astype(
         np.uint64,
         copy=False,
     )
 
-    valid = valid[
-        valid != np.uint64(center)
-    ]
+    valid = valid[valid != np.uint64(center)]
 
     return np.unique(valid)
 
@@ -174,15 +170,16 @@ def _find_base_pixel_crossing_pair(
             center,
             refinement_level,
         ):
-            if _base_pixel_id(
-                int(neighbour),
-                refinement_level,
-            ) != center_base:
+            if (
+                _base_pixel_id(
+                    int(neighbour),
+                    refinement_level,
+                )
+                != center_base
+            ):
                 return center, int(neighbour)
 
-    raise AssertionError(
-        "Could not find a HEALPix base-pixel boundary crossing pair."
-    )
+    raise AssertionError("Could not find a HEALPix base-pixel boundary crossing pair.")
 
 
 def _find_longitude_wrap_pair(
@@ -205,15 +202,10 @@ def _find_longitude_wrap_pair(
             center,
             refinement_level,
         ):
-            if abs(
-                lon[center]
-                - lon[int(neighbour)]
-            ) > 300.0:
+            if abs(lon[center] - lon[int(neighbour)]) > 300.0:
                 return center, int(neighbour)
 
-    raise AssertionError(
-        "Could not find an immediate HEALPix pair across longitude wrap."
-    )
+    raise AssertionError("Could not find an immediate HEALPix pair across longitude wrap.")
 
 
 def _highest_latitude_cell(
@@ -231,9 +223,7 @@ def _highest_latitude_cell(
         refinement_level,
     )
 
-    return int(
-        np.argmax(lat)
-    )
+    return int(np.argmax(lat))
 
 
 def _output_position(
@@ -241,9 +231,7 @@ def _output_position(
     cell: int,
 ) -> int:
     """Return one output position for a cell in an explicitly ordered domain."""
-    positions = np.where(
-        domain == np.uint64(cell)
-    )[0]
+    positions = np.where(domain == np.uint64(cell))[0]
 
     assert positions.size == 1
     return int(positions[0])
@@ -422,10 +410,13 @@ def test_radius_zero_is_center_only_identity():
         refinement_level,
     )
 
-    values = np.arange(
-        domain.size,
-        dtype=np.float64,
-    ) + 1.0
+    values = (
+        np.arange(
+            domain.size,
+            dtype=np.float64,
+        )
+        + 1.0
+    )
 
     result = radial_filter(
         values,
@@ -479,9 +470,7 @@ def test_scalar_kernel_weight_is_supported():
 
     # The centre output sees every cell in this compact domain.  Every valid
     # contribution has weight 2, so the raw weighted sum is 2 * cell count.
-    assert result[center_position] == pytest.approx(
-        2.0 * domain.size
-    )
+    assert result[center_position] == pytest.approx(2.0 * domain.size)
 
 
 def test_custom_radial_kernel_matches_manual_weighted_sum():
@@ -507,9 +496,7 @@ def test_custom_radial_kernel_matches_manual_weighted_sum():
     scale_m = radius_m / 2.0
 
     def kernel(distance_m):
-        return 1.0 / (
-            1.0 + distance_m / scale_m
-        )
+        return 1.0 / (1.0 + distance_m / scale_m)
 
     result = radial_filter(
         values,
@@ -533,10 +520,7 @@ def test_custom_radial_kernel_matches_manual_weighted_sum():
         dtype=np.float64,
     )
 
-    expected = np.sum(
-        kernel(distances)
-        * values
-    )
+    expected = np.sum(kernel(distances) * values)
 
     np.testing.assert_allclose(
         result[
@@ -566,11 +550,14 @@ def test_negative_finite_radial_weights_are_allowed():
         dtype=np.uint64,
     )
 
-    radius_m = _pair_distance_m(
-        center,
-        neighbour,
-        refinement_level,
-    ) * 1.01
+    radius_m = (
+        _pair_distance_m(
+            center,
+            neighbour,
+            refinement_level,
+        )
+        * 1.01
+    )
 
     values = np.array(
         [3.0, 5.0],
@@ -594,9 +581,7 @@ def test_negative_finite_radial_weights_are_allowed():
         domain=domain,
     )
 
-    assert result[0] == pytest.approx(
-        3.0 - 5.0
-    )
+    assert result[0] == pytest.approx(3.0 - 5.0)
 
 
 # ---------------------------------------------------------------------------
@@ -618,11 +603,14 @@ def test_gaussian_filter_matches_explicit_radial_gaussian():
         domain.size,
     )
 
-    sigma_m = _radius_reaching_domain_from_center(
-        center,
-        domain,
-        refinement_level,
-    ) / 2.0
+    sigma_m = (
+        _radius_reaching_domain_from_center(
+            center,
+            domain,
+            refinement_level,
+        )
+        / 2.0
+    )
     truncate = 2.0
     radius_m = sigma_m * truncate
 
@@ -631,9 +619,7 @@ def test_gaussian_filter_matches_explicit_radial_gaussian():
         domain,
         refinement_level,
         radius_m=radius_m,
-        kernel=lambda d: np.exp(
-            -0.5 * (d / sigma_m) ** 2
-        ),
+        kernel=lambda d: np.exp(-0.5 * (d / sigma_m) ** 2),
         normalize=True,
         domain=domain,
     )
@@ -783,18 +769,21 @@ def test_gaussian_constant_field_preserved_at_partial_domain_boundary():
         dtype=np.uint64,
     )
 
-    radius_m = max(
-        _pair_distance_m(
-            center,
-            inside,
-            refinement_level,
-        ),
-        _pair_distance_m(
-            center,
-            outside,
-            refinement_level,
-        ),
-    ) * 1.01
+    radius_m = (
+        max(
+            _pair_distance_m(
+                center,
+                inside,
+                refinement_level,
+            ),
+            _pair_distance_m(
+                center,
+                outside,
+                refinement_level,
+            ),
+        )
+        * 1.01
+    )
 
     result = gaussian_filter(
         values,
@@ -831,11 +820,14 @@ def test_nan_neighbour_is_excluded_and_remaining_weights_renormalized():
         dtype=np.float64,
     )
 
-    radius_m = _pair_distance_m(
-        center,
-        neighbour,
-        refinement_level,
-    ) * 1.01
+    radius_m = (
+        _pair_distance_m(
+            center,
+            neighbour,
+            refinement_level,
+        )
+        * 1.01
+    )
 
     result = radial_filter(
         values,
@@ -865,9 +857,7 @@ def test_nan_neighbour_is_excluded_and_remaining_weights_renormalized():
 
 def test_filter_crosses_healpix_base_pixel_boundary():
     refinement_level = 3
-    center, neighbour = _find_base_pixel_crossing_pair(
-        refinement_level
-    )
+    center, neighbour = _find_base_pixel_crossing_pair(refinement_level)
 
     assert _base_pixel_id(
         center,
@@ -886,11 +876,14 @@ def test_filter_crosses_healpix_base_pixel_boundary():
         [0.0, 1.0],
     )
 
-    radius_m = _pair_distance_m(
-        center,
-        neighbour,
-        refinement_level,
-    ) * 1.01
+    radius_m = (
+        _pair_distance_m(
+            center,
+            neighbour,
+            refinement_level,
+        )
+        * 1.01
+    )
 
     result = radial_filter(
         values,
@@ -911,21 +904,16 @@ def test_filter_crosses_healpix_base_pixel_boundary():
     ] == pytest.approx(1.0)
 
 
-
 def test_filter_crosses_longitude_wrap():
     refinement_level = 5
-    center, neighbour = _find_longitude_wrap_pair(
-        refinement_level
-    )
+    center, neighbour = _find_longitude_wrap_pair(refinement_level)
 
     lon, _ = _cell_centres(
         np.array([center, neighbour], dtype=np.uint64),
         refinement_level,
     )
 
-    assert abs(
-        lon[0] - lon[1]
-    ) > 300.0
+    assert abs(lon[0] - lon[1]) > 300.0
 
     domain = np.array(
         [center, neighbour],
@@ -936,11 +924,14 @@ def test_filter_crosses_longitude_wrap():
         [0.0, 2.0],
     )
 
-    radius_m = _pair_distance_m(
-        center,
-        neighbour,
-        refinement_level,
-    ) * 1.01
+    radius_m = (
+        _pair_distance_m(
+            center,
+            neighbour,
+            refinement_level,
+        )
+        * 1.01
+    )
 
     result = radial_filter(
         values,
@@ -960,12 +951,9 @@ def test_filter_crosses_longitude_wrap():
     ] == pytest.approx(2.0)
 
 
-
 def test_filter_works_near_polar_region():
     refinement_level = 5
-    center = _highest_latitude_cell(
-        refinement_level
-    )
+    center = _highest_latitude_cell(refinement_level)
     neighbours = _immediate_neighbours(
         center,
         refinement_level,
@@ -984,11 +972,14 @@ def test_filter_works_near_polar_region():
     )
     assert lat[0] > 80.0
 
-    radius_m = _pair_distance_m(
-        center,
-        neighbour,
-        refinement_level,
-    ) * 1.01
+    radius_m = (
+        _pair_distance_m(
+            center,
+            neighbour,
+            refinement_level,
+        )
+        * 1.01
+    )
 
     result = radial_filter(
         np.array([3.0, 9.0]),
@@ -1000,9 +991,7 @@ def test_filter_works_near_polar_region():
         domain=domain,
     )
 
-    assert np.all(
-        np.isfinite(result)
-    )
+    assert np.all(np.isfinite(result))
 
 
 # ---------------------------------------------------------------------------
@@ -1023,9 +1012,7 @@ def test_same_metric_geometry_gives_same_gaussian_response_across_levels(
     behaviour.  This test specifically prevents accidental introduction of a
     refinement-level-dependent ``sigma_pixels`` or ring scaling inside #28.
     """
-    module = importlib.import_module(
-        "healpix_analyse.radial_filter"
-    )
+    module = importlib.import_module("healpix_analyse.radial_filter")
 
     cell_ids = np.array(
         [10, 11],
@@ -1150,7 +1137,6 @@ def test_numpy_torch_consistency():
     )
 
 
-
 def test_torch_autograd_through_radial_filter():
     refinement_level = 5
     center = 1000
@@ -1187,9 +1173,7 @@ def test_torch_autograd_through_radial_filter():
     loss.backward()
 
     assert values.grad is not None
-    assert torch.all(
-        torch.isfinite(values.grad)
-    )
+    assert torch.all(torch.isfinite(values.grad))
 
 
 @pytest.mark.skipif(

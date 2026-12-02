@@ -37,7 +37,6 @@ Connected components::
     )
 """
 
-
 # ---------------------------------------------------------------------------
 # Multi-resolution operators
 # ---------------------------------------------------------------------------
@@ -289,7 +288,6 @@ __all__ = [
     "DEFAULT_WINDOW_SHIFT",
     "binary_dilation",
     "binary_erosion",
-
     # ------------------------------------------------------------------
     # Spherical harmonic transforms
     # ------------------------------------------------------------------
@@ -300,7 +298,6 @@ __all__ = [
     "alm2map_latlon",
     "compute_weights",
     "grid_summary",
-
     # ------------------------------------------------------------------
     # Local flat-sky FFT
     # ------------------------------------------------------------------
@@ -316,20 +313,17 @@ __all__ = [
     "wavelet_power_spectrum",
     "wavelet_morlet",
     "wavelet_morlet_isotropic",
-
     # ------------------------------------------------------------------
     # Minkowski functionals — 2D planar
     # ------------------------------------------------------------------
     "minkowski_functionals",
     "minkowski_curves",
-
     # ------------------------------------------------------------------
     # Minkowski functionals — HEALPix
     # ------------------------------------------------------------------
     "build_healpix_adjacency",
     "minkowski_functionals_healpix",
     "minkowski_curves_healpix",
-
     # ------------------------------------------------------------------
     # HEALPix neighbourhood reductions
     # ------------------------------------------------------------------
@@ -339,12 +333,10 @@ __all__ = [
     "mean_filter",
     "min_filter",
     "max_filter",
-
     # ------------------------------------------------------------------
     # HEALPix geographical weighted filtering
     # ------------------------------------------------------------------
     "directional_filter",
-
     # ------------------------------------------------------------------
     # HEALPix radial filtering
     # ------------------------------------------------------------------
@@ -357,7 +349,6 @@ __all__ = [
     "radial_filter_operator",
     "configure_radial_filter_cache",
     "radial_filter_cache_info",
-
     # ------------------------------------------------------------------
     # HEALPix scalar-field gradients
     # ------------------------------------------------------------------
@@ -365,7 +356,6 @@ __all__ = [
     "gradient_magnitude",
     "directional_derivative",
     "HealPixGradient",
-
     # ------------------------------------------------------------------
     # HEALPix connected components
     # ------------------------------------------------------------------
@@ -374,7 +364,6 @@ __all__ = [
     "component_area",
     "healpix_cell_area",
     "remove_small_components",
-
     # ------------------------------------------------------------------
     # DINOv3 embeddings of NESTED blocks
     # ------------------------------------------------------------------
@@ -383,7 +372,6 @@ __all__ = [
     "load_dinov3_sat",
     "nested_to_tiles",
     "tiles_to_nested",
-
     # ------------------------------------------------------------------
     # Batched data augmentation
     # ------------------------------------------------------------------
@@ -403,7 +391,6 @@ __all__ = [
     "RandomCrop",
     "gauge_rotate",
     "neighbour_mismatch",
-
     # ------------------------------------------------------------------
     # AI layers: masked normalisation, pooling, positional encodings
     # ------------------------------------------------------------------

@@ -90,9 +90,9 @@ def _patch_grid(N: int, nside: int, step: float | None = None) -> np.ndarray:
     alpha_pix = _cell_angle(nside) if step is None else float(step)
     dtheta = np.sqrt(xx**2 + yy**2).ravel() * alpha_pix
     dphi = np.arctan2(yy, xx).ravel()
-    return np.stack([np.sin(dtheta) * np.cos(dphi),
-                     np.sin(dtheta) * np.sin(dphi),
-                     np.cos(dtheta)], axis=-1)
+    return np.stack(
+        [np.sin(dtheta) * np.cos(dphi), np.sin(dtheta) * np.sin(dphi), np.cos(dtheta)], axis=-1
+    )
 
 
 def _lonlat_to_vec(lon_deg, lat_deg):
@@ -105,16 +105,18 @@ def _ref_direction(gauge_type, singularity_lonlat, ref_direction):
     :class:`~healpix_analyse.convol.HealPixConv`."""
     if gauge_type not in ("projected_ref", "two_ref"):
         if singularity_lonlat is not None:
-            raise ValueError("singularity_lonlat is only valid for "
-                             "gauge_type='projected_ref' or 'two_ref'.")
+            raise ValueError(
+                "singularity_lonlat is only valid for " "gauge_type='projected_ref' or 'two_ref'."
+            )
         return None
     if singularity_lonlat is not None:
         if gauge_type == "projected_ref":
             rd = _lonlat_to_vec(*singularity_lonlat)
         else:
             if len(singularity_lonlat) != 2:
-                raise ValueError("For gauge_type='two_ref', singularity_lonlat must be "
-                                 "two (lon, lat) pairs.")
+                raise ValueError(
+                    "For gauge_type='two_ref', singularity_lonlat must be " "two (lon, lat) pairs."
+                )
             rd = np.stack([_lonlat_to_vec(*ll) for ll in singularity_lonlat])
     elif ref_direction is not None:
         rd = np.asarray(ref_direction, dtype=np.float64)
@@ -123,8 +125,11 @@ def _ref_direction(gauge_type, singularity_lonlat, ref_direction):
         if gauge_type == "projected_ref":
             rd = rd.ravel()
     else:
-        rd = (np.array([1.0, 0.0, 0.0]) if gauge_type == "projected_ref"
-              else np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]))
+        rd = (
+            np.array([1.0, 0.0, 0.0])
+            if gauge_type == "projected_ref"
+            else np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+        )
     return rd / np.linalg.norm(rd, axis=-1, keepdims=True)
 
 
@@ -351,8 +356,10 @@ class HealPixPatches(nn.Module):
                 raise ValueError("pixel_size must be a positive number of metres.")
             self._step = self.pixel_size / authalic_radius(self.ellipsoid)
             if (N - 1) / 2.0 * math.sqrt(2.0) * self._step >= math.pi / 2:
-                raise ValueError(f"a patch of {N} pixels of {self.pixel_size} m reaches "
-                                 "beyond a quarter of the sphere from its centre.")
+                raise ValueError(
+                    f"a patch of {N} pixels of {self.pixel_size} m reaches "
+                    "beyond a quarter of the sphere from its centre."
+                )
             ratio = N * self._step / _cell_angle(self.nside)
             p_cov = int(min(self.level, max(0, math.floor(math.log2(ratio) + 1e-9))))
         if isinstance(centres, str):
@@ -364,11 +371,13 @@ class HealPixPatches(nn.Module):
                 raise ValueError("centres must be 'coarse', 'all' or a level.")
             centre_level = int(centres)
             if not self.level - p_cov <= centre_level <= self.level:
-                raise ValueError(f"centres={centre_level} must lie in "
-                                 f"[{self.level - p_cov}, {self.level}] for "
-                                 f"patch_size={N} at level {self.level}"
-                                 + ("" if self.pixel_size is None
-                                    else f" and pixel_size={self.pixel_size} m") + ".")
+                raise ValueError(
+                    f"centres={centre_level} must lie in "
+                    f"[{self.level - p_cov}, {self.level}] for "
+                    f"patch_size={N} at level {self.level}"
+                    + ("" if self.pixel_size is None else f" and pixel_size={self.pixel_size} m")
+                    + "."
+                )
         if mode == "nested" and centre_level != self.level - self.p:
             raise ValueError("mode='nested' tiles the domain: use centres='coarse'.")
         if gauge_type not in _GAUGE_TYPES:
@@ -421,16 +430,18 @@ class HealPixPatches(nn.Module):
         elif centres == "all":
             centre_ids = ids_np.copy()
         else:
-            centre_ids = (np.unique(ids_np >> (2 * (self.level - centre_level)))
-                          if self.partial
-                          else np.arange(12 * 4**centre_level, dtype=np.int64))
+            centre_ids = (
+                np.unique(ids_np >> (2 * (self.level - centre_level)))
+                if self.partial
+                else np.arange(12 * 4**centre_level, dtype=np.int64)
+            )
         self.M = centre_ids.size
         self.P = N * N
 
         # ---- geometry [J, M*G*P] ----
         if mode == "nested":
-            a, b = np.meshgrid(np.arange(N), np.arange(N), indexing="ij")   # row, col
-            perm = xy_to_nested(b.ravel(), (N - 1) - a.ravel())             # [P] child index
+            a, b = np.meshgrid(np.arange(N), np.arange(N), indexing="ij")  # row, col
+            perm = xy_to_nested(b.ravel(), (N - 1) - a.ravel())  # [P] child index
             cells = (centre_ids[:, None] * Q + perm[None, :]).reshape(1, -1)
             pos, present = _bind(cells, ids_np, not self.partial, self._sorted)
             w = present.astype(np.float64)
@@ -444,31 +455,34 @@ class HealPixPatches(nn.Module):
             # centre_ids are checked by the second test)
             self.contiguous = (not self.partial and not explicit_centres) or (
                 self.K == self.M * Q
-                and np.array_equal(ids_np, (centre_ids[:, None] * Q + np.arange(Q)).ravel()))
+                and np.array_equal(ids_np, (centre_ids[:, None] * Q + np.arange(Q)).ravel())
+            )
             idx_t = torch.as_tensor(pos, dtype=torch.int32)
             w_t = torch.as_tensor(w, dtype=gdtype)
         else:
             self.contiguous = False
             lon, lat = healpix_geo.nested.healpix_to_lonlat(
-                centre_ids, self.centre_level, ellipsoid="sphere")
+                centre_ids, self.centre_level, ellipsoid="sphere"
+            )
             k_ell = None
             if self.ellipsoid != "sphere" and N > 1:
                 _, lat_g = healpix_geo.nested.healpix_to_lonlat(
-                    centre_ids, self.centre_level, ellipsoid=self.ellipsoid)
+                    centre_ids, self.centre_level, ellipsoid=self.ellipsoid
+                )
                 k_ell = authalic_scale(np.asarray(lat_g, dtype=np.float64), self.ellipsoid)
             th = np.deg2rad(90.0 - np.asarray(lat, dtype=np.float64))
             ph = np.deg2rad(np.asarray(lon, dtype=np.float64))
             # built in float64 whatever the dtype, as HealPixConv: which cells a
             # grid point reads must not depend on rounding
-            R = _build_rotation_matrices(th, ph, self.G, gauge_type, "cpu", torch.float64,
-                                         ref_direction=self.ref_direction)   # [M, G, 3, 3]
-            vec = torch.as_tensor(_patch_grid(N, self.nside, self._step),
-                                  dtype=torch.float64)
+            R = _build_rotation_matrices(
+                th, ph, self.G, gauge_type, "cpu", torch.float64, ref_direction=self.ref_direction
+            )  # [M, G, 3, 3]
+            vec = torch.as_tensor(_patch_grid(N, self.nside, self._step), dtype=torch.float64)
             rot = torch.einsum("mgij,pj->mgpi", R, vec).reshape(-1, 3)
             del R
             if k_ell is not None:
                 rot = _stretch_to_ellipsoid(rot, th, ph, k_ell, self.G, self.P)
-            i4, w4 = _get_interp_weights(self.nside, rot, True, "cpu", torch.float64)   # [4, R]
+            i4, w4 = _get_interp_weights(self.nside, rot, True, "cpu", torch.float64)  # [4, R]
             del rot
             pos, present = _bind(i4.numpy(), ids_np, not self.partial, self._sorted)
             w4 = w4.numpy()
@@ -480,7 +494,7 @@ class HealPixPatches(nn.Module):
             coverage = w.sum(0)
             w = np.where(coverage > 0, w / np.where(coverage > 0, coverage, 1.0), 0.0)
             if not self.partial:
-                coverage = np.ones_like(coverage)   # not 1 - 2e-16
+                coverage = np.ones_like(coverage)  # not 1 - 2e-16
             idx_t = torch.as_tensor(pos, dtype=torch.int32)
             w_t = torch.as_tensor(w, dtype=gdtype)
 
@@ -491,8 +505,9 @@ class HealPixPatches(nn.Module):
             torch.as_tensor(coverage, dtype=gdtype).view(self.M, self.G, N, N).to(device),
             persistent=False,
         )
-        self.register_buffer("centre_ids", torch.as_tensor(centre_ids, device=device),
-                             persistent=False)
+        self.register_buffer(
+            "centre_ids", torch.as_tensor(centre_ids, device=device), persistent=False
+        )
         self._geom = None
 
     # ------------------------------------------------------------------
@@ -525,7 +540,8 @@ class HealPixPatches(nn.Module):
         ``ellipsoid`` (geodetic latitudes on an ellipsoid)."""
         ids = self.centre_ids.detach().cpu().numpy()
         lon, lat = healpix_geo.nested.healpix_to_lonlat(
-            ids, self.centre_level, ellipsoid=self.ellipsoid)
+            ids, self.centre_level, ellipsoid=self.ellipsoid
+        )
         return np.asarray(lon, dtype=np.float64), np.asarray(lat, dtype=np.float64)
 
     # ------------------------------------------------------------------
@@ -562,7 +578,7 @@ class HealPixPatches(nn.Module):
             raise ValueError(f"index must have shape [Ms] or [B={B}, Ms]; got {tuple(sel.shape)}.")
         if sel.numel():
             lo, hi = torch.aminmax(sel)
-            if int(lo) < 0 or int(hi) >= self.M:      # one device sync
+            if int(lo) < 0 or int(hi) >= self.M:  # one device sync
                 raise ValueError(f"index must lie in [0, {self.M}).")
         return sel.to(torch.int32).contiguous()
 
@@ -605,14 +621,15 @@ class HealPixPatches(nn.Module):
         sel = self._selection(index, B)
         if zorder:
             if self.mode != "nested" or not self.contiguous or sel is not None:
-                raise ValueError("zorder=True needs mode='nested' on the full sphere or a "
-                                 "complete sorted domain, without index.")
+                raise ValueError(
+                    "zorder=True needs mode='nested' on the full sphere or a "
+                    "complete sorted domain, without index."
+                )
             y = t.view(B, C, self.M, 1, self.P).permute(0, 2, 3, 1, 4)
             return self._restore(y, is_numpy, nd)
         if self.mode == "nested" and self.contiguous and sel is None:
             # one gather: [B, C, M, Q] viewed as [B, M, C, Q], pixels permuted
-            y = _NestedTiles.apply(t, self._perm, self._iperm, False).view(
-                B, self.M, 1, C, N, N)
+            y = _NestedTiles.apply(t, self._perm, self._iperm, False).view(B, self.M, 1, C, N, N)
         else:
             y = PatchExtractFunction.apply(t, self._geometry(), sel, self._opts(t))
             y = y.view(B, y.shape[1], self.G, C, N, N)
@@ -649,8 +666,9 @@ class HealPixPatches(nn.Module):
             t = t.unsqueeze(0)
         N = self.patch_size
         if t.dim() != 6 or t.shape[2] != self.G or tuple(t.shape[-2:]) != (N, N):
-            raise ValueError(f"y must have shape [B, Ms, {self.G}, C, {N}, {N}]; "
-                             f"got {tuple(t.shape)}.")
+            raise ValueError(
+                f"y must have shape [B, Ms, {self.G}, C, {N}, {N}]; " f"got {tuple(t.shape)}."
+            )
         B, Ms, G, C = t.shape[:4]
         sel = self._selection(index, B)
         if sel is None and Ms != self.M:
@@ -661,12 +679,15 @@ class HealPixPatches(nn.Module):
         if sel is not None and norm != "none" and sel.shape[1] > 1:
             srt = torch.sort(sel, dim=1).values
             if bool((srt[:, 1:] == srt[:, :-1]).any()):
-                raise ValueError("a normalised fold needs distinct centres in each row of "
-                                 "index; use norm='none' to sum repeated patches.")
+                raise ValueError(
+                    "a normalised fold needs distinct centres in each row of "
+                    "index; use norm='none' to sum repeated patches."
+                )
         if self.mode == "nested" and self.contiguous and sel is None:
             # every cell is read once, with weight 1: the three norms agree
-            out = _NestedTiles.apply(t5.reshape(B, self.M, C, self.P), self._perm,
-                                     self._iperm, True)
+            out = _NestedTiles.apply(
+                t5.reshape(B, self.M, C, self.P), self._perm, self._iperm, True
+            )
         else:
             if not t5.is_floating_point():
                 t5 = t5.to(self._w.dtype)
@@ -682,8 +703,10 @@ class HealPixPatches(nn.Module):
         return y.detach().cpu().numpy() if is_numpy else y
 
     def extra_repr(self):
-        return (f"level={self.level}, patch_size={self.patch_size}, mode={self.mode!r}, "
-                f"centres={self.centres!r}, centre_level={self.centre_level}, "
-                + ("" if self.pixel_size is None else f"pixel_size={self.pixel_size}, ")
-                + f"ellipsoid={self.ellipsoid!r}, n_centres={self.M}, n_gauges={self.G}, "
-                f"gauge_type={self.gauge_type!r}, partial={self.partial}")
+        return (
+            f"level={self.level}, patch_size={self.patch_size}, mode={self.mode!r}, "
+            f"centres={self.centres!r}, centre_level={self.centre_level}, "
+            + ("" if self.pixel_size is None else f"pixel_size={self.pixel_size}, ")
+            + f"ellipsoid={self.ellipsoid!r}, n_centres={self.M}, n_gauges={self.G}, "
+            f"gauge_type={self.gauge_type!r}, partial={self.partial}"
+        )

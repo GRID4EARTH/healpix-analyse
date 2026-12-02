@@ -36,9 +36,7 @@ def _reference_loop(level, cell_ids, neighbours_of):
 
 
 def _geo_neighbours(level):
-    return lambda gid: nested_neighbours(
-        np.array([gid]), level, connectivity="edge_or_vertex"
-    )[0]
+    return lambda gid: nested_neighbours(np.array([gid]), level, connectivity="edge_or_vertex")[0]
 
 
 def _regional_cells(level, seed=0):
@@ -47,9 +45,7 @@ def _regional_cells(level, seed=0):
     npix = 12 * 4**level
     rng = np.random.default_rng(seed)
     block = npix // 48
-    cells = np.concatenate(
-        [np.arange(0, block), np.arange(5 * block, 7 * block)]
-    )
+    cells = np.concatenate([np.arange(0, block), np.arange(5 * block, 7 * block)])
     return rng.permutation(cells)
 
 
@@ -102,8 +98,7 @@ def test_full_sphere_structure(level):
         assert (a, b) in edge_set and (a, c) in edge_set and (b, c) in edge_set
 
     x = torch.ones(1, npix, dtype=torch.float64)
-    mf = minkowski_functionals_healpix(x, edges, triangles, threshold=0.5,
-                                       temperature=1e3)
+    mf = minkowski_functionals_healpix(x, edges, triangles, threshold=0.5, temperature=1e3)
     assert torch.isfinite(mf["W2"]).all()
 
 
@@ -150,11 +145,7 @@ def test_cell_out_of_range():
 def test_matches_healpy_loop_when_available(level, nest):
     hp = pytest.importorskip("healpy")
     nside = 2**level
-    cells = (
-        np.arange(12 * nside**2)
-        if level == 0
-        else _regional_cells(level, seed=1)
-    )
+    cells = np.arange(12 * nside**2) if level == 0 else _regional_cells(level, seed=1)
     edges, triangles = build_healpix_adjacency(level, cells, nest=nest)
     ref_e, ref_t = _reference_loop(
         level,

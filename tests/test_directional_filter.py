@@ -54,9 +54,7 @@ def _pair_geometry(center: int, neighbour: int, refinement_level: int):
         np.array([center, neighbour], dtype=np.uint64),
         refinement_level,
     )
-    azimuth_deg, _, distance_m = _WGS84.inv(
-        lon[0], lat[0], lon[1], lat[1]
-    )
+    azimuth_deg, _, distance_m = _WGS84.inv(lon[0], lat[0], lon[1], lat[1])
     return float(distance_m), float(np.deg2rad(azimuth_deg) % (2.0 * np.pi))
 
 
@@ -79,26 +77,20 @@ def _choose_directional_neighbour(center, refinement_level, requested_azimuth_ra
     distances = []
     bearings = []
     for neighbour in neighbours:
-        distance_m, bearing_rad = _pair_geometry(
-            center, int(neighbour), refinement_level
-        )
+        distance_m, bearing_rad = _pair_geometry(center, int(neighbour), refinement_level)
         distances.append(distance_m)
         bearings.append(bearing_rad)
 
     distances = np.asarray(distances)
     bearings = np.asarray(bearings)
-    delta = (
-        bearings - requested_azimuth_rad + np.pi
-    ) % (2.0 * np.pi) - np.pi
+    delta = (bearings - requested_azimuth_rad + np.pi) % (2.0 * np.pi) - np.pi
     index = int(np.argmin(np.abs(delta)))
     return int(neighbours[index]), float(distances[index]), float(bearings[index])
 
 
 def _make_domain_around_center(center: int, refinement_level: int) -> np.ndarray:
     neighbours = _immediate_neighbours(center, refinement_level)
-    return np.concatenate(
-        [np.array([center], dtype=np.uint64), neighbours]
-    )
+    return np.concatenate([np.array([center], dtype=np.uint64), neighbours])
 
 
 def _center_output_position(domain: np.ndarray, center: int) -> int:
@@ -110,9 +102,8 @@ def _center_output_position(domain: np.ndarray, center: int) -> int:
 def _angular_selector(half_width_rad: float):
     def kernel(distance_m, relative_bearing_rad):
         del distance_m
-        return (
-            np.abs(relative_bearing_rad) <= half_width_rad
-        ).astype(np.float64)
+        return (np.abs(relative_bearing_rad) <= half_width_rad).astype(np.float64)
+
     return kernel
 
 
@@ -122,15 +113,10 @@ def _distance_and_angle_selector(
     half_width_rad: float,
 ):
     def kernel(distance_m, relative_bearing_rad):
-        radial = (
-            np.abs(distance_m - target_distance_m)
-            <= distance_tolerance_m
-        )
-        angular = (
-            np.abs(relative_bearing_rad)
-            <= half_width_rad
-        )
+        radial = np.abs(distance_m - target_distance_m) <= distance_tolerance_m
+        angular = np.abs(relative_bearing_rad) <= half_width_rad
         return (radial & angular).astype(np.float64)
+
     return kernel
 
 
@@ -189,10 +175,10 @@ def test_constant_field_preserved_when_normalized():
     domain = _make_domain_around_center(center, refinement_level)
     values = np.full(domain.size, 7.25)
 
-    max_distance_m = max(
-        _pair_geometry(center, int(neighbour), refinement_level)[0]
-        for neighbour in domain
-    ) * 1.05
+    max_distance_m = (
+        max(_pair_geometry(center, int(neighbour), refinement_level)[0] for neighbour in domain)
+        * 1.05
+    )
 
     result = directional_filter(
         values,
@@ -213,9 +199,7 @@ def test_output_order_follows_domain():
     neighbours = _immediate_neighbours(center, refinement_level)
     assert neighbours.size >= 2
 
-    cell_ids = np.concatenate(
-        [np.array([center], dtype=np.uint64), neighbours]
-    )
+    cell_ids = np.concatenate([np.array([center], dtype=np.uint64), neighbours])
     values = np.arange(cell_ids.size, dtype=np.float64)
     domain = np.array(
         [neighbours[1], center, neighbours[0]],
@@ -261,9 +245,7 @@ def test_geographical_cardinal_azimuth_selects_expected_direction(
         requested_azimuth_rad,
     )
 
-    angular_error = (
-        actual_bearing - requested_azimuth_rad + np.pi
-    ) % (2.0 * np.pi) - np.pi
+    angular_error = (actual_bearing - requested_azimuth_rad + np.pi) % (2.0 * np.pi) - np.pi
 
     assert abs(angular_error) < np.deg2rad(50.0)
 
@@ -298,11 +280,7 @@ def test_clockwise_from_north_convention():
         np.pi / 2.0,
     )
 
-    assert abs(
-        (
-            east_bearing - np.pi / 2.0 + np.pi
-        ) % (2.0 * np.pi) - np.pi
-    ) < np.deg2rad(50.0)
+    assert abs((east_bearing - np.pi / 2.0 + np.pi) % (2.0 * np.pi) - np.pi) < np.deg2rad(50.0)
 
     domain = _make_domain_around_center(center, refinement_level)
     values = np.zeros(domain.size, dtype=np.float64)
@@ -340,10 +318,10 @@ def test_azimuth_wrap_is_equivalent():
     domain = _make_domain_around_center(center, refinement_level)
     values = np.arange(domain.size, dtype=np.float64)
 
-    max_distance_m = max(
-        _pair_geometry(center, int(neighbour), refinement_level)[0]
-        for neighbour in domain
-    ) * 1.05
+    max_distance_m = (
+        max(_pair_geometry(center, int(neighbour), refinement_level)[0] for neighbour in domain)
+        * 1.05
+    )
 
     kernel = _angular_selector(np.deg2rad(30.0))
 
@@ -521,8 +499,7 @@ def test_longitude_wrap_direction():
 
     if pair is None:
         pytest.skip(
-            "Could not find a longitude-wrap neighbour pair "
-            "with the deterministic search."
+            "Could not find a longitude-wrap neighbour pair " "with the deterministic search."
         )
 
     center, neighbour = pair
@@ -614,9 +591,7 @@ def test_partial_domain_normalization_does_not_create_boundary_bias():
     neighbours = _immediate_neighbours(center, refinement_level)
     assert neighbours.size >= 2
 
-    cell_ids = np.concatenate(
-        [np.array([center], dtype=np.uint64), neighbours]
-    )
+    cell_ids = np.concatenate([np.array([center], dtype=np.uint64), neighbours])
     values = np.full(cell_ids.size, 9.0)
 
     chosen_neighbour = int(neighbours[0])
@@ -769,12 +744,10 @@ def test_s2msi_style_physical_shadow_direction():
     refinement_level = 7
     center = 20000
 
-    neighbour, shadow_distance_m, shadow_azimuth_rad = (
-        _choose_directional_neighbour(
-            center,
-            refinement_level,
-            np.deg2rad(135.0),
-        )
+    neighbour, shadow_distance_m, shadow_azimuth_rad = _choose_directional_neighbour(
+        center,
+        refinement_level,
+        np.deg2rad(135.0),
     )
 
     domain = _make_domain_around_center(center, refinement_level)
@@ -819,6 +792,7 @@ def test_s2msi_style_physical_shadow_direction():
 
     assert correct_direction[center_position] == pytest.approx(1.0)
     assert opposite_direction[center_position] == pytest.approx(0.0)
+
 
 def test_torch_empty_domain_returns_empty_tensor():
     refinement_level = 5

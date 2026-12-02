@@ -62,7 +62,7 @@ WINDOW_SHIFTS = ("none", "alternate_level", "coarse_centred")
 #: the maintainer on the open question of issue #109).  Change it here.
 DEFAULT_WINDOW_SHIFT = "coarse_centred"
 
-_PAD = 8        # window lengths are padded to a multiple of 8 (SDPA alignment)
+_PAD = 8  # window lengths are padded to a multiple of 8 (SDPA alignment)
 
 
 def _round_up(n, m=_PAD):
@@ -76,7 +76,7 @@ def _check_level(level):
 
 
 def _domain_ids(level, cell_ids):
-    npix = 12 * 4 ** level
+    npix = 12 * 4**level
     if cell_ids is None:
         return np.arange(npix, dtype=np.int64), False
     ids = np.asarray(cell_ids, dtype=np.int64).ravel()
@@ -91,7 +91,8 @@ def _domain_ids(level, cell_ids):
 
 def _unit_vectors(ids, level, ellipsoid):
     lon, lat = healpix_geo.nested.healpix_to_lonlat(
-        np.asarray(ids, dtype=np.uint64), level, ellipsoid=ellipsoid)
+        np.asarray(ids, dtype=np.uint64), level, ellipsoid=ellipsoid
+    )
     lon = np.deg2rad(np.asarray(lon, dtype=np.float64))
     lat = np.deg2rad(np.asarray(lat, dtype=np.float64))
     return np.stack([np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)], -1)
@@ -100,6 +101,7 @@ def _unit_vectors(ids, level, ellipsoid):
 # ===========================================================================
 # Window plans
 # ===========================================================================
+
 
 def _block_plan(ids, wl):
     """Queries grouped by the NESTED blocks of ``4**wl`` cells.
@@ -110,11 +112,10 @@ def _block_plan(ids, wl):
     position in the flattened ``[nB * Tq]`` windows.
     """
     N = ids.size
-    T = 4 ** wl
+    T = 4**wl
     if N % T == 0:
         heads = ids[::T]
-        if np.all(heads % T == 0) and np.array_equal(
-                ids, (heads[:, None] + np.arange(T)).ravel()):
+        if np.all(heads % T == 0) and np.array_equal(ids, (heads[:, None] + np.arange(T)).ravel()):
             return heads >> (2 * wl), None, None
     order = np.argsort(ids, kind="stable")
     parent = ids[order] >> (2 * wl)
@@ -139,23 +140,24 @@ def _window_radius(blocks, level, wl, halo, ellipsoid, chunk_cells=1 << 22):
     block, so every window holds cells of the neighbouring blocks even with
     ``halo = 0`` and ``wl = 1``.
     """
-    T = 4 ** wl
+    T = 4**wl
     centres = _unit_vectors(blocks, level - wl, ellipsoid)
     r_far = np.empty(blocks.size)
     per = max(1, chunk_cells // T)
     for a in range(0, blocks.size, per):
-        b = blocks[a:a + per]
-        vec = _unit_vectors((b[:, None] * T + np.arange(T)).ravel(), level,
-                            ellipsoid).reshape(b.size, T, 3)
-        cosang = np.einsum("mkd,md->mk", vec, centres[a:a + per])
-        r_far[a:a + per] = np.arccos(np.clip(cosang, -1.0, 1.0)).max(axis=1)
-    spacing = math.sqrt(4.0 * math.pi / (12 * 4 ** level))
+        b = blocks[a : a + per]
+        vec = _unit_vectors((b[:, None] * T + np.arange(T)).ravel(), level, ellipsoid).reshape(
+            b.size, T, 3
+        )
+        cosang = np.einsum("mkd,md->mk", vec, centres[a : a + per])
+        r_far[a : a + per] = np.arccos(np.clip(cosang, -1.0, 1.0)).max(axis=1)
+    spacing = math.sqrt(4.0 * math.pi / (12 * 4**level))
     return centres, (1.0 + halo) * (r_far + spacing)
 
 
 def _two_ring(blocks, lc):
     """The block, its neighbours and their neighbours at level ``lc``: ``[nB, W]`` (-1 = none)."""
-    nb1 = nested_neighbours(blocks, lc)                                  # [nB, 8]
+    nb1 = nested_neighbours(blocks, lc)  # [nB, 8]
     flat = nb1.ravel()
     nb2 = np.full((flat.size, 8), -1, dtype=np.int64)
     ok = flat >= 0
@@ -163,8 +165,8 @@ def _two_ring(blocks, lc):
         nb2[ok] = nested_neighbours(flat[ok], lc)
     cand = np.concatenate([blocks[:, None], nb1, nb2.reshape(blocks.size, 64)], axis=1)
     cand.sort(axis=1)
-    cand[:, 1:][cand[:, 1:] == cand[:, :-1]] = -1                         # duplicates
-    cand = -np.sort(-cand, axis=1)                                       # valid ids first
+    cand[:, 1:][cand[:, 1:] == cand[:, :-1]] = -1  # duplicates
+    cand = -np.sort(-cand, axis=1)  # valid ids first
     width = int((cand >= 0).sum(axis=1).max())
     return cand[:, :width]
 
@@ -181,31 +183,31 @@ def _centred_keys(ids, level, wl, blocks, halo, ellipsoid, chunk_cells=1 << 22):
     slots.
     """
     N = ids.size
-    T = 4 ** wl
+    T = 4**wl
     lc = level - wl
     sorted_ids = np.sort(ids)
     sort_order = np.argsort(ids, kind="stable")
-    vec_dom = _unit_vectors(sorted_ids, level, ellipsoid)               # [N, 3], sorted order
+    vec_dom = _unit_vectors(sorted_ids, level, ellipsoid)  # [N, 3], sorted order
     centres, radius = _window_radius(blocks, level, wl, halo, ellipsoid, chunk_cells)
-    cand_blocks = _two_ring(blocks, lc)                                 # [nB, W]
+    cand_blocks = _two_ring(blocks, lc)  # [nB, W]
     W = cand_blocks.shape[1]
     per = max(1, chunk_cells // (W * T))
     rows = []
     for a in range(0, blocks.size, per):
-        cb = cand_blocks[a:a + per]
+        cb = cand_blocks[a : a + per]
         m = cb.shape[0]
         cells = (np.where(cb >= 0, cb, 0)[:, :, None] * T + np.arange(T)).reshape(m, -1)
         pos = np.minimum(np.searchsorted(sorted_ids, cells), N - 1)
         keep = np.repeat(cb >= 0, T, axis=1) & (sorted_ids[pos] == cells)
-        cosang = np.einsum("mkd,md->mk", vec_dom[pos], centres[a:a + per])
+        cosang = np.einsum("mkd,md->mk", vec_dom[pos], centres[a : a + per])
         ang = np.arccos(np.clip(cosang, -1.0, 1.0))
-        keep &= ang <= radius[a:a + per, None] * (1 + 1e-9) + 1e-15
+        keep &= ang <= radius[a : a + per, None] * (1 + 1e-9) + 1e-15
         for r in range(m):
             rows.append(sort_order[pos[r][keep[r]]])
     Tk = _round_up(max(r.size for r in rows))
     kv = np.full((len(rows), Tk), N, dtype=np.int64)
     for i, r in enumerate(rows):
-        kv[i, :r.size] = r
+        kv[i, : r.size] = r
     return kv
 
 
@@ -238,7 +240,7 @@ def _colour_windows(kv_index, N):
     start = np.searchsorted(pairs[:, 0], np.arange(NW + 1))
     colour = np.full(NW, -1, dtype=np.int64)
     for w in range(NW):
-        nb = colour[pairs[start[w]:start[w + 1], 1]]
+        nb = colour[pairs[start[w] : start[w + 1], 1]]
         used = set(nb[nb >= 0].tolist())
         c = 0
         while c in used:
@@ -386,7 +388,8 @@ class HealPixWindowAttention(nn.Module):
             raise ValueError(
                 f"window_level must be in [1, level] (and window_level + 1 <= level for "
                 f"the shifted layer of shift='alternate_level'); got {window_level} "
-                f"at level {level}.")
+                f"at level {level}."
+            )
         self.effective_window_level = wl
         self.halo = float(halo)
         if not 0.0 <= self.halo <= 1.0:
@@ -431,9 +434,13 @@ class HealPixWindowAttention(nn.Module):
         buf("_colours", colours)
         self.register_buffer(
             "_kv_mask",
-            None if kv_index is None or not bool((kv_index >= self.N).any())
-            else torch.as_tensor(kv_index < self.N, device=device),
-            persistent=False)
+            (
+                None
+                if kv_index is None or not bool((kv_index >= self.N).any())
+                else torch.as_tensor(kv_index < self.N, device=device)
+            ),
+            persistent=False,
+        )
         self.register_buffer("_blocks", torch.as_tensor(blocks, device=device), persistent=False)
 
         C = self.embed_dim
@@ -447,34 +454,51 @@ class HealPixWindowAttention(nn.Module):
 
     def plan(self) -> WindowPlan:
         """The windows as a ``WindowPlan`` (``healpix_analyse._attention_backend``)."""
-        return WindowPlan(self.N, self.n_windows, self.window_len, self.key_len,
-                          self._q_index, self._kv_index, self._kv_len, self._q_inv,
-                          self._kv_mask, self._colours, self._colour_bounds)
+        return WindowPlan(
+            self.N,
+            self.n_windows,
+            self.window_len,
+            self.key_len,
+            self._q_index,
+            self._kv_index,
+            self._kv_len,
+            self._q_inv,
+            self._kv_mask,
+            self._colours,
+            self._colour_bounds,
+        )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """``x [B, C, N] -> [B, C, N]``."""
         if x.dim() != 3 or x.shape[1] != self.embed_dim or x.shape[2] != self.N:
             raise ValueError(
-                f"expected input [B, {self.embed_dim}, {self.N}], got {tuple(x.shape)}.")
+                f"expected input [B, {self.embed_dim}, {self.N}], got {tuple(x.shape)}."
+            )
         B, C, N = x.shape
-        qkv = self.qkv(x.transpose(1, 2).to(self.qkv.weight.dtype))       # [B, N, 3C]
+        qkv = self.qkv(x.transpose(1, 2).to(self.qkv.weight.dtype))  # [B, N, 3C]
         o = window_attention(
-            qkv.view(B, N, 3, self.num_heads, self.head_dim), self.plan(),
-            backend=self.backend, dropout_p=self.attn_drop if self.training else 0.0)
+            qkv.view(B, N, 3, self.num_heads, self.head_dim),
+            self.plan(),
+            backend=self.backend,
+            dropout_p=self.attn_drop if self.training else 0.0,
+        )
         o = self.proj(o.reshape(B, N, C).to(self.proj.weight.dtype))
         return o.transpose(1, 2)
 
     def extra_repr(self):
-        return (f"level={self.level}, embed_dim={self.embed_dim}, num_heads={self.num_heads}, "
-                f"window_level={self.window_level}, shift={self.shift!r}, "
-                f"shifted={self.shifted}, windows={self.n_windows}x{self.window_len}"
-                f"{'' if self.key_len == self.window_len else f'->{self.key_len}'}, "
-                f"fast={self.fast}")
+        return (
+            f"level={self.level}, embed_dim={self.embed_dim}, num_heads={self.num_heads}, "
+            f"window_level={self.window_level}, shift={self.shift!r}, "
+            f"shifted={self.shifted}, windows={self.n_windows}x{self.window_len}"
+            f"{'' if self.key_len == self.window_len else f'->{self.key_len}'}, "
+            f"fast={self.fast}"
+        )
 
 
 # ===========================================================================
 # Neighbourhood attention
 # ===========================================================================
+
 
 class HealPixNeighbourhoodAttention(nn.Module):
     """Multi-head attention of each cell on its gauge-oriented stencil.
@@ -580,10 +604,20 @@ class HealPixNeighbourhoodAttention(nn.Module):
         # The geometry of HealPixConv, built in float64 on the CPU with its
         # domain support (missing="local_mean"), and kept as tap geometry.
         geo = HealPixConv(
-            self.level, 1, 1, kernel_sz=kernel_sz, n_gauges=n_gauges,
-            gauge_type=gauge_type, singularity_lonlat=singularity_lonlat,
-            ref_direction=ref_direction, cell_ids=cell_ids, ellipsoid=ellipsoid,
-            device="cpu", dtype=torch.float64, cache_dir=cache_dir, missing="local_mean",
+            self.level,
+            1,
+            1,
+            kernel_sz=kernel_sz,
+            n_gauges=n_gauges,
+            gauge_type=gauge_type,
+            singularity_lonlat=singularity_lonlat,
+            ref_direction=ref_direction,
+            cell_ids=cell_ids,
+            ellipsoid=ellipsoid,
+            device="cpu",
+            dtype=torch.float64,
+            cache_dir=cache_dir,
+            missing="local_mean",
         )
         self.kernel_sz = geo.kernel_sz
         self.P, self.G, self.N = geo.P, geo.G, geo.K
@@ -595,10 +629,12 @@ class HealPixNeighbourhoodAttention(nn.Module):
             if not bool(v.all()):
                 valid = v
         self.register_buffer("_tap_idx", geo._tap_idx.to(device).contiguous(), persistent=False)
-        self.register_buffer("_tap_w", geo._tap_w.to(device=device, dtype=dtype).contiguous(),
-                             persistent=False)
-        self.register_buffer("_valid", None if valid is None else valid.to(device),
-                             persistent=False)
+        self.register_buffer(
+            "_tap_w", geo._tap_w.to(device=device, dtype=dtype).contiguous(), persistent=False
+        )
+        self.register_buffer(
+            "_valid", None if valid is None else valid.to(device), persistent=False
+        )
         del geo
 
         C = self.embed_dim
@@ -606,7 +642,8 @@ class HealPixNeighbourhoodAttention(nn.Module):
         self.proj = nn.Linear(C, C, device=device, dtype=dtype)
         if pos_bias:
             self.pos_bias = nn.Parameter(
-                torch.empty(self.num_heads, self.P, device=device, dtype=dtype))
+                torch.empty(self.num_heads, self.P, device=device, dtype=dtype)
+            )
             nn.init.trunc_normal_(self.pos_bias, std=0.02)
         else:
             self.register_parameter("pos_bias", None)
@@ -627,28 +664,45 @@ class HealPixNeighbourhoodAttention(nn.Module):
         if w.dtype != q.dtype and q.dtype == torch.float64:
             w = w.to(q.dtype)
         return neighbourhood_attention(
-            q, k, v, self.pos_bias, self._tap_idx, w, self._valid,
-            backend=self.backend, transposed=self._transposed_map)
+            q,
+            k,
+            v,
+            self.pos_bias,
+            self._tap_idx,
+            w,
+            self._valid,
+            backend=self.backend,
+            transposed=self._transposed_map,
+        )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """``x [B, C, N] -> [B, G*C, N]``."""
         if x.dim() != 3 or x.shape[1] != self.embed_dim or x.shape[2] != self.N:
             raise ValueError(
-                f"expected input [B, {self.embed_dim}, {self.N}], got {tuple(x.shape)}.")
+                f"expected input [B, {self.embed_dim}, {self.N}], got {tuple(x.shape)}."
+            )
         B, C, N = x.shape
         H, D, G = self.num_heads, self.head_dim, self.G
-        qkv = self.qkv(x.transpose(1, 2).to(self.qkv.weight.dtype))       # [B, N, 3C]
+        qkv = self.qkv(x.transpose(1, 2).to(self.qkv.weight.dtype))  # [B, N, 3C]
         w = self._tap_w
         if w.dtype != qkv.dtype and qkv.dtype == torch.float64:
             w = w.to(qkv.dtype)
         o = neighbourhood_attention_qkv(
-            qkv.view(B, N, 3, H, D), self.pos_bias, self._tap_idx, w, self._valid,
-            backend=self.backend, transposed=self._transposed_map)        # [B, G, N, H, D]
+            qkv.view(B, N, 3, H, D),
+            self.pos_bias,
+            self._tap_idx,
+            w,
+            self._valid,
+            backend=self.backend,
+            transposed=self._transposed_map,
+        )  # [B, G, N, H, D]
         o = o.reshape(B, G, N, C)
-        o = self.proj(o.to(self.proj.weight.dtype))                       # [B, G, N, C]
+        o = self.proj(o.to(self.proj.weight.dtype))  # [B, G, N, C]
         return o.permute(0, 1, 3, 2).reshape(B, G * C, N)
 
     def extra_repr(self):
-        return (f"level={self.level}, embed_dim={self.embed_dim}, num_heads={self.num_heads}, "
-                f"kernel_sz={self.kernel_sz}, n_gauges={self.G}, gauge_type={self.gauge_type!r}, "
-                f"cells={self.N}, outside={self.outside!r}, backend={self.backend!r}")
+        return (
+            f"level={self.level}, embed_dim={self.embed_dim}, num_heads={self.num_heads}, "
+            f"kernel_sz={self.kernel_sz}, n_gauges={self.G}, gauge_type={self.gauge_type!r}, "
+            f"cells={self.N}, outside={self.outside!r}, backend={self.backend!r}"
+        )

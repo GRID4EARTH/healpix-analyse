@@ -20,10 +20,20 @@ def _gauss(k, s):
 
 
 def _layer(normalization, n_levels=1, **kw):
-    f = LargeConv(level=LEVEL, in_channels=1, out_channels=1, kernel_sz=7,
-                  n_levels=n_levels, cell_ids=IDS, ellipsoid="WGS84",
-                  normalization=normalization, device="cpu", dtype=torch.float64,
-                  cache_dir=None, **kw)
+    f = LargeConv(
+        level=LEVEL,
+        in_channels=1,
+        out_channels=1,
+        kernel_sz=7,
+        n_levels=n_levels,
+        cell_ids=IDS,
+        ellipsoid="WGS84",
+        normalization=normalization,
+        device="cpu",
+        dtype=torch.float64,
+        cache_dir=None,
+        **kw,
+    )
     k = f.compact_kernel_sz
     f.set_compact_kernel(_gauss(k, max(k // 2, 1) / 3))
     return f
@@ -31,7 +41,7 @@ def _layer(normalization, n_levels=1, **kw):
 
 def _columns(f):
     eye = torch.eye(IDS.size, dtype=torch.float64).reshape(-1, 1, IDS.size)
-    return f(eye).reshape(IDS.size, IDS.size).sum(1)          # response total per source
+    return f(eye).reshape(IDS.size, IDS.size).sum(1)  # response total per source
 
 
 @pytest.mark.parametrize("n_levels", [0, 1, 2])
@@ -66,7 +76,7 @@ def test_source_cache_follows_the_kernel():
     f(x)
     first = f._source_cache[2].clone()
     k = f.compact_kernel_sz
-    f.set_compact_kernel(_gauss(k, max(k // 2, 1) / 2))      # a wider kernel
+    f.set_compact_kernel(_gauss(k, max(k // 2, 1) / 2))  # a wider kernel
     y = f(x)
     assert not torch.allclose(f._source_cache[2], first)
     torch.testing.assert_close(y.sum(), x.sum(), atol=1e-10, rtol=0)
@@ -96,8 +106,15 @@ def test_source_in_inference_mode():
 
 def test_normalization_errors_and_repr():
     with pytest.raises(ValueError):
-        LargeConv(level=LEVEL, in_channels=1, out_channels=1, kernel_sz=7, cell_ids=IDS,
-                  normalization="column", device="cpu")
+        LargeConv(
+            level=LEVEL,
+            in_channels=1,
+            out_channels=1,
+            kernel_sz=7,
+            cell_ids=IDS,
+            normalization="column",
+            device="cpu",
+        )
     assert "normalization='source'" in repr(_layer("source", 0))
 
 
@@ -107,7 +124,10 @@ def test_source_cache_sees_a_new_weight_tensor():
     f(x)
     k = f.compact_kernel_sz
     with torch.no_grad():
-        f.conv.weight.data = torch.as_tensor(_gauss(k, max(k // 2, 1) / 2)).reshape(
-            f.conv.weight.shape).to(f.conv.weight)
+        f.conv.weight.data = (
+            torch.as_tensor(_gauss(k, max(k // 2, 1) / 2))
+            .reshape(f.conv.weight.shape)
+            .to(f.conv.weight)
+        )
     y = f(x)
     torch.testing.assert_close(y.sum(), x.sum(), atol=1e-10, rtol=0)

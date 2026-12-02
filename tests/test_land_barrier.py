@@ -43,9 +43,7 @@ EARTH = 6_371_007.1809
 
 def _patch(k: int) -> np.ndarray:
     centre = np.asarray(
-        nested.lonlat_to_healpix(
-            np.array([10.0]), np.array([45.0]), LEVEL, ellipsoid="WGS84"
-        ),
+        nested.lonlat_to_healpix(np.array([10.0]), np.array([45.0]), LEVEL, ellipsoid="WGS84"),
         dtype=np.uint64,
     )
     ring = np.asarray(nested.kth_neighbourhood(centre, LEVEL, k))[0]
@@ -121,9 +119,7 @@ def _reference_distances(ids: np.ndarray, blocked_ids: np.ndarray, source: int):
                     if int(b_id) not in edge_sets[a]:
                         # vertex contact: the cells that touch the vertex
                         between = [
-                            position[c]
-                            for c in edge_sets[a] & edge_sets[b]
-                            if c in position
+                            position[c] for c in edge_sets[a] & edge_sets[b] if c in position
                         ]
                         if not any(not blocked[c] for c in between):
                             continue
@@ -152,10 +148,7 @@ def _reference_column(ids, blocked_ids, source, sigma_cells=SIGMA_CELLS):
     """Source-normalised weights of one source cell, brute force."""
     path, free, lon, lat = _reference_distances(ids, blocked_ids, source)
     straight = np.array(
-        [
-            _WGS84.inv(lon[source], lat[source], lon[i], lat[i])[2]
-            for i in range(ids.size)
-        ]
+        [_WGS84.inv(lon[source], lat[source], lon[i], lat[i])[2] for i in range(ids.size)]
     )
     with np.errstate(invalid="ignore", divide="ignore"):
         distance = straight * path / free
@@ -195,9 +188,7 @@ def test_search_factor_covers_the_lattice(level, lon, lat):
     allowed = passable_edges(table, np.zeros(ids.size, bool))
     rows = np.repeat(np.arange(ids.size), np.diff(geometry.row_offsets))
     columns = geometry.neighbour_indices.astype(np.int64)
-    _, free = path_distances(
-        rows, columns, ids.size, table, length, allowed, allowed
-    )
+    _, free = path_distances(rows, columns, ids.size, table, length, allowed, allowed)
     keep = (rows != columns) & (geometry.distance_m <= radius)
     # centre of the patch only: the disc of a cell near its edge is cut
     core = np.asarray(nested.kth_neighbourhood(centre, level, 14))[0]
@@ -291,9 +282,7 @@ def test_island_mass_goes_around():
     behind = _nearest(0, (3.0, 0.0))
     assert 0.0 < column[behind] < plain[behind]
     assert column[np.isin(IDS, land)].sum() == 0.0
-    np.testing.assert_allclose(
-        column, _reference_column(IDS, land, source), rtol=0, atol=1e-10
-    )
+    np.testing.assert_allclose(column, _reference_column(IDS, land, source), rtol=0, atol=1e-10)
 
 
 def test_bay_dead_end():
@@ -307,9 +296,7 @@ def test_bay_dead_end():
     outside_north = (v > 5.0) & (u < 0)
     assert column[outside_north].sum() == 0.0
     assert column.sum() == pytest.approx(1.0, abs=1e-12)
-    np.testing.assert_allclose(
-        column, _reference_column(IDS, land, source), rtol=0, atol=1e-10
-    )
+    np.testing.assert_allclose(column, _reference_column(IDS, land, source), rtol=0, atol=1e-10)
 
 
 @pytest.mark.parametrize("normalization", ["present", "full_disc", "source"])
@@ -362,9 +349,7 @@ def test_mass_per_step_lost_and_kept():
     rows_lost = _dense(lost).sum(axis=1)
     assert np.all(rows_lost[water] <= 1.0 + 1e-12)
     assert rows_lost[water].min() < 0.99
-    np.testing.assert_allclose(
-        _dense(present).sum(axis=1)[water], 1.0, atol=1e-12
-    )
+    np.testing.assert_allclose(_dense(present).sum(axis=1)[water], 1.0, atol=1e-12)
     ones = np.where(blocked, 0.0, 1.0)
     const_present = apply_filter_operator(ones, *present)
     np.testing.assert_allclose(const_present[water], 1.0, atol=1e-12)
@@ -385,9 +370,7 @@ def test_source_normalisation_without_barrier():
     inner = np.hypot(u, v) < 8
     # the two differ only through the cell-to-cell variation (1e-4) of the
     # kernel sum over the disc
-    np.testing.assert_allclose(
-        source[inner][:, inner], present[inner][:, inner], rtol=5e-4, atol=0
-    )
+    np.testing.assert_allclose(source[inner][:, inner], present[inner][:, inner], rtol=5e-4, atol=0)
 
 
 def test_open_water_symmetry():
@@ -599,8 +582,14 @@ def _barrier_distance(ids, blocked_ids, a_id, b_id):
     pa = int(np.flatnonzero(ids == a_id)[0])
     pb = int(np.flatnonzero(ids == b_id)[0])
     hit = (rows == pa) & (columns == pb)
-    la = [float(np.asarray(x)[0]) for x in nested.healpix_to_lonlat(np.array([a_id], np.uint64), LEVEL, ellipsoid="WGS84")]
-    lb = [float(np.asarray(x)[0]) for x in nested.healpix_to_lonlat(np.array([b_id], np.uint64), LEVEL, ellipsoid="WGS84")]
+    la = [
+        float(np.asarray(x)[0])
+        for x in nested.healpix_to_lonlat(np.array([a_id], np.uint64), LEVEL, ellipsoid="WGS84")
+    ]
+    lb = [
+        float(np.asarray(x)[0])
+        for x in nested.healpix_to_lonlat(np.array([b_id], np.uint64), LEVEL, ellipsoid="WGS84")
+    ]
     straight = _WGS84.inv(la[0], la[1], lb[0], lb[1])[2]
     return (float(distance[hit][0]) if hit.any() else np.inf), straight
 
@@ -671,6 +660,4 @@ def test_short_wall_of_absent_cells_matches_brute_force():
         source = int(np.argmin((u - point[0]) ** 2 + (v - point[1]) ** 2))
         column = _reference_column(ids, blocked, source)
         keep = ~np.isin(ids, blocked)
-        np.testing.assert_allclose(
-            dense[:, source][keep], column[keep], rtol=1e-9, atol=1e-12
-        )
+        np.testing.assert_allclose(dense[:, source][keep], column[keep], rtol=1e-9, atol=1e-12)

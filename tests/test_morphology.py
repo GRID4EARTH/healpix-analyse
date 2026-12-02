@@ -47,10 +47,7 @@ def _immediate_neighbours(
     # HEALPix topological locations there can be only seven neighbours; the
     # returned array can therefore also contain a negative sentinel.  Keep
     # only real neighbouring cell ids and remove the centre cell itself.
-    neighbours = neighbourhood[
-        (neighbourhood >= 0)
-        & (neighbourhood != cell)
-    ]
+    neighbours = neighbourhood[(neighbourhood >= 0) & (neighbourhood != cell)]
 
     return np.unique(neighbours.astype(np.uint64))
 
@@ -124,16 +121,12 @@ def _find_base_pixel_crossing_pair(
             refinement_level,
         ):
             neighbour = int(neighbour)
-            neighbour_base_pixel = (
-                neighbour // cells_per_base_pixel
-            )
+            neighbour_base_pixel = neighbour // cells_per_base_pixel
 
             if neighbour_base_pixel != base_pixel:
                 return cell, neighbour
 
-    raise AssertionError(
-        "Could not find a HEALPix base-pixel boundary pair."
-    )
+    raise AssertionError("Could not find a HEALPix base-pixel boundary pair.")
 
 
 def _find_longitude_wrap_pair(
@@ -171,9 +164,7 @@ def _find_longitude_wrap_pair(
                     neighbour_lon,
                 )
 
-    raise AssertionError(
-        "Could not find a longitude-wrap neighbour pair."
-    )
+    raise AssertionError("Could not find a longitude-wrap neighbour pair.")
 
 
 def _cell_near_lonlat(
@@ -191,7 +182,6 @@ def _cell_near_lonlat(
     )
 
     return int(cell[0])
-
 
 
 def test_empty_dilation():
@@ -296,9 +286,7 @@ def test_domain_restricts_dilation(monkeypatch):
     domain = np.array([10, 11], dtype=np.uint64)
 
     def fake_neighbourhoods(*args, **kwargs):
-        return [
-            np.array([10, 11, 12], dtype=np.uint64)
-        ]
+        return [np.array([10, 11, 12], dtype=np.uint64)]
 
     monkeypatch.setattr(
         "healpix_analyse.morphology.build_neighbourhoods",
@@ -370,6 +358,8 @@ def test_erosion_ignores_cells_outside_domain(monkeypatch):
         result,
         np.array([10, 11], dtype=np.uint64),
     )
+
+
 def test_real_cone_coverage_dilation():
     """Dilation using the real healpix-geo cone coverage."""
 
@@ -431,9 +421,8 @@ def test_cell_center_is_subset_of_cone_coverage():
         neighbourhood="cell_center",
     )
 
-    assert set(center.tolist()).issubset(
-        set(cone.tolist())
-    )
+    assert set(center.tolist()).issubset(set(cone.tolist()))
+
 
 def test_s2msi_cell_center_exact_counts():
     """Regression test for S2MSI morphology radii at refinement level 17."""
@@ -454,12 +443,10 @@ def test_s2msi_cell_center_exact_counts():
             neighbourhood="cell_center",
         )
 
-        print(
-            f"radius={radius:5.0f} m | "
-            f"cell_center={len(result):4d} cells"
-        )
+        print(f"radius={radius:5.0f} m | " f"cell_center={len(result):4d} cells")
 
         assert len(result) == expected_count
+
 
 def test_s2msi_compare_neighbourhood_methods():
     """Regression test for S2MSI morphology neighbourhoods.
@@ -531,9 +518,8 @@ def test_s2msi_compare_neighbourhood_methods():
 
         # The centre-distance neighbourhood must be fully contained
         # within the coverage-based neighbourhood.
-        assert set(cell_center.tolist()).issubset(
-            set(cone_coverage.tolist())
-        )
+        assert set(cell_center.tolist()).issubset(set(cone_coverage.tolist()))
+
 
 # ---------------------------------------------------------------------------
 # HEALPix base-pixel boundary tests
@@ -553,18 +539,12 @@ def test_real_dilation_crosses_base_pixel_boundary():
 
     refinement_level = 3
 
-    first, second = _find_base_pixel_crossing_pair(
-        refinement_level
-    )
+    first, second = _find_base_pixel_crossing_pair(refinement_level)
 
     cells_per_base_pixel = 4**refinement_level
 
     # Confirm that the selected pair really crosses a base-pixel boundary.
-    assert (
-        first // cells_per_base_pixel
-    ) != (
-        second // cells_per_base_pixel
-    )
+    assert (first // cells_per_base_pixel) != (second // cells_per_base_pixel)
 
     radius = _radius_reaching_neighbour(
         first,
@@ -589,9 +569,7 @@ def test_real_erosion_across_base_pixel_boundary():
 
     refinement_level = 3
 
-    center, neighbour = _find_base_pixel_crossing_pair(
-        refinement_level
-    )
+    center, neighbour = _find_base_pixel_crossing_pair(refinement_level)
 
     radius = _radius_reaching_neighbour(
         center,
@@ -613,10 +591,7 @@ def test_real_erosion_across_base_pixel_boundary():
     center_base = center // cells_per_base_pixel
 
     # Ensure the structuring neighbourhood really spans another base pixel.
-    assert any(
-        int(cell) // cells_per_base_pixel != center_base
-        for cell in active
-    )
+    assert any(int(cell) // cells_per_base_pixel != center_base for cell in active)
 
     eroded = binary_erosion(
         active,
@@ -647,8 +622,8 @@ def test_real_erosion_across_base_pixel_boundary():
 @pytest.mark.parametrize(
     "latitude",
     [
-        0.0,    # equatorial region
-        80.0,   # northern high-latitude / polar region
+        0.0,  # equatorial region
+        80.0,  # northern high-latitude / polar region
         -80.0,  # southern high-latitude / polar region
     ],
 )
@@ -758,9 +733,7 @@ def test_real_dilation_crosses_longitude_wrap():
         second,
         first_lon,
         second_lon,
-    ) = _find_longitude_wrap_pair(
-        refinement_level
-    )
+    ) = _find_longitude_wrap_pair(refinement_level)
 
     # Verify that the chosen pair genuinely lies across the numeric longitude
     # discontinuity.
@@ -787,9 +760,7 @@ def test_real_erosion_crosses_longitude_wrap():
 
     refinement_level = 4
 
-    first, second, _, _ = _find_longitude_wrap_pair(
-        refinement_level
-    )
+    first, second, _, _ = _find_longitude_wrap_pair(refinement_level)
 
     radius = _radius_reaching_neighbour(
         first,
@@ -871,9 +842,7 @@ def test_real_dilation_multiple_refinement_levels(
     # neighbour exists and can be reached by a physical-radius dilation.
     assert neighbours.size > 0
 
-    neighbour = int(
-        neighbours[0]
-    )
+    neighbour = int(neighbours[0])
 
     radius = _radius_reaching_neighbour(
         center,
@@ -893,8 +862,6 @@ def test_real_dilation_multiple_refinement_levels(
 
     assert center in result
     assert neighbour in result
-
-
 
 
 @pytest.mark.parametrize(
@@ -1012,15 +979,9 @@ def test_real_domain_boundary_does_not_create_artificial_erosion():
     #
     # It still exists geometrically on Earth, but for this regional dataset it
     # is OUTSIDE rather than INACTIVE.
-    outside_cell = next(
-        int(cell)
-        for cell in full_neighbourhood
-        if int(cell) != center
-    )
+    outside_cell = next(int(cell) for cell in full_neighbourhood if int(cell) != center)
 
-    domain = full_neighbourhood[
-        full_neighbourhood != outside_cell
-    ]
+    domain = full_neighbourhood[full_neighbourhood != outside_cell]
 
     # Every cell supplied inside the domain is active.
     active = domain.copy()
@@ -1104,15 +1065,9 @@ def test_real_domain_boundary_restricts_dilation():
 
     assert full_dilation.size > 1
 
-    outside_cell = next(
-        int(cell)
-        for cell in full_dilation
-        if int(cell) != center
-    )
+    outside_cell = next(int(cell) for cell in full_dilation if int(cell) != center)
 
-    domain = full_dilation[
-        full_dilation != outside_cell
-    ]
+    domain = full_dilation[full_dilation != outside_cell]
 
     restricted = binary_dilation(
         np.array([center], dtype=np.uint64),
@@ -1127,7 +1082,4 @@ def test_real_domain_boundary_restricts_dilation():
     assert outside_cell not in restricted
 
     # Dilation output must remain completely inside the explicit domain.
-    assert set(restricted.tolist()).issubset(
-        set(domain.tolist())
-    )
-
+    assert set(restricted.tolist()).issubset(set(domain.tolist()))

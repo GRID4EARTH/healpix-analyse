@@ -47,9 +47,9 @@ def equivalent_cartesian_grid(
     patch_area_m2 = np.pi * radius_m**2
     side = max(1, int(np.rint(np.sqrt(cell_count))))
     spacing_m = np.sqrt(patch_area_m2) / side
-    coordinates = (
-        np.arange(side, dtype=np.float64) + 0.5
-    ) * spacing_m - np.sqrt(patch_area_m2) / 2.0
+    coordinates = (np.arange(side, dtype=np.float64) + 0.5) * spacing_m - np.sqrt(
+        patch_area_m2
+    ) / 2.0
     x_m, y_m = np.meshgrid(coordinates, coordinates)
     values = synthetic_scene(x_m, y_m)
     return values, coordinates, float(spacing_m)
@@ -80,12 +80,8 @@ def healpix_local_coordinates(
 
 def synthetic_scene(x_m: np.ndarray, y_m: np.ndarray) -> np.ndarray:
     """Evaluate a smooth, non-symmetric scene in local metric coordinates."""
-    first = 0.8 * np.exp(
-        -0.5 * (((x_m + 115.0) / 42.0) ** 2 + ((y_m - 55.0) / 65.0) ** 2)
-    )
-    second = 0.45 * np.exp(
-        -0.5 * (((x_m - 130.0) / 85.0) ** 2 + ((y_m + 95.0) / 50.0) ** 2)
-    )
+    first = 0.8 * np.exp(-0.5 * (((x_m + 115.0) / 42.0) ** 2 + ((y_m - 55.0) / 65.0) ** 2))
+    second = 0.45 * np.exp(-0.5 * (((x_m - 130.0) / 85.0) ** 2 + ((y_m + 95.0) / 50.0) ** 2))
     wave = 0.12 * np.sin(x_m / 72.0) * np.cos(y_m / 91.0)
     return 0.25 + first + second + wave
 
@@ -150,10 +146,7 @@ def compare_results(
         ) from error
 
     patch_radius_m = size_m * np.sqrt(2.0) / 2.0
-    cartesian_half_width_m = (
-        cartesian_coordinates_m[-1]
-        + spacing_m / 2.0
-    )
+    cartesian_half_width_m = cartesian_coordinates_m[-1] + spacing_m / 2.0
     # Include two grid spacings of guard space for cell-centre displacement
     # and interpolation support in addition to the truncated kernel radius.
     margin_m = support_radius_m + 2.0 * spacing_m
@@ -165,12 +158,8 @@ def compare_results(
     if not np.any(common):
         raise RuntimeError("No common interior points remain for comparison")
 
-    column = (
-        healpix_x_m[common] - cartesian_coordinates_m[0]
-    ) / spacing_m
-    row = (
-        healpix_y_m[common] - cartesian_coordinates_m[0]
-    ) / spacing_m
+    column = (healpix_x_m[common] - cartesian_coordinates_m[0]) / spacing_m
+    row = (healpix_y_m[common] - cartesian_coordinates_m[0]) / spacing_m
     scipy_at_healpix = map_coordinates(
         scipy_result,
         np.vstack((row, column)),
@@ -182,9 +171,7 @@ def compare_results(
     absolute = np.abs(difference)
     rmse = float(np.sqrt(np.mean(difference * difference)))
     reference_range = float(np.ptp(scipy_at_healpix))
-    correlation = float(
-        np.corrcoef(healpix_result[common], scipy_at_healpix)[0, 1]
-    )
+    correlation = float(np.corrcoef(healpix_result[common], scipy_at_healpix)[0, 1])
     return {
         "points": float(np.count_nonzero(common)),
         "margin_m": float(margin_m),
@@ -241,9 +228,7 @@ def run(
         warm.append(time.perf_counter() - started)
 
     print(f"level={level} size_m={size_m:g} cells={cell_ids.size}")
-    print(
-        f"sigma_m={sigma_m:g} truncate={truncate:g} cold_s={cold:.6f}"
-    )
+    print(f"sigma_m={sigma_m:g} truncate={truncate:g} cold_s={cold:.6f}")
     print(f"warm_median_s={np.median(warm):.6f} repeats={repeats}")
     print(f"checksum={np.nanmean(result):.17g}")
 
@@ -273,15 +258,9 @@ def run(
             f"samples={shape[0] * shape[1]} spacing_m={spacing_m:.6f} "
             f"sigma_pixels={sigma_m / spacing_m:.6f}"
         )
-        print(
-            f"scipy_apply_median_s={scipy_median:.6f} "
-            f"repeats={scipy_repeats} mode=reflect"
-        )
+        print(f"scipy_apply_median_s={scipy_median:.6f} " f"repeats={scipy_repeats} mode=reflect")
         print(f"healpix_cold_to_scipy_ratio={cold / scipy_median:.3f}")
-        print(
-            f"healpix_repeat_to_scipy_ratio="
-            f"{warm_median / scipy_median:.3f}"
-        )
+        print(f"healpix_repeat_to_scipy_ratio=" f"{warm_median / scipy_median:.3f}")
         print(
             f"result_comparison_points={int(comparison['points'])} "
             f"boundary_margin_m={comparison['margin_m']:.6f}"
@@ -298,9 +277,7 @@ def run(
 
     if profiler is not None:
         stream = io.StringIO()
-        pstats.Stats(profiler, stream=stream).strip_dirs().sort_stats(
-            "cumulative"
-        ).print_stats(25)
+        pstats.Stats(profiler, stream=stream).strip_dirs().sort_stats("cumulative").print_stats(25)
         print(stream.getvalue())
 
 

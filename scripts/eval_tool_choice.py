@@ -95,7 +95,9 @@ def main(argv=None):
         if not ok:
             misses.append((case, answer))
 
-    print(f"\n{hits}/{len(cases)} first choices are right ({100 * hits / max(len(cases), 1):.0f} %)")
+    print(
+        f"\n{hits}/{len(cases)} first choices are right ({100 * hits / max(len(cases), 1):.0f} %)"
+    )
     for case, answer in misses:
         print(f"\n- {case['id']}: expected one of {case['expected']}")
         if answer:

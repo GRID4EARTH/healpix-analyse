@@ -39,12 +39,8 @@ CELL_M = _cell_size_m(LEVEL)
 
 
 def _patch(k: int, level: int = LEVEL) -> np.ndarray:
-    centre = nested.lonlat_to_healpix(
-        np.array([10.0]), np.array([45.0]), level, ellipsoid="WGS84"
-    )
-    ring = np.asarray(
-        nested.kth_neighbourhood(np.asarray(centre, dtype=np.uint64), level, k)
-    )[0]
+    centre = nested.lonlat_to_healpix(np.array([10.0]), np.array([45.0]), level, ellipsoid="WGS84")
+    ring = np.asarray(nested.kth_neighbourhood(np.asarray(centre, dtype=np.uint64), level, k))[0]
     cells = ring[ring >= 0].astype(np.uint64)
     centre_id = np.uint64(centre[0])
     return np.concatenate(([centre_id], cells[cells != centre_id]))
@@ -65,16 +61,16 @@ def _distances(rows: np.ndarray, cols: np.ndarray) -> np.ndarray:
         np.repeat(lat_r, m),
         np.tile(lon_c, n),
         np.tile(lat_c, n),
-    )[2].reshape(n, m)
+    )[
+        2
+    ].reshape(n, m)
     d[rows[:, None] == cols[None, :]] = 0.0
     return d
 
 
 DOMAIN = _patch(9)  # 361 cells
 UNIVERSE = _patch(20)  # 1681 cells; holds the discs of DOMAIN for 4 sigma <= 6 cells
-UNIVERSE = np.concatenate(
-    (DOMAIN, UNIVERSE[~np.isin(UNIVERSE, DOMAIN)])
-)
+UNIVERSE = np.concatenate((DOMAIN, UNIVERSE[~np.isin(UNIVERSE, DOMAIN)]))
 D_DD = _distances(DOMAIN, DOMAIN)
 D_DU = _distances(DOMAIN, UNIVERSE)
 IN_DOMAIN = np.arange(UNIVERSE.size) < DOMAIN.size
@@ -115,8 +111,12 @@ def test_default_gaussian_filter_matches_bruteforce(field):
     result = gaussian_filter(field, DOMAIN, LEVEL, sigma_m=sigma)
     np.testing.assert_allclose(result, expected, rtol=1e-12)
     explicit = gaussian_filter(
-        field, DOMAIN, LEVEL, sigma_m=sigma,
-        normalization="present", width_rule="sampled",
+        field,
+        DOMAIN,
+        LEVEL,
+        sigma_m=sigma,
+        normalization="present",
+        width_rule="sampled",
     )
     np.testing.assert_array_equal(result, explicit)
 
@@ -145,9 +145,7 @@ def test_full_disc_row_sums_and_values(field, sigma_cells):
     result = gaussian_filter(field, DOMAIN, LEVEL, sigma_m=sigma, normalization="full_disc")
     np.testing.assert_allclose(result, expected, rtol=1e-10)
 
-    op = gaussian_filter_operator(
-        DOMAIN, LEVEL, sigma_m=sigma, normalization="full_disc"
-    )
+    op = gaussian_filter_operator(DOMAIN, LEVEL, sigma_m=sigma, normalization="full_disc")
     row_sums = np.add.reduceat(op.weights, op.row_offsets[:-1])
     np.testing.assert_allclose(row_sums, expected_sums, rtol=1e-10)
 
@@ -159,9 +157,7 @@ def test_full_disc_with_domain_subset_of_cell_ids(field):
     out_a = gaussian_filter(
         field, DOMAIN, LEVEL, sigma_m=sigma, normalization="full_disc", domain=inner
     )
-    out_b = gaussian_filter(
-        field[:200], inner, LEVEL, sigma_m=sigma, normalization="full_disc"
-    )
+    out_b = gaussian_filter(field[:200], inner, LEVEL, sigma_m=sigma, normalization="full_disc")
     np.testing.assert_allclose(out_a, out_b, rtol=1e-12)
 
 
@@ -191,13 +187,22 @@ def test_radial_filter_full_disc_matches_bruteforce(field):
 def test_normalization_keyword_validation(field):
     with pytest.raises(ValueError, match="normalization"):
         radial_filter(
-            field, DOMAIN, LEVEL, radius_m=CELL_M, kernel=lambda d: 1.0 + 0 * d,
+            field,
+            DOMAIN,
+            LEVEL,
+            radius_m=CELL_M,
+            kernel=lambda d: 1.0 + 0 * d,
             normalization="everything",
         )
     with pytest.raises(ValueError, match="normalize=True"):
         radial_filter(
-            field, DOMAIN, LEVEL, radius_m=CELL_M, kernel=lambda d: 1.0 + 0 * d,
-            normalize=False, normalization="full_disc",
+            field,
+            DOMAIN,
+            LEVEL,
+            radius_m=CELL_M,
+            kernel=lambda d: 1.0 + 0 * d,
+            normalize=False,
+            normalization="full_disc",
         )
     with pytest.raises(ValueError, match="width_rule"):
         gaussian_filter(field, DOMAIN, LEVEL, sigma_m=CELL_M, width_rule="exact")
@@ -208,8 +213,12 @@ def test_normalization_keyword_validation(field):
 def test_full_disc_rejects_zero_weight_sum(field):
     with pytest.raises(ValueError, match="sum to zero"):
         radial_filter(
-            field, DOMAIN, LEVEL, radius_m=2 * CELL_M,
-            kernel=lambda d: 0.0 * d, normalization="full_disc",
+            field,
+            DOMAIN,
+            LEVEL,
+            radius_m=2 * CELL_M,
+            kernel=lambda d: 0.0 * d,
+            normalization="full_disc",
         )
 
 
@@ -230,8 +239,12 @@ def test_full_disc_nan_counts_as_zero(field):
         np.testing.assert_allclose(
             out,
             gaussian_filter(
-                zeroed, DOMAIN, LEVEL, sigma_m=sigma,
-                normalization="full_disc", width_rule=rule,
+                zeroed,
+                DOMAIN,
+                LEVEL,
+                sigma_m=sigma,
+                normalization="full_disc",
+                width_rule=rule,
             ),
             rtol=1e-12,
         )
@@ -363,8 +376,11 @@ def _row_width_cells(op, row: int = CENTRE) -> float:
 @pytest.mark.parametrize("sigma_cells", [0.1, 0.3, 0.5, 1.0, 2.0])
 def test_matched_width_equals_requested(sigma_cells):
     op = gaussian_filter_operator(
-        WIDE, LEVEL, sigma_m=sigma_cells * CELL_M,
-        normalization="full_disc", width_rule="matched",
+        WIDE,
+        LEVEL,
+        sigma_m=sigma_cells * CELL_M,
+        normalization="full_disc",
+        width_rule="matched",
     )
     # Every row has the requested second moment by construction ...
     assert _row_width_cells(op) == pytest.approx(sigma_cells, rel=1e-6)
@@ -384,16 +400,18 @@ def test_sampled_width_is_narrower_than_requested_below_one_cell():
 def test_matched_tends_to_identity():
     for sigma_cells in (1e-2, 1e-4):
         op = gaussian_filter_operator(
-            WIDE, LEVEL, sigma_m=sigma_cells * CELL_M,
-            normalization="full_disc", width_rule="matched",
+            WIDE,
+            LEVEL,
+            sigma_m=sigma_cells * CELL_M,
+            normalization="full_disc",
+            width_rule="matched",
         )
-        self_weight = op.weights[op.column_indices == np.repeat(
-            np.arange(WIDE.size), np.diff(op.row_offsets))]
+        self_weight = op.weights[
+            op.column_indices == np.repeat(np.arange(WIDE.size), np.diff(op.row_offsets))
+        ]
         assert np.all(self_weight > 1.0 - 2.0 * sigma_cells**2 / 0.3**2)
     values = np.random.default_rng(0).random(WIDE.size)
-    out = gaussian_filter(
-        values, WIDE, LEVEL, sigma_m=1e-4 * CELL_M, width_rule="matched"
-    )
+    out = gaussian_filter(values, WIDE, LEVEL, sigma_m=1e-4 * CELL_M, width_rule="matched")
     np.testing.assert_allclose(out, values, atol=1e-6)
 
 
@@ -402,8 +420,11 @@ def test_matched_width_is_monotone_across_the_switch():
     widths = []
     for sigma_cells in grid:
         op = gaussian_filter_operator(
-            WIDE, LEVEL, sigma_m=sigma_cells * CELL_M,
-            normalization="full_disc", width_rule="matched",
+            WIDE,
+            LEVEL,
+            sigma_m=sigma_cells * CELL_M,
+            normalization="full_disc",
+            width_rule="matched",
         )
         widths.append(_response_width_cells(op))
     widths = np.array(widths)
@@ -422,9 +443,7 @@ def test_matched_with_large_sigma_is_close_to_sampled(field):
 
 def test_matched_rejects_short_truncation(field):
     with pytest.raises(ValueError, match="truncate"):
-        gaussian_filter(
-            field, DOMAIN, LEVEL, sigma_m=CELL_M, truncate=2.0, width_rule="matched"
-        )
+        gaussian_filter(field, DOMAIN, LEVEL, sigma_m=CELL_M, truncate=2.0, width_rule="matched")
 
 
 def test_matched_tiny_sigma_emits_no_warning(field):
@@ -484,9 +503,7 @@ def test_present_operator_with_zero_weight_row_matches_the_filter(field):
 
 def test_operators_have_no_normalize_argument(field):
     with pytest.raises(TypeError, match="normalize"):
-        radial_filter_operator(
-            DOMAIN, LEVEL, radius_m=CELL_M, kernel=_exp_kernel, normalize=False
-        )
+        radial_filter_operator(DOMAIN, LEVEL, radius_m=CELL_M, kernel=_exp_kernel, normalize=False)
     with pytest.raises(TypeError, match="normalize"):
         gaussian_filter_operator(DOMAIN, LEVEL, sigma_m=CELL_M, normalize=False)
 
@@ -497,9 +514,7 @@ def test_operator_n_columns_is_the_length_of_cell_ids(use_domain):
     op = gaussian_filter_operator(DOMAIN, LEVEL, sigma_m=CELL_M, domain=domain)
     assert op.n_columns == DOMAIN.size
     assert op.row_offsets.size - 1 == (50 if use_domain else DOMAIN.size)
-    rop = radial_filter_operator(
-        DOMAIN, LEVEL, radius_m=CELL_M, kernel=_exp_kernel, domain=domain
-    )
+    rop = radial_filter_operator(DOMAIN, LEVEL, radius_m=CELL_M, kernel=_exp_kernel, domain=domain)
     assert rop.n_columns == DOMAIN.size
 
 
@@ -519,9 +534,7 @@ def test_apply_filter_operator_checks_the_signal_length(field):
     # The three-array call keeps working, without the length check.
     three = apply_filter_operator(field, op.row_offsets, op.column_indices, op.weights)
     np.testing.assert_array_equal(three, apply_filter_operator(field, *op))
-    unchecked = apply_filter_operator(
-        longer, op.row_offsets, op.column_indices, op.weights
-    )
+    unchecked = apply_filter_operator(longer, op.row_offsets, op.column_indices, op.weights)
     np.testing.assert_array_equal(unchecked, three)
 
 
@@ -553,15 +566,22 @@ _REF_SUBSET = _REF_DOMAIN[10:200][::-1].copy()
         (
             "radial",
             lambda: radial_filter(
-                _REF_VALUES, _REF_DOMAIN, LEVEL, radius_m=40000.0,
+                _REF_VALUES,
+                _REF_DOMAIN,
+                LEVEL,
+                radius_m=40000.0,
                 kernel=lambda d: np.exp(-d / 12000.0),
             ),
         ),
         (
             "radial_raw",
             lambda: radial_filter(
-                _REF_VALUES, _REF_DOMAIN, LEVEL, radius_m=40000.0,
-                kernel=lambda d: np.exp(-d / 12000.0), normalize=False,
+                _REF_VALUES,
+                _REF_DOMAIN,
+                LEVEL,
+                radius_m=40000.0,
+                kernel=lambda d: np.exp(-d / 12000.0),
+                normalize=False,
             ),
         ),
     ],
@@ -586,8 +606,11 @@ _ROWS = [int(_RANK[i]) for i in (0, 1, 7, 25, 40)]
 @pytest.mark.parametrize("row", _ROWS)
 def test_matched_row_width_for_several_rows(sigma_cells, row):
     op = gaussian_filter_operator(
-        WIDE, LEVEL, sigma_m=sigma_cells * CELL_M,
-        normalization="full_disc", width_rule="matched",
+        WIDE,
+        LEVEL,
+        sigma_m=sigma_cells * CELL_M,
+        normalization="full_disc",
+        width_rule="matched",
     )
     assert _row_width_cells(op, row) == pytest.approx(sigma_cells, rel=1e-6)
 
@@ -599,16 +622,23 @@ def test_matched_edge_rows_differ_from_the_requested_width(normalization):
     sigma = 1.0
     interior = _interior(sigma * CELL_M)
     op = gaussian_filter_operator(
-        DOMAIN, LEVEL, sigma_m=sigma * CELL_M,
-        normalization=normalization, width_rule="matched",
+        DOMAIN,
+        LEVEL,
+        sigma_m=sigma * CELL_M,
+        normalization=normalization,
+        width_rule="matched",
     )
-    widths = np.array([
-        np.sqrt(
-            (op.weights[a:b] * D_DD[i, op.column_indices[a:b]] ** 2).sum()
-            / op.weights[a:b].sum() / 2.0
-        ) / CELL_M
-        for i, (a, b) in enumerate(zip(op.row_offsets[:-1], op.row_offsets[1:]))
-    ])
+    widths = np.array(
+        [
+            np.sqrt(
+                (op.weights[a:b] * D_DD[i, op.column_indices[a:b]] ** 2).sum()
+                / op.weights[a:b].sum()
+                / 2.0
+            )
+            / CELL_M
+            for i, (a, b) in enumerate(zip(op.row_offsets[:-1], op.row_offsets[1:]))
+        ]
+    )
     assert interior.any() and (~interior).any()
     np.testing.assert_allclose(widths[interior], sigma, rtol=1e-6)
     # Rows that lose only a thin tail are barely affected; the corner rows
@@ -628,12 +658,20 @@ def test_radial_full_disc_torch_leading_dims_and_nan(kind, shape):
     zeroed = np.where(np.isnan(values), 0.0, values)
     # NaN counts as zero in the full-disc rule: same as the zero-filled signal.
     expected = radial_filter(
-        zeroed, DOMAIN, LEVEL, radius_m=radius, kernel=_exp_kernel,
+        zeroed,
+        DOMAIN,
+        LEVEL,
+        radius_m=radius,
+        kernel=_exp_kernel,
         normalization="full_disc",
     )
     given = torch.as_tensor(values) if kind == "torch" else values
     out = radial_filter(
-        given, DOMAIN, LEVEL, radius_m=radius, kernel=_exp_kernel,
+        given,
+        DOMAIN,
+        LEVEL,
+        radius_m=radius,
+        kernel=_exp_kernel,
         normalization="full_disc",
     )
     assert isinstance(out, torch.Tensor) == (kind == "torch")
@@ -681,9 +719,7 @@ _CONFIGS = [
 
 def _run(config, values):
     options = {k: v for k, v in config.items() if k != "sigma_cells"}
-    return gaussian_filter(
-        values, DOMAIN, LEVEL, sigma_m=config["sigma_cells"] * CELL_M, **options
-    )
+    return gaussian_filter(values, DOMAIN, LEVEL, sigma_m=config["sigma_cells"] * CELL_M, **options)
 
 
 @pytest.mark.parametrize(("first", "second"), list(permutations(range(len(_CONFIGS)), 2)))
@@ -714,8 +750,11 @@ def test_matched_full_disc_column_sums_are_close_to_one(level, sigma_cells):
     exactly 1 by construction.  Rows of the interior sum to 1 to rounding."""
     cells = _patch(30, level)
     op = gaussian_filter_operator(
-        cells, level, sigma_m=sigma_cells * _cell_size_m(level),
-        normalization="full_disc", width_rule="matched",
+        cells,
+        level,
+        sigma_m=sigma_cells * _cell_size_m(level),
+        normalization="full_disc",
+        width_rule="matched",
     )
     interior = _interior_columns(cells, level, sigma_cells)
     assert interior.sum() > 500

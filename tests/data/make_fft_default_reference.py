@@ -42,9 +42,7 @@ if __name__ == "__main__":
     ids = domain_ids()
     rng = np.random.default_rng(12345)
     x = rng.random((3, ids.size))
-    layer = HealPixFFTConv(
-        LEVEL, 1, 1, 9, cell_ids=ids, dtype=torch.float64, device="cpu"
-    ).eval()
+    layer = HealPixFFTConv(LEVEL, 1, 1, 9, cell_ids=ids, dtype=torch.float64, device="cpu").eval()
     layer.set_kernel(gaussian_weight())
     transform = LocalFFT(ids, LEVEL, dtype=torch.float64, device="cpu")
     spectrum = transform.fft(x)

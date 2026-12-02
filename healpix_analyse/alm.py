@@ -106,7 +106,7 @@ class AlmTransform:
     indexing_scheme : str, default="ring"
         The indexing scheme for the cell IDs.
     ellipsoid : {"sphere", "WGS84"}, default="sphere"
-        Geometry model. 
+        Geometry model.
     method : {"fft", "alm"}, default="fft"
         Analysis mode used in the Legendre stage. Only ``"fft"`` is
         implemented; ``"alm"`` raises :class:`NotImplementedError`.
@@ -138,7 +138,7 @@ class AlmTransform:
         debug: bool = False,
         lon: np.ndarray = None,
         lat: np.ndarray = None,
-        weights: np.array = None
+        weights: np.array = None,
     ) -> None:
 
         self.level = int(level)
@@ -167,40 +167,51 @@ class AlmTransform:
         self.n_lat, self.n_lon = self.cell_ids.shape
 
         if self.indexing_scheme == "2D_array":
-            self.lons_of_western_edge, _ = healpix_geo.ring.healpix_to_lonlat(cell_ids[:,0], level, ellipsoid=ellipsoid)
-            self.lons_of_western_edge = self._as_real_tensor(self.lons_of_western_edge, device=self.device, dtype=self.dtype)
+            self.lons_of_western_edge, _ = healpix_geo.ring.healpix_to_lonlat(
+                cell_ids[:, 0], level, ellipsoid=ellipsoid
+            )
+            self.lons_of_western_edge = self._as_real_tensor(
+                self.lons_of_western_edge, device=self.device, dtype=self.dtype
+            )
 
-            #lon, lat = healpix_geo.ring.healpix_to_lonlat(self.cell_ids.flatten(), level, ellipsoid=ellipsoid)
-            #self.idx_ordering = lon.argsort() # TODO: optimize knowing that it is already sorted
+            # lon, lat = healpix_geo.ring.healpix_to_lonlat(self.cell_ids.flatten(), level, ellipsoid=ellipsoid)
+            # self.idx_ordering = lon.argsort() # TODO: optimize knowing that it is already sorted
         else:
             raise NotImplementedError("For now, indexing_scheme must be '2D_array'")
 
-
         # TODO: make more robust computaion because of possible wrap-around at the 0/360 boundary, currently assumes no wrap-around and that lons are sorted in ascending order
-        lon_range = healpix_geo.ring.healpix_to_lonlat(cell_ids[0,-1], level, ellipsoid=ellipsoid)[0]
-        lon_range -= healpix_geo.ring.healpix_to_lonlat(cell_ids[0,0], level, ellipsoid=ellipsoid)[0]
+        lon_range = healpix_geo.ring.healpix_to_lonlat(cell_ids[0, -1], level, ellipsoid=ellipsoid)[
+            0
+        ]
+        lon_range -= healpix_geo.ring.healpix_to_lonlat(cell_ids[0, 0], level, ellipsoid=ellipsoid)[
+            0
+        ]
         lon_range = lon_range[0]
         if self.debug:
             print("lon_range", lon_range)
             print("self.n_lon", self.n_lon)
-            print("self.lons_of_western_edge - self.lons_of_western_edge.min()", self.lons_of_western_edge - self.lons_of_western_edge.min())
-        pixel_shift = self.n_lon * (self.lons_of_western_edge - self.lons_of_western_edge.min()) / lon_range  # convert from longitude shift to pixel shift
+            print(
+                "self.lons_of_western_edge - self.lons_of_western_edge.min()",
+                self.lons_of_western_edge - self.lons_of_western_edge.min(),
+            )
+        pixel_shift = (
+            self.n_lon * (self.lons_of_western_edge - self.lons_of_western_edge.min()) / lon_range
+        )  # convert from longitude shift to pixel shift
         self.pixel_shift = pixel_shift
-        #self.pixel_shift = torch.zeros_like(self.pixel_shift)  # TODO: remove after testing, currently set to zero for testing purposes
-        #self.pixel_shift[1::2] = .5
+        # self.pixel_shift = torch.zeros_like(self.pixel_shift)  # TODO: remove after testing, currently set to zero for testing purposes
+        # self.pixel_shift[1::2] = .5
         if self.debug:
             print("pixel_shift", self.pixel_shift)
         self.phase_shift = self.compute_phase_shift(-self.pixel_shift)
 
         # TODO: optimize knowing that it is already sorted
-        #theta_uniq, idx_ring = np.unique(lat[self.idx_ordering], return_inverse=True)
+        # theta_uniq, idx_ring = np.unique(lat[self.idx_ordering], return_inverse=True)
 
-        #self.n_rings = len(theta_uniq)
-        #self.N_k = np.bincount(idx_ring)
-        #self.N_max = int(np.max(self.N_k))
-        #self.idx_ring = idx_ring
-        #self.lon = (lon - np.min(lon))[self.idx_ordering]
-
+        # self.n_rings = len(theta_uniq)
+        # self.N_k = np.bincount(idx_ring)
+        # self.N_max = int(np.max(self.N_k))
+        # self.idx_ring = idx_ring
+        # self.lon = (lon - np.min(lon))[self.idx_ordering]
 
     # ------------------------------------------------------------------
     # Public API
@@ -230,9 +241,10 @@ class AlmTransform:
 
         if self.debug:
             import matplotlib.pyplot as plt
-            plt.figure(figsize=(16,8))
-            plt.imshow((f[None, :] * x0[:, None]).cpu()[:20, :], cmap='bwr')
-            plt.colorbar(orientation='horizontal')
+
+            plt.figure(figsize=(16, 8))
+            plt.imshow((f[None, :] * x0[:, None]).cpu()[:20, :], cmap="bwr")
+            plt.colorbar(orientation="horizontal")
             plt.tight_layout()
             plt.show()
 
@@ -242,11 +254,12 @@ class AlmTransform:
         if False:
             print(phase)
             import matplotlib.pyplot as plt
+
             plt.imshow(phase.real.cpu())
             plt.colorbar()
             plt.show()
 
-            plt.plot(phase.real.cpu()[:,180])
+            plt.plot(phase.real.cpu()[:, 180])
             plt.show()
 
         return phase
@@ -258,12 +271,14 @@ class AlmTransform:
     ) -> ArrayLike:
         data_ = self._as_real_tensor(data_, device=self.device, dtype=self.dtype)
 
-        assert (self.pixel_shift >= 0).all() # assumes Eastern deviation only to be corrected
+        assert (self.pixel_shift >= 0).all()  # assumes Eastern deviation only to be corrected
 
-        #data_shifted = torch.cat([data_[:,1:], data_[:,-1][:,None]], dim=1)  # shift data by one pixel to the right and pad by replicating the last pixel on the right
-        data_shifted = torch.cat([data_[:,0][:,None], data_[:,:-1]], dim=1)  # shift data by one pixel to the right and pad by replicating the last pixel on the right
+        # data_shifted = torch.cat([data_[:,1:], data_[:,-1][:,None]], dim=1)  # shift data by one pixel to the right and pad by replicating the last pixel on the right
+        data_shifted = torch.cat(
+            [data_[:, 0][:, None], data_[:, :-1]], dim=1
+        )  # shift data by one pixel to the right and pad by replicating the last pixel on the right
 
-        data = (1-self.pixel_shift[:,None]) * data_ + self.pixel_shift[:,None] * data_shifted
+        data = (1 - self.pixel_shift[:, None]) * data_ + self.pixel_shift[:, None] * data_shifted
         if self.debug:
             print("data input", data_)
             print("data corrected", data)
@@ -274,29 +289,33 @@ class AlmTransform:
 
         # 1D FFTs along longitudes, in parallel over latitude rings
         # TODO: implement rfft
-        out_fft = torch.fft.fft(self._as_real_tensor(data, device=self.device, dtype=self.dtype), dim=-1)
-
+        out_fft = torch.fft.fft(
+            self._as_real_tensor(data, device=self.device, dtype=self.dtype), dim=-1
+        )
 
         if self.debug:
             import matplotlib.pyplot as plt
-            plt.plot(out_fft[:,130].real.cpu())
-            plt.plot(out_fft[:,130].imag.cpu())
+
+            plt.plot(out_fft[:, 130].real.cpu())
+            plt.plot(out_fft[:, 130].imag.cpu())
             plt.show()
 
         # Apply phase shift to align with the original longitude
-        #out_fft = out_fft * self.phase_shift
+        # out_fft = out_fft * self.phase_shift
         # TODO: raise Warning if phase shift is large
 
         if self.debug:
             import matplotlib.pyplot as plt
-            plt.plot(out_fft[:,130].real.cpu())
-            plt.plot(out_fft[:,130].imag.cpu())
+
+            plt.plot(out_fft[:, 130].real.cpu())
+            plt.plot(out_fft[:, 130].imag.cpu())
             plt.show()
 
         if self.debug:
             import matplotlib.pyplot as plt
-            plt.imshow(np.fft.fftshift(np.abs(out_fft.detach().cpu())), norm='log')
-            plt.colorbar(label='Power (log scale)', orientation='horizontal')
+
+            plt.imshow(np.fft.fftshift(np.abs(out_fft.detach().cpu())), norm="log")
+            plt.colorbar(label="Power (log scale)", orientation="horizontal")
             plt.show()
 
         # 1D FFTs along latitudes, in parallel over longitudes
@@ -304,7 +323,6 @@ class AlmTransform:
         out_fft = torch.fft.fft(out_fft, dim=0)
 
         return out_fft
-
 
     def ifft(
         self,
@@ -329,7 +347,6 @@ class AlmTransform:
             "pipeline in the meantime — see docs/sht/powerspectra.md."
         )
 
-
     @staticmethod
     def _infer_complex_dtype(dtype: torch.dtype) -> torch.dtype:
         if dtype == torch.float32:
@@ -342,7 +359,11 @@ class AlmTransform:
     def _resolve_device(device: str | torch.device | None) -> torch.device:
         if device is not None:
             return torch.device(device)
-        return torch.device("cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu"))
+        return torch.device(
+            "cuda"
+            if torch.cuda.is_available()
+            else ("mps" if torch.backends.mps.is_available() else "cpu")
+        )
 
     @staticmethod
     def _as_long_tensor(

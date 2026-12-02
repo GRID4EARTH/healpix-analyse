@@ -50,8 +50,9 @@ def ragged_patch(level, m, drop=0.15, seed=3):
 
 CASES = {
     "full": dict(level=3, cell_ids=None, G=4, k=3, B=2, C=3, Co=2, gauge="phi"),
-    "regional": dict(level=5, cell_ids=ragged_patch(5, 4), G=2, k=5, B=3, C=2, Co=3,
-                     gauge="projected_ref"),
+    "regional": dict(
+        level=5, cell_ids=ragged_patch(5, 4), G=2, k=5, B=3, C=2, Co=3, gauge="projected_ref"
+    ),
 }
 
 
@@ -59,9 +60,20 @@ def make(cs, stride, dtype=torch.float64, device="cpu", transpose=False, **kw):
     torch.manual_seed(0)
     cls = HealPixConvTranspose if transpose else HealPixConv
     c_in, c_out = (cs["Co"], cs["C"]) if transpose else (cs["C"], cs["Co"])
-    conv = cls(cs["level"], c_in, c_out, kernel_sz=cs["k"], n_gauges=cs["G"],
-               gauge_type=cs["gauge"], cell_ids=cs["cell_ids"], device=device,
-               dtype=dtype, cache_dir=None, stride=stride, **kw)
+    conv = cls(
+        cs["level"],
+        c_in,
+        c_out,
+        kernel_sz=cs["k"],
+        n_gauges=cs["G"],
+        gauge_type=cs["gauge"],
+        cell_ids=cs["cell_ids"],
+        device=device,
+        dtype=dtype,
+        cache_dir=None,
+        stride=stride,
+        **kw,
+    )
     with torch.no_grad():
         conv.weight.normal_()
         conv.bias.normal_()
@@ -71,33 +83,37 @@ def make(cs, stride, dtype=torch.float64, device="cpu", transpose=False, **kw):
 def dense_operator(conv, cell_ids):
     """A [G, P, K_out, K_in] (input order) and the centres, built from scratch."""
     level, G, P, k = conv.level, conv.G, conv.P, conv.kernel_sz
-    ids_in = (np.arange(12 * 4**level, dtype=np.int64) if cell_ids is None
-              else np.asarray(cell_ids, dtype=np.int64))
+    ids_in = (
+        np.arange(12 * 4**level, dtype=np.int64)
+        if cell_ids is None
+        else np.asarray(cell_ids, dtype=np.int64)
+    )
     if conv.stride == 2:
         centres, lev_c = np.unique(ids_in // 4), level - 1
     else:
         centres, lev_c = ids_in, level
     K_out, K_in = centres.size, ids_in.size
     # centres on the authalic sphere, metric of the ellipsoid
-    lon, lat = healpix_geo.nested.healpix_to_lonlat(centres.tolist(), lev_c,
-                                                   ellipsoid="sphere")
+    lon, lat = healpix_geo.nested.healpix_to_lonlat(centres.tolist(), lev_c, ellipsoid="sphere")
     th = np.deg2rad(90.0 - np.asarray(lat, dtype=np.float64))
     ph = np.deg2rad(np.asarray(lon, dtype=np.float64))
-    R = _build_rotation_matrices(th, ph, G, conv.gauge_type, "cpu", torch.float64,
-                                 ref_direction=conv.ref_direction)
+    R = _build_rotation_matrices(
+        th, ph, G, conv.gauge_type, "cpu", torch.float64, ref_direction=conv.ref_direction
+    )
     vec = torch.as_tensor(_local_kernel_grid(k, 2**level), dtype=torch.float64)
     flat = torch.einsum("kgij,pj->kgpi", R, vec).reshape(-1, 3)
     if conv.ellipsoid != "sphere" and k > 1:
-        _, lat_g = healpix_geo.nested.healpix_to_lonlat(centres.tolist(), lev_c,
-                                                       ellipsoid=conv.ellipsoid)
-        flat = _stretch_to_ellipsoid(flat, th, ph, authalic_scale(lat_g, conv.ellipsoid),
-                                     G, P)
+        _, lat_g = healpix_geo.nested.healpix_to_lonlat(
+            centres.tolist(), lev_c, ellipsoid=conv.ellipsoid
+        )
+        flat = _stretch_to_ellipsoid(flat, th, ph, authalic_scale(lat_g, conv.ellipsoid), G, P)
     idx, w = _get_interp_weights(2**level, flat, True, "cpu", torch.float64)
     idx = idx.view(4, K_out, G, P).permute(2, 0, 1, 3).reshape(G, 4, K_out * P)
     w = w.view(4, K_out, G, P).permute(2, 0, 1, 3).reshape(G, 4, K_out * P)
-    pos, wn = _bind_support_batched(idx.clone(), w.clone(),
-                                    torch.as_tensor(np.sort(ids_in)), k, K_out, P, "cpu")
-    order = torch.as_tensor(np.argsort(ids_in))          # sorted position -> input index
+    pos, wn = _bind_support_batched(
+        idx.clone(), w.clone(), torch.as_tensor(np.sort(ids_in)), k, K_out, P, "cpu"
+    )
+    order = torch.as_tensor(np.argsort(ids_in))  # sorted position -> input index
     A = torch.zeros(G, P, K_out, K_in, dtype=torch.float64)
     rows = torch.arange(K_out).repeat_interleave(P)
     taps = torch.arange(P).repeat(K_out)
@@ -126,18 +142,25 @@ def grads(fn, conv, x0):
     y = fn(x)
     gy = torch.sin(torch.arange(y.numel(), dtype=torch.float64, device=y.device)).view_as(y)
     (y * gy.to(y.dtype)).sum().backward()
-    return (y.detach(), x.grad.detach(), conv.weight.grad.detach().clone(),
-            conv.bias.grad.detach().clone())
+    return (
+        y.detach(),
+        x.grad.detach(),
+        conv.weight.grad.detach().clone(),
+        conv.bias.grad.detach().clone(),
+    )
 
 
 def rel_errs(got, ref):
-    return [float((a.double().cpu() - b.double().cpu()).abs().max() / b.double().cpu().abs().max())
-            for a, b in zip(got, ref)]
+    return [
+        float((a.double().cpu() - b.double().cpu()).abs().max() / b.double().cpu().abs().max())
+        for a, b in zip(got, ref)
+    ]
 
 
 # ---------------------------------------------------------------------------
 # Strided convolution: definition, cells, consistency with conv + Down
 # ---------------------------------------------------------------------------
+
 
 @pytest.mark.parametrize("case", sorted(CASES))
 def test_strided_matches_dense_reference(case):
@@ -172,11 +195,15 @@ def test_strided_converges_to_conv_then_down(k):
         ids = np.arange(12 * 4**level)
         lon, lat = healpix_geo.nested.healpix_to_lonlat(ids.tolist(), level, ellipsoid="WGS84")
         lon, lat = np.deg2rad(np.asarray(lon)), np.deg2rad(np.asarray(lat))
-        x = torch.as_tensor(np.cos(lat) ** 2 * np.sin(3 * lon) + 0.5 * np.sin(2 * lat)).view(1, 1, -1)
-        s2 = HealPixConv(level, 1, 1, kernel_sz=k, stride=2, device="cpu", dtype=torch.float64,
-                         cache_dir=None)
-        s1 = HealPixConv(level, 1, 1, kernel_sz=k, device="cpu", dtype=torch.float64,
-                         cache_dir=None)
+        x = torch.as_tensor(np.cos(lat) ** 2 * np.sin(3 * lon) + 0.5 * np.sin(2 * lat)).view(
+            1, 1, -1
+        )
+        s2 = HealPixConv(
+            level, 1, 1, kernel_sz=k, stride=2, device="cpu", dtype=torch.float64, cache_dir=None
+        )
+        s1 = HealPixConv(
+            level, 1, 1, kernel_sz=k, device="cpu", dtype=torch.float64, cache_dir=None
+        )
         s1.weight.data.copy_(s2.weight.data)
         down = HealPixDown(level, mode="mean", device="cpu", dtype=torch.float64)
         with torch.no_grad():
@@ -196,7 +223,7 @@ def test_strided_arguments():
         HealPixConv(2, 1, 1, stride=2, missing="local_mean", device="cpu", cache_dir=None)
     with pytest.raises(ValueError, match="kernel_sz >= 3"):
         HealPixConv(2, 1, 1, kernel_sz=1, stride=2, device="cpu", cache_dir=None)
-    HealPixConv(2, 1, 1, kernel_sz=1, device="cpu", cache_dir=None)      # stride 1: fine
+    HealPixConv(2, 1, 1, kernel_sz=1, device="cpu", cache_dir=None)  # stride 1: fine
     conv = HealPixConv(2, 1, 1, stride=2, device="cpu", cache_dir=None)
     assert "stride=2" in repr(conv)
     with pytest.raises(ValueError, match="pixels"):
@@ -210,8 +237,8 @@ def test_strided_cache(tmp_path):
     assert key1 != _geometry_cache_key(16, 3, 2, "phi", None, True, ids, "WGS84", stride=2)
     kw = dict(n_gauges=2, cell_ids=ids, device="cpu", dtype=torch.float64, cache_dir=tmp_path)
     a = HealPixConv(4, 1, 1, stride=2, **kw)
-    b = HealPixConv(4, 1, 1, stride=2, **kw)            # from the disk cache
-    c = HealPixConv(4, 1, 1, stride=1, **kw)            # its own entry
+    b = HealPixConv(4, 1, 1, stride=2, **kw)  # from the disk cache
+    c = HealPixConv(4, 1, 1, stride=1, **kw)  # its own entry
     assert len(list(tmp_path.glob("*.pt"))) == 2
     assert torch.equal(a._tap_idx, b._tap_idx) and torch.equal(a._tap_w, b._tap_w)
     assert c._tap_idx.shape[-1] == c.K and a._tap_idx.shape[-1] == a.K_out
@@ -220,6 +247,7 @@ def test_strided_cache(tmp_path):
 # ---------------------------------------------------------------------------
 # Transposed convolution: the adjoint
 # ---------------------------------------------------------------------------
+
 
 @pytest.mark.parametrize("stride", [1, 2])
 @pytest.mark.parametrize("case", sorted(CASES))
@@ -287,6 +315,7 @@ def test_transposed_map_with_strided_geometry():
 # Gradients
 # ---------------------------------------------------------------------------
 
+
 def _small(stride, transpose=False):
     cs = dict(level=2, cell_ids=None, G=2, k=3, B=2, C=2, Co=2, gauge="phi")
     return make(cs, stride, transpose=transpose)
@@ -302,11 +331,15 @@ def test_gradcheck_strided(transpose):
     b = conv.bias.detach().clone().requires_grad_(True)
     kw = dict(backend="torch")
     if transpose:
+
         def f(x, W, b):
             return cb.gauge_conv_transpose(x, W, b, conv._tap_idx, conv._tap_w, k_in=conv.K, **kw)
+
     else:
+
         def f(x, W, b):
             return cb.gauge_conv(x, W, b, conv._tap_idx, conv._tap_w, **kw)
+
     assert torch.autograd.gradcheck(f, (x, W, b), eps=1e-6, atol=1e-8)
     assert torch.autograd.gradgradcheck(f, (x, W, b), eps=1e-6, atol=1e-8)
 
@@ -315,18 +348,24 @@ def test_gradcheck_strided(transpose):
 # torch.func: vmap, jacrev, jacfwd, jvp
 # ---------------------------------------------------------------------------
 
+
 def _func_case(stride, transpose, backend="torch", device="cpu", dtype=torch.float64):
-    conv = HealPixConv(1, 2, 2, kernel_sz=3, n_gauges=2, stride=stride, device=device,
-                       dtype=dtype, cache_dir=None)
+    conv = HealPixConv(
+        1, 2, 2, kernel_sz=3, n_gauges=2, stride=stride, device=device, dtype=dtype, cache_dir=None
+    )
     idx, w, K = conv._tap_idx, conv._tap_w, conv.K
     if transpose:
+
         def f(x, W, b):
             return cb.gauge_conv_transpose(x, W, b, idx, w, k_in=K, backend=backend)
+
         x = torch.randn(3, 4, conv.K_out, device=device, dtype=dtype)
         b = torch.randn(2, device=device, dtype=dtype)
     else:
+
         def f(x, W, b):
             return cb.gauge_conv(x, W, b, idx, w, backend=backend)
+
         x = torch.randn(3, 2, K, device=device, dtype=dtype)
         b = torch.randn(4, device=device, dtype=dtype)
     W = torch.randn_like(conv.weight)
@@ -342,14 +381,18 @@ def test_torch_func(stride, transpose):
     tol = dict(rtol=1e-10, atol=1e-10)
     # vmap over the input (folded into the batch) and over the weights (loop)
     xs = torch.randn(4, *x.shape, dtype=x.dtype)
-    torch.testing.assert_close(vmap(f, in_dims=(0, None, None))(xs, W, b),
-                               torch.stack([f(xi, W, b) for xi in xs]), **tol)
-    torch.testing.assert_close(vmap(f, in_dims=(1, None, None), out_dims=1)(xs, W, b),
-                               torch.stack([f(xs[:, i], W, b) for i in range(xs.shape[1])], 1),
-                               **tol)
+    torch.testing.assert_close(
+        vmap(f, in_dims=(0, None, None))(xs, W, b), torch.stack([f(xi, W, b) for xi in xs]), **tol
+    )
+    torch.testing.assert_close(
+        vmap(f, in_dims=(1, None, None), out_dims=1)(xs, W, b),
+        torch.stack([f(xs[:, i], W, b) for i in range(xs.shape[1])], 1),
+        **tol,
+    )
     Ws = torch.randn(3, *W.shape, dtype=W.dtype)
-    torch.testing.assert_close(vmap(f, in_dims=(None, 0, None))(x, Ws, b),
-                               torch.stack([f(x, Wi, b) for Wi in Ws]), **tol)
+    torch.testing.assert_close(
+        vmap(f, in_dims=(None, 0, None))(x, Ws, b), torch.stack([f(x, Wi, b) for Wi in Ws]), **tol
+    )
     # Jacobians against torch.autograd.functional (plain reverse mode)
     x1 = x[:1]
     for arg in (0, 1, 2):
@@ -361,9 +404,11 @@ def test_torch_func(stride, transpose):
     out, tout = jvp(f, (x, W, b), (tx, tW, tb))
     torch.testing.assert_close(out, f(x, W, b), **tol)
     torch.testing.assert_close(tout, f(tx, W, None) + f(x, tW, None) + tb.view(1, -1, 1), **tol)
+
     # Hessian-vector products through the double backward (gradient penalty)
     def loss(W):
         return f(x, W, b).square().sum()
+
     hvp = jvp(jacrev(loss), (W,), (tW,))[1]
     hvp_ref = torch.autograd.functional.hvp(loss, W, tW)[1]
     torch.testing.assert_close(hvp, hvp_ref, **tol)
@@ -372,8 +417,9 @@ def test_torch_func(stride, transpose):
 def test_torch_func_on_the_module():
     from torch.func import functional_call, jacrev, vmap
 
-    conv = HealPixConv(1, 1, 2, n_gauges=2, stride=2, device="cpu", dtype=torch.float64,
-                       cache_dir=None)
+    conv = HealPixConv(
+        1, 1, 2, n_gauges=2, stride=2, device="cpu", dtype=torch.float64, cache_dir=None
+    )
     params = {k: v.detach() for k, v in conv.named_parameters()}
     x = torch.randn(5, 1, conv.K, dtype=torch.float64)
     jac = jacrev(lambda p, x: functional_call(conv, p, (x,)))(params, x[:1])
@@ -386,6 +432,7 @@ def test_torch_func_on_the_module():
 # CUDA: Triton kernels, PyTorch gather
 # ---------------------------------------------------------------------------
 
+
 @needs_triton
 @pytest.mark.parametrize("deterministic", [False, True])
 @pytest.mark.parametrize("stride", [1, 2])
@@ -397,15 +444,24 @@ def test_triton_strided_and_transpose(case, stride, deterministic):
     A, _ = dense_operator(ref_conv, cs["cell_ids"])
     A = A.float().to(dev)
     conv = make(cs, stride, torch.float32, dev, backend="triton", deterministic=deterministic)
-    convT = make(cs, stride, torch.float32, dev, transpose=True, backend="triton",
-                 deterministic=deterministic)
+    convT = make(
+        cs,
+        stride,
+        torch.float32,
+        dev,
+        transpose=True,
+        backend="triton",
+        deterministic=deterministic,
+    )
     x0 = torch.randn(cs["B"], cs["C"], conv.K, device=dev)
-    errs = rel_errs(grads(conv, conv, x0),
-                    grads(lambda x: ref_s(A, conv.weight, conv.bias, x), conv, x0))
+    errs = rel_errs(
+        grads(conv, conv, x0), grads(lambda x: ref_s(A, conv.weight, conv.bias, x), conv, x0)
+    )
     assert max(errs) < 1e-5, errs
     y0 = torch.randn(cs["B"], cs["G"] * cs["Co"], conv.K_out, device=dev)
-    errs = rel_errs(grads(convT, convT, y0),
-                    grads(lambda y: ref_st(A, convT.weight, convT.bias, y), convT, y0))
+    errs = rel_errs(
+        grads(convT, convT, y0), grads(lambda y: ref_st(A, convT.weight, convT.bias, y), convT, y0)
+    )
     assert max(errs) < 1e-5, errs
 
 
@@ -452,13 +508,18 @@ def test_triton_torch_func(transpose):
     g, _, _, _ = _func_case(2, transpose, "torch", "cuda", torch.float32)
     tol = dict(rtol=1e-4, atol=1e-4)
     xs = torch.randn(4, *x.shape, device="cuda")
-    torch.testing.assert_close(vmap(f, in_dims=(0, None, None))(xs, W, b),
-                               vmap(g, in_dims=(0, None, None))(xs, W, b), **tol)
+    torch.testing.assert_close(
+        vmap(f, in_dims=(0, None, None))(xs, W, b),
+        vmap(g, in_dims=(0, None, None))(xs, W, b),
+        **tol,
+    )
     for arg in (0, 1):
-        torch.testing.assert_close(jacrev(f, argnums=arg)(x[:1], W, b),
-                                   jacrev(g, argnums=arg)(x[:1], W, b), **tol)
-        torch.testing.assert_close(jacfwd(f, argnums=arg)(x[:1], W, b),
-                                   jacfwd(g, argnums=arg)(x[:1], W, b), **tol)
+        torch.testing.assert_close(
+            jacrev(f, argnums=arg)(x[:1], W, b), jacrev(g, argnums=arg)(x[:1], W, b), **tol
+        )
+        torch.testing.assert_close(
+            jacfwd(f, argnums=arg)(x[:1], W, b), jacfwd(g, argnums=arg)(x[:1], W, b), **tol
+        )
     t = (torch.randn_like(x), torch.randn_like(W), torch.randn_like(b))
     torch.testing.assert_close(jvp(f, (x, W, b), t)[1], jvp(g, (x, W, b), t)[1], **tol)
 
@@ -477,14 +538,19 @@ def test_float32_geometry_is_the_same_on_cpu_and_cuda(stride, transpose):
     cs = CASES["regional"]
     a = make(cs, stride, torch.float32, "cpu", transpose=transpose, backend="torch")
     b = make(cs, stride, torch.float32, "cuda", transpose=transpose)
+
     # the same cells with the same weights for every stencil point; the 4
     # neighbour slots may come in another order, so compare the dense stencil
     def dense(c):
         P, _, G, K = c._tap_idx.shape
         D = torch.zeros(P, G, K, c.K, dtype=torch.float64)
-        D.scatter_add_(3, c._tap_idx.cpu().long().permute(0, 2, 3, 1),
-                       c._tap_w.cpu().double().permute(0, 2, 3, 1))
+        D.scatter_add_(
+            3,
+            c._tap_idx.cpu().long().permute(0, 2, 3, 1),
+            c._tap_w.cpu().double().permute(0, 2, 3, 1),
+        )
         return D
+
     torch.testing.assert_close(dense(a), dense(b), rtol=0, atol=1e-6)
     assert torch.equal(a._sort_order, b._sort_order.cpu())
     np.testing.assert_array_equal(a.cell_ids_out, b.cell_ids_out)
@@ -509,7 +575,7 @@ def test_geometry_does_not_depend_on_the_chunk(monkeypatch):
 
     for stride in (1, 2):
         ref = make(CASES["regional"], stride)
-        monkeypatch.setattr(hc, "_GEOMETRY_CHUNK_POINTS", 7 * ref.G * ref.P)   # 7 cells per chunk
+        monkeypatch.setattr(hc, "_GEOMETRY_CHUNK_POINTS", 7 * ref.G * ref.P)  # 7 cells per chunk
         got = make(CASES["regional"], stride)
         monkeypatch.undo()
         P, _, G, K = ref._tap_idx.shape
@@ -518,6 +584,7 @@ def test_geometry_does_not_depend_on_the_chunk(monkeypatch):
             D = torch.zeros(P, G, K, c.K, dtype=torch.float64)
             D.scatter_add_(3, c._tap_idx.long().permute(0, 2, 3, 1), c._tap_w.permute(0, 2, 3, 1))
             return D
+
         torch.testing.assert_close(dense(got), dense(ref), rtol=0, atol=1e-12)
         x = torch.randn(2, ref.in_channels, ref.K, dtype=torch.float64)
         with torch.no_grad():
@@ -553,6 +620,7 @@ def test_legacy_regional_pickle_cell_ids_out():
 # Neighbours below 1e-6 of the bilinear weight do not count (#109)
 # ---------------------------------------------------------------------------
 
+
 def test_min_weight_removes_the_rounding_case(monkeypatch):
     """Cell 4694 of the ragged domain: a stencil point whose neighbours inside
     the domain have zero exact weight.  A float32 build gave one of them a
@@ -561,10 +629,10 @@ def test_min_weight_removes_the_rounding_case(monkeypatch):
     import healpix_analyse.convol as hc
 
     cs = CASES["regional"]
-    ref = make(cs, 1)                                     # float64 geometry
+    ref = make(cs, 1)  # float64 geometry
     monkeypatch.setattr(hc, "_geometry_dtype", lambda dtype: torch.float32)
     f32 = make(cs, 1)
-    monkeypatch.setattr(hc, "_STENCIL_MIN_WEIGHT", 0.0)   # the rule before #109
+    monkeypatch.setattr(hc, "_STENCIL_MIN_WEIGHT", 0.0)  # the rule before #109
     f32_old = make(cs, 1)
     monkeypatch.undo()
     k = int(np.nonzero(np.asarray(cs["cell_ids"]) == 4694)[0][0])
@@ -594,7 +662,7 @@ def test_min_weight_full_sphere_changes_only_rounding(monkeypatch):
         a, b = new(x), old(x)
     assert float((a - b).abs().max() / b.abs().max()) < 1e-6
     w = new._tap_w
-    assert bool(((w == 0) | (w >= 1e-6 * 0.999)).all())   # no tiny weight left
+    assert bool(((w == 0) | (w >= 1e-6 * 0.999)).all())  # no tiny weight left
 
 
 def test_min_weight_patches_follow_the_rule():
@@ -602,10 +670,12 @@ def test_min_weight_patches_follow_the_rule():
     from healpix_analyse.patches import HealPixPatches
 
     ids = ragged_patch(5, 4)
-    a = HealPixPatches(5, patch_size=4, mode="gauge", cell_ids=ids, device="cpu",
-                       dtype=torch.float32)
-    b = HealPixPatches(5, patch_size=4, mode="gauge", cell_ids=ids, device="cpu",
-                       dtype=torch.float64)
+    a = HealPixPatches(
+        5, patch_size=4, mode="gauge", cell_ids=ids, device="cpu", dtype=torch.float32
+    )
+    b = HealPixPatches(
+        5, patch_size=4, mode="gauge", cell_ids=ids, device="cpu", dtype=torch.float64
+    )
     torch.testing.assert_close(a._w.double(), b._w, rtol=0, atol=1e-7)
     assert torch.equal(a._idx, b._idx)
     w = b._w
@@ -617,11 +687,16 @@ def test_old_cache_format_is_not_reused(tmp_path, monkeypatch):
     layer rebuilds it with the rule and writes a new entry."""
     import healpix_analyse.convol as hc
 
-    kw = dict(n_gauges=1, cell_ids=ragged_patch(6, 4), device="cpu", dtype=torch.float32,
-              cache_dir=tmp_path)
+    kw = dict(
+        n_gauges=1,
+        cell_ids=ragged_patch(6, 4),
+        device="cpu",
+        dtype=torch.float32,
+        cache_dir=tmp_path,
+    )
     monkeypatch.setattr(hc, "_CACHE_FORMAT", 3)
     monkeypatch.setattr(hc, "_STENCIL_MIN_WEIGHT", 0.0)
-    old = HealPixConv(6, 1, 1, **kw)                      # written by the old rule
+    old = HealPixConv(6, 1, 1, **kw)  # written by the old rule
     monkeypatch.undo()
     assert hc._CACHE_FORMAT >= 4
     assert len(list(tmp_path.glob("healpixconv_*.pt"))) == 1
@@ -629,4 +704,4 @@ def test_old_cache_format_is_not_reused(tmp_path, monkeypatch):
     fresh = HealPixConv(6, 1, 1, **{**kw, "cache_dir": None})
     assert len(list(tmp_path.glob("healpixconv_*.pt"))) == 2
     assert torch.equal(new._tap_idx, fresh._tap_idx) and torch.equal(new._tap_w, fresh._tap_w)
-    assert not torch.equal(old._tap_w, fresh._tap_w)       # the rule changes this domain
+    assert not torch.equal(old._tap_w, fresh._tap_w)  # the rule changes this domain

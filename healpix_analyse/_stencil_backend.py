@@ -132,6 +132,7 @@ def _use_triton(x, backend, dtypes, kp_ok=True):
 # Stencil geometry
 # ===========================================================================
 
+
 def _transposed(src, n_of, n_in):
     """CSR of the entries keyed by their source: ``(ptr, order)``.
 
@@ -147,8 +148,8 @@ def _transposed(src, n_of, n_in):
 
 @dataclass
 class _StencilOnDevice:
-    idx: torch.Tensor          # int32 [N, KP], pads -> n_in
-    cnt: torch.Tensor          # int32 [N]
+    idx: torch.Tensor  # int32 [N, KP], pads -> n_in
+    cnt: torch.Tensor  # int32 [N]
     tmap: tuple | None = None  # (ptr int64, tn int32, tk int16)
 
 
@@ -215,6 +216,7 @@ class Stencil:
 # Reductions: torch backend
 # ===========================================================================
 
+
 def _extend(x, fill):
     """Append one column of ``fill``: the target of the padded taps."""
     return torch.cat([x, x.new_full((x.shape[0], 1), fill)], dim=1)
@@ -270,12 +272,11 @@ def _torch_median(x, sd, need_sel):
     N, KP = sd.idx.shape
     xe = _extend(x, float("inf"))
     out = torch.empty(B, N, dtype=x.dtype, device=x.device)
-    sel = (torch.empty(2, B, N, dtype=torch.int16, device=x.device)
-           if need_sel else None)
+    sel = torch.empty(2, B, N, dtype=torch.int16, device=x.device) if need_sel else None
     cnt = sd.cnt.long()
     rank_path = KP <= _MAX_KP_RANK
     for r0, r1 in _row_chunks(N, B * KP * (KP if rank_path else 1)):
-        g = xe[:, sd.idx[r0:r1].long()]                     # [B, R, KP]
+        g = xe[:, sd.idx[r0:r1].long()]  # [B, R, KP]
         c = cnt[r0:r1]
         i_lo = ((c - 1) // 2).expand(B, -1)[..., None]
         i_hi = (c // 2).expand(B, -1)[..., None]
@@ -285,8 +286,9 @@ def _torch_median(x, sd, need_sel):
             # values take the ranks 0..cnt-1.  Faster than torch.sort on CPU
             # for short rows.
             less = (g[..., None, :] < g[..., :, None]) | (
-                (g[..., None, :] == g[..., :, None]) & _tap_order(KP, g.device))
-            rank = less.sum(dim=-1)                         # [B, R, KP]
+                (g[..., None, :] == g[..., :, None]) & _tap_order(KP, g.device)
+            )
+            rank = less.sum(dim=-1)  # [B, R, KP]
             s_lo = torch.argmax((rank == i_lo).to(torch.uint8), dim=-1, keepdim=True)
             s_hi = torch.argmax((rank == i_hi).to(torch.uint8), dim=-1, keepdim=True)
         else:
@@ -295,7 +297,7 @@ def _torch_median(x, sd, need_sel):
             s_hi = si.gather(-1, i_hi)
         lo = g.gather(-1, s_lo)[..., 0]
         hi = g.gather(-1, s_hi)[..., 0]
-        odd = (c % 2 == 1)
+        odd = c % 2 == 1
         val = torch.where(odd, hi, (lo + hi) / 2)
         has_nan = torch.isnan(g).any(dim=-1)
         out[:, r0:r1] = torch.where(has_nan, torch.full_like(val, float("nan")), val)
@@ -341,8 +343,7 @@ def _torch_reduce_backward(gy, sd, op, sel, n_in, dtype):
             pos_lo = idx.gather(2, s_lo.clamp_min(0)[..., None])[..., 0]
             pos_hi = idx.gather(2, s_hi.clamp_min(0)[..., None])[..., 0]
             even = s_lo >= 0
-            w_hi = torch.where(s_hi < 0, torch.zeros_like(gy),
-                               torch.where(even, gy / 2, gy))
+            w_hi = torch.where(s_hi < 0, torch.zeros_like(gy), torch.where(even, gy / 2, gy))
             w_lo = torch.where(even, gy / 2, torch.zeros_like(gy))
             gx = gx.scatter_add(1, pos_hi, w_hi).scatter_add(1, pos_lo, w_lo)
     return gx[:, :n_in].to(dtype)
@@ -367,8 +368,10 @@ if _HAS_TRITON:
 
     def _cfgs(spec):
         configs = [triton.Config(kw, num_warps=w) for kw, w in spec]
-        if (os.environ.get("TRITON_INTERPRET") == "1"
-                or os.environ.get("HEALPIX_ANALYSE_TRITON_AUTOTUNE", "1") == "0"):
+        if (
+            os.environ.get("TRITON_INTERPRET") == "1"
+            or os.environ.get("HEALPIX_ANALYSE_TRITON_AUTOTUNE", "1") == "0"
+        ):
             # One config per kernel, with several batch rows per program: the
             # Triton interpreter, and test runs (HEALPIX_ANALYSE_TRITON_AUTOTUNE=0)
             # where compiling every config of every shape dominates the time.
@@ -376,12 +379,9 @@ if _HAS_TRITON:
         return configs
 
     # Small search spaces: every new problem shape compiles each config once.
-    _RED_FWD_CFGS = _cfgs([({"BLOCK_N": bn, "BB": bb}, 4)
-                           for bn in (16, 64, 256) for bb in (1, 4)])
-    _BWD_CFGS = _cfgs([({"BLOCK": bl, "BB": bb}, 4)
-                       for bl in (128, 256) for bb in (2, 4)])
-    _LSQ_CFGS = _cfgs([({"BLOCK_N": bn, "BB": bb}, 4)
-                       for bn in (64, 128) for bb in (1, 4)])
+    _RED_FWD_CFGS = _cfgs([({"BLOCK_N": bn, "BB": bb}, 4) for bn in (16, 64, 256) for bb in (1, 4)])
+    _BWD_CFGS = _cfgs([({"BLOCK": bl, "BB": bb}, 4) for bl in (128, 256) for bb in (2, 4)])
+    _LSQ_CFGS = _cfgs([({"BLOCK_N": bn, "BB": bb}, 4) for bn in (64, 128) for bb in (1, 4)])
 
     def _meta(named_args, kwargs):
         meta = dict(named_args)
@@ -396,9 +396,12 @@ if _HAS_TRITON:
     def _prune_red_fwd(configs, named_args, **kwargs):
         meta = _meta(named_args, kwargs)
         bk = meta["BLOCK_K"]
-        if meta["OP"] == 4:   # [BLOCK_N, BK, BK] comparison tile
-            kept = [c for c in configs if c.kwargs["BLOCK_N"] * bk * bk <= 16384
-                    and c.kwargs["BLOCK_N"] <= 64]
+        if meta["OP"] == 4:  # [BLOCK_N, BK, BK] comparison tile
+            kept = [
+                c
+                for c in configs
+                if c.kwargs["BLOCK_N"] * bk * bk <= 16384 and c.kwargs["BLOCK_N"] <= 64
+            ]
         else:
             kept = [c for c in configs if c.kwargs["BLOCK_N"] * bk <= 8192]
         if not kept:
@@ -414,13 +417,30 @@ if _HAS_TRITON:
         kept = [c for c in configs if c.kwargs["BLOCK_N"] * bk <= 4096] or configs[:1]
         return _prune_bb(kept, meta["B"])
 
-    @triton.autotune(configs=_RED_FWD_CFGS, key=["KP", "SIZE", "OP", "NEED_SEL", "ACC64"],
-                     prune_configs_by={"early_config_prune": _prune_red_fwd})
+    @triton.autotune(
+        configs=_RED_FWD_CFGS,
+        key=["KP", "SIZE", "OP", "NEED_SEL", "ACC64"],
+        prune_configs_by={"early_config_prune": _prune_red_fwd},
+    )
     @triton.jit
-    def _reduce_fwd_kernel(x_ptr, idx_ptr, cnt_ptr, y_ptr, sel_ptr,
-                           N_IN, N_OUT, KP, B, SIZE,
-                           OP: tl.constexpr, NEED_SEL: tl.constexpr, ACC64: tl.constexpr,
-                           BLOCK_K: tl.constexpr, BLOCK_N: tl.constexpr, BB: tl.constexpr):
+    def _reduce_fwd_kernel(
+        x_ptr,
+        idx_ptr,
+        cnt_ptr,
+        y_ptr,
+        sel_ptr,
+        N_IN,
+        N_OUT,
+        KP,
+        B,
+        SIZE,
+        OP: tl.constexpr,
+        NEED_SEL: tl.constexpr,
+        ACC64: tl.constexpr,
+        BLOCK_K: tl.constexpr,
+        BLOCK_N: tl.constexpr,
+        BB: tl.constexpr,
+    ):
         """y[b, n] = reduce_k x[b, idx[n, k]] over k < cnt[n], for BB rows b."""
         n = tl.program_id(0) * BLOCK_N + tl.arange(0, BLOCK_N)
         b0 = tl.program_id(1) * BB
@@ -449,7 +469,7 @@ if _HAS_TRITON:
             else:
                 isn = m & (v != v)
                 has_nan = tl.max(isn.to(tl.int32), axis=1) > 0
-                nan_v = tl.sum(tl.where(isn, v, 0.0), axis=1)      # NaN iff has_nan
+                nan_v = tl.sum(tl.where(isn, v, 0.0), axis=1)  # NaN iff has_nan
                 if OP == 4:
                     # rank of each value among the valid ones of its row, ties
                     # broken by tap: a strict total order, ranks are 0..cnt-1
@@ -490,13 +510,29 @@ if _HAS_TRITON:
                     if NEED_SEL:
                         tl.store(sel_ptr + y_off, sel.to(tl.int16), mask=out_ok)
 
-    @triton.autotune(configs=_BWD_CFGS, key=["SIZE", "OP", "ACC64"],
-                     prune_configs_by={"early_config_prune": _prune_bwd})
+    @triton.autotune(
+        configs=_BWD_CFGS,
+        key=["SIZE", "OP", "ACC64"],
+        prune_configs_by={"early_config_prune": _prune_bwd},
+    )
     @triton.jit
-    def _reduce_bwd_kernel(gy_ptr, ptr_ptr, tn_ptr, tk_ptr, cnt_ptr, sel_ptr, gx_ptr,
-                           N_IN, N_OUT, B, SIZE,
-                           OP: tl.constexpr, ACC64: tl.constexpr,
-                           BLOCK: tl.constexpr, BB: tl.constexpr):
+    def _reduce_bwd_kernel(
+        gy_ptr,
+        ptr_ptr,
+        tn_ptr,
+        tk_ptr,
+        cnt_ptr,
+        sel_ptr,
+        gx_ptr,
+        N_IN,
+        N_OUT,
+        B,
+        SIZE,
+        OP: tl.constexpr,
+        ACC64: tl.constexpr,
+        BLOCK: tl.constexpr,
+        BB: tl.constexpr,
+    ):
         """gx[b, j] = sum over the entries (n, k) that read j of gy[b, n] * w(n, k).
 
         A gather on the transposed stencil: no atomics, deterministic.  The
@@ -531,15 +567,20 @@ if _HAS_TRITON:
                 s_lo = tl.load(sel_ptr + goff, mask=m2, other=-1).to(tl.int32)
                 s_hi = tl.load(sel_ptr + B * N_OUT + goff, mask=m2, other=-1).to(tl.int32)
                 half = g / 2
-                acc += tl.where(s_lo >= 0,
-                                tl.where(s_lo == kk, half, 0.0) + tl.where(s_hi == kk, half, 0.0),
-                                tl.where(s_hi == kk, g, 0.0))
+                acc += tl.where(
+                    s_lo >= 0,
+                    tl.where(s_lo == kk, half, 0.0) + tl.where(s_hi == kk, half, 0.0),
+                    tl.where(s_hi == kk, g, 0.0),
+                )
             else:
                 kk = tl.load(tk_ptr + ent, mask=mm, other=-2).to(tl.int32)[:, None]
                 s = tl.load(sel_ptr + goff, mask=m2, other=-1).to(tl.int32)
                 acc += tl.where(s == kk, g, 0.0)
-        tl.store(gx_ptr + bv.to(tl.int64)[None, :] * N_IN + j[:, None],
-                 acc.to(gx_ptr.dtype.element_ty), mask=j_ok[:, None] & b_ok[None, :])
+        tl.store(
+            gx_ptr + bv.to(tl.int64)[None, :] * N_IN + j[:, None],
+            acc.to(gx_ptr.dtype.element_ty),
+            mask=j_ok[:, None] & b_ok[None, :],
+        )
 
 
 def _triton_reduce(x, sd, op, need_sel):
@@ -560,10 +601,20 @@ def _triton_reduce(x, sd, op, need_sel):
 
     with _device_ctx(x.device):
         _reduce_fwd_kernel[grid](
-            x, sd.idx, sd.cnt, y, sel if sel is not None else y,
-            n_in, N, KP, B, _size_class(B * N),
-            OP=_OPS[op], NEED_SEL=sel is not None,
-            ACC64=x.dtype == torch.float64, BLOCK_K=bk,
+            x,
+            sd.idx,
+            sd.cnt,
+            y,
+            sel if sel is not None else y,
+            n_in,
+            N,
+            KP,
+            B,
+            _size_class(B * N),
+            OP=_OPS[op],
+            NEED_SEL=sel is not None,
+            ACC64=x.dtype == torch.float64,
+            BLOCK_K=bk,
         )
     return y, sel
 
@@ -581,9 +632,19 @@ def _triton_reduce_backward(gy, stencil, sd, op, sel, n_in, dtype):
 
     with _device_ctx(gy.device):
         _reduce_bwd_kernel[grid](
-            gy, ptr, tn, tk, sd.cnt, sel if sel is not None else gy, gx,
-            n_in, N, B, _size_class(B * n_in),
-            OP=_OPS[op], ACC64=dtype == torch.float64,
+            gy,
+            ptr,
+            tn,
+            tk,
+            sd.cnt,
+            sel if sel is not None else gy,
+            gx,
+            n_in,
+            N,
+            B,
+            _size_class(B * n_in),
+            OP=_OPS[op],
+            ACC64=dtype == torch.float64,
         )
     return gx
 
@@ -591,6 +652,7 @@ def _triton_reduce_backward(gy, stencil, sd, op, sel, n_in, dtype):
 # ===========================================================================
 # Reductions: autograd Function and entry point
 # ===========================================================================
+
 
 @dataclass(frozen=True)
 class _Opts:
@@ -624,8 +686,7 @@ class StencilReduceFunction(torch.autograd.Function):
         sel = ctx.saved_tensors[0] if ctx.has_sel else None
         sd = opts.stencil.on(gy.device)
         if opts.use_triton and not torch.is_grad_enabled():
-            gx = _triton_reduce_backward(gy, opts.stencil, sd, opts.op, sel,
-                                         ctx.n_in, ctx.x_dtype)
+            gx = _triton_reduce_backward(gy, opts.stencil, sd, opts.op, sel, ctx.n_in, ctx.x_dtype)
         else:
             # Grad mode is on in a backward pass only with create_graph=True:
             # the torch backward is recorded by autograd (double backward).
@@ -643,8 +704,7 @@ def stencil_reduce(x, stencil, op, *, backend="auto"):
     if op not in FAST_REDUCTIONS:
         raise ValueError(f"op must be one of {FAST_REDUCTIONS}, got {op!r}.")
     kp_limit = _MAX_KP_MEDIAN_TRITON if op == "median" else _MAX_KP_TRITON
-    use_triton = _use_triton(x, backend, _TRITON_DTYPES,
-                             kp_ok=0 < stencil.kp <= kp_limit)
+    use_triton = _use_triton(x, backend, _TRITON_DTYPES, kp_ok=0 < stencil.kp <= kp_limit)
     if use_triton:
         x = x.contiguous()
     opts = _Opts(op, use_triton, stencil)
@@ -674,11 +734,11 @@ def stencil_reduce(x, stencil, op, *, backend="auto"):
 
 @dataclass
 class _GradOnDevice:
-    idx: torch.Tensor        # int32 [N, K]; invalid taps -> n_in (a NaN column)
-    ctr: torch.Tensor        # int32 [N]
-    east: dict               # dtype -> [N, K] (0 on invalid taps)
+    idx: torch.Tensor  # int32 [N, K]; invalid taps -> n_in (a NaN column)
+    ctr: torch.Tensor  # int32 [N]
+    east: dict  # dtype -> [N, K] (0 on invalid taps)
     north: dict
-    tmap: dict               # dtype -> (ptr, tn, te, tno)
+    tmap: dict  # dtype -> (ptr, tn, te, tno)
 
 
 class GradientStencil:
@@ -696,8 +756,7 @@ class GradientStencil:
     n_in : int
     """
 
-    def __init__(self, neighbour_positions, valid_mask, east, north,
-                 center_positions, n_in):
+    def __init__(self, neighbour_positions, valid_mask, east, north, center_positions, n_in):
         pos = np.asarray(neighbour_positions, dtype=np.int64)
         valid = np.asarray(valid_mask, dtype=bool) & (pos >= 0)
         self.n_in = int(n_in)
@@ -718,7 +777,9 @@ class GradientStencil:
             self._dev[key] = _GradOnDevice(
                 idx=torch.as_tensor(self.idx, device=device),
                 ctr=torch.as_tensor(self.ctr, device=device),
-                east={}, north={}, tmap={},
+                east={},
+                north={},
+                tmap={},
             )
         gd = self._dev[key]
         if dtype not in gd.east:
@@ -734,9 +795,12 @@ class GradientStencil:
             n_of = torch.arange(self.n_out, device=src.device, dtype=torch.int32)
             n_of = n_of[:, None].expand(-1, self.k)[valid]
             ptr, order = _transposed(src, n_of, self.n_in)
-            gd.tmap[dtype] = (ptr, n_of[order].contiguous(),
-                              gd.east[dtype][valid][order].contiguous(),
-                              gd.north[dtype][valid][order].contiguous())
+            gd.tmap[dtype] = (
+                ptr,
+                n_of[order].contiguous(),
+                gd.east[dtype][valid][order].contiguous(),
+                gd.north[dtype][valid][order].contiguous(),
+            )
         return gd.tmap[dtype]
 
 
@@ -769,14 +833,22 @@ def _lsq_sums(x, gd, dtype):
     rank_scale = torch.maximum(s_ee * s_nn, torch.ones_like(det))
     solvable = fc & (n_valid >= 2) & (det > 100.0 * eps * rank_scale)
     safe_det = torch.where(solvable, det, torch.ones_like(det))
-    return dict(s_ee=s_ee, s_en=s_en, s_nn=s_nn, r_e=r_e, r_n=r_n,
-                sum_e=sum_e, sum_n=sum_n, solvable=solvable, det=safe_det)
+    return dict(
+        s_ee=s_ee,
+        s_en=s_en,
+        s_nn=s_nn,
+        r_e=r_e,
+        r_n=r_n,
+        sum_e=sum_e,
+        sum_n=sum_n,
+        solvable=solvable,
+        det=safe_det,
+    )
 
 
 def _torch_lsq_forward(x, gd, dtype):
     if gd.idx.shape[1] == 0:
-        nan = torch.full((x.shape[0], gd.idx.shape[0]), float("nan"),
-                         dtype=dtype, device=x.device)
+        nan = torch.full((x.shape[0], gd.idx.shape[0]), float("nan"), dtype=dtype, device=x.device)
         return nan, nan.clone()
     s = _lsq_sums(x, gd, dtype)
     ge = (s["r_e"] * s["s_nn"] - s["r_n"] * s["s_en"]) / s["det"]
@@ -813,8 +885,18 @@ def _torch_lsq_backward(x, gd, dtype, gu, gw, n_in):
 if _HAS_TRITON:
 
     @triton.jit
-    def _lsq_geometry(idx_ptr, e_ptr, no_ptr, ctr_ptr, n, n_ok, N_IN, K,
-                      BLOCK_K: tl.constexpr, ACC64: tl.constexpr):
+    def _lsq_geometry(
+        idx_ptr,
+        e_ptr,
+        no_ptr,
+        ctr_ptr,
+        n,
+        n_ok,
+        N_IN,
+        K,
+        BLOCK_K: tl.constexpr,
+        ACC64: tl.constexpr,
+    ):
         """Stencil of a block of cells, loaded once for all the batch rows."""
         k = tl.arange(0, BLOCK_K)
         m = n_ok[:, None] & (k[None, :] < K)
@@ -831,8 +913,7 @@ if _HAS_TRITON:
         return src.to(tl.int64), geo, c, E, Nn
 
     @triton.jit
-    def _lsq_row(x_ptr, b, row_ok, src, geo, c, n_ok, E, Nn, N_IN, EPS100,
-                 ACC64: tl.constexpr):
+    def _lsq_row(x_ptr, b, row_ok, src, geo, c, n_ok, E, Nn, N_IN, EPS100, ACC64: tl.constexpr):
         """Normal-equation sums of one batch row (registers only)."""
         xb = x_ptr + b * N_IN
         v = tl.load(xb + src, mask=geo & row_ok, other=0.0)
@@ -862,49 +943,91 @@ if _HAS_TRITON:
         sd = tl.where(solv, det, 1.0)
         return s_ee, s_en, s_nn, r_e, r_n, sum_e, sum_n, solv, sd
 
-    @triton.autotune(configs=_LSQ_CFGS, key=["K", "SIZE", "ACC64"],
-                     prune_configs_by={"early_config_prune": _prune_lsq})
+    @triton.autotune(
+        configs=_LSQ_CFGS,
+        key=["K", "SIZE", "ACC64"],
+        prune_configs_by={"early_config_prune": _prune_lsq},
+    )
     @triton.jit
-    def _lsq_fwd_kernel(x_ptr, idx_ptr, e_ptr, no_ptr, ctr_ptr, ge_ptr, gn_ptr,
-                        N_IN, N_OUT, K, B, SIZE, EPS100,
-                        ACC64: tl.constexpr, BLOCK_K: tl.constexpr,
-                        BLOCK_N: tl.constexpr, BB: tl.constexpr):
+    def _lsq_fwd_kernel(
+        x_ptr,
+        idx_ptr,
+        e_ptr,
+        no_ptr,
+        ctr_ptr,
+        ge_ptr,
+        gn_ptr,
+        N_IN,
+        N_OUT,
+        K,
+        B,
+        SIZE,
+        EPS100,
+        ACC64: tl.constexpr,
+        BLOCK_K: tl.constexpr,
+        BLOCK_N: tl.constexpr,
+        BB: tl.constexpr,
+    ):
         n = tl.program_id(0) * BLOCK_N + tl.arange(0, BLOCK_N)
         b0 = tl.program_id(1) * BB
         n_ok = n < N_OUT
-        src, geo, c, E, Nn = _lsq_geometry(idx_ptr, e_ptr, no_ptr, ctr_ptr, n, n_ok,
-                                           N_IN, K, BLOCK_K, ACC64)
+        src, geo, c, E, Nn = _lsq_geometry(
+            idx_ptr, e_ptr, no_ptr, ctr_ptr, n, n_ok, N_IN, K, BLOCK_K, ACC64
+        )
         for i in tl.static_range(BB):
             b = (b0 + i).to(tl.int64)
             row_ok = b < B
             s_ee, s_en, s_nn, r_e, r_n, sum_e, sum_n, solv, sd = _lsq_row(
-                x_ptr, b, row_ok, src, geo, c, n_ok, E, Nn, N_IN, EPS100, ACC64)
+                x_ptr, b, row_ok, src, geo, c, n_ok, E, Nn, N_IN, EPS100, ACC64
+            )
             ge = tl.where(solv, (r_e * s_nn - r_n * s_en) / sd, float("nan"))
             gn = tl.where(solv, (r_n * s_ee - r_e * s_en) / sd, float("nan"))
             out_ok = n_ok & row_ok
             tl.store(ge_ptr + b * N_OUT + n, ge.to(ge_ptr.dtype.element_ty), mask=out_ok)
             tl.store(gn_ptr + b * N_OUT + n, gn.to(gn_ptr.dtype.element_ty), mask=out_ok)
 
-    @triton.autotune(configs=_LSQ_CFGS, key=["K", "SIZE", "ACC64"],
-                     prune_configs_by={"early_config_prune": _prune_lsq})
+    @triton.autotune(
+        configs=_LSQ_CFGS,
+        key=["K", "SIZE", "ACC64"],
+        prune_configs_by={"early_config_prune": _prune_lsq},
+    )
     @triton.jit
-    def _lsq_bwd1_kernel(x_ptr, idx_ptr, e_ptr, no_ptr, ctr_ptr, gu_ptr, gw_ptr,
-                         p_ptr, q_ptr, gx_ptr,
-                         N_IN, N_OUT, K, B, SIZE, EPS100,
-                         ACC64: tl.constexpr, BLOCK_K: tl.constexpr,
-                         BLOCK_N: tl.constexpr, BB: tl.constexpr):
+    def _lsq_bwd1_kernel(
+        x_ptr,
+        idx_ptr,
+        e_ptr,
+        no_ptr,
+        ctr_ptr,
+        gu_ptr,
+        gw_ptr,
+        p_ptr,
+        q_ptr,
+        gx_ptr,
+        N_IN,
+        N_OUT,
+        K,
+        B,
+        SIZE,
+        EPS100,
+        ACC64: tl.constexpr,
+        BLOCK_K: tl.constexpr,
+        BLOCK_N: tl.constexpr,
+        BB: tl.constexpr,
+    ):
         """P, Q per output cell, and the centre term written at gx[b, c(n)]."""
         n = tl.program_id(0) * BLOCK_N + tl.arange(0, BLOCK_N)
         b0 = tl.program_id(1) * BB
         n_ok = n < N_OUT
-        src, geo, c, E, Nn = _lsq_geometry(idx_ptr, e_ptr, no_ptr, ctr_ptr, n, n_ok,
-                                           N_IN, K, BLOCK_K, ACC64)
+        src, geo, c, E, Nn = _lsq_geometry(
+            idx_ptr, e_ptr, no_ptr, ctr_ptr, n, n_ok, N_IN, K, BLOCK_K, ACC64
+        )
         for i in tl.static_range(BB):
             b = (b0 + i).to(tl.int64)
             row_ok = b < B
             out_ok = n_ok & row_ok
             s_ee, s_en, s_nn, r_e, r_n, sum_e, sum_n, solv, sd = _lsq_row(
-                x_ptr, b, row_ok, src, geo, c, n_ok, E, Nn, N_IN, EPS100, ACC64)
+                x_ptr, b, row_ok, src, geo, c, n_ok, E, Nn, N_IN, EPS100, ACC64
+            )
             gu = tl.load(gu_ptr + b * N_OUT + n, mask=out_ok, other=0.0).to(s_ee.dtype)
             gw = tl.load(gw_ptr + b * N_OUT + n, mask=out_ok, other=0.0).to(s_ee.dtype)
             gu = tl.where(solv, gu, 0.0)
@@ -916,13 +1039,30 @@ if _HAS_TRITON:
             ctr_term = -(sum_e * P + sum_n * Q)
             tl.store(gx_ptr + b * N_IN + c, ctr_term.to(gx_ptr.dtype.element_ty), mask=out_ok)
 
-    @triton.autotune(configs=_BWD_CFGS, key=["SIZE", "ACC64"],
-                     prune_configs_by={"early_config_prune": _prune_bwd},
-                     restore_value=["gx_ptr"])
+    @triton.autotune(
+        configs=_BWD_CFGS,
+        key=["SIZE", "ACC64"],
+        prune_configs_by={"early_config_prune": _prune_bwd},
+        restore_value=["gx_ptr"],
+    )
     @triton.jit
-    def _lsq_bwd2_kernel(x_ptr, p_ptr, q_ptr, ptr_ptr, tn_ptr, te_ptr, tno_ptr, gx_ptr,
-                         N_IN, N_OUT, B, SIZE,
-                         ACC64: tl.constexpr, BLOCK: tl.constexpr, BB: tl.constexpr):
+    def _lsq_bwd2_kernel(
+        x_ptr,
+        p_ptr,
+        q_ptr,
+        ptr_ptr,
+        tn_ptr,
+        te_ptr,
+        tno_ptr,
+        gx_ptr,
+        N_IN,
+        N_OUT,
+        B,
+        SIZE,
+        ACC64: tl.constexpr,
+        BLOCK: tl.constexpr,
+        BB: tl.constexpr,
+    ):
         """gx[b, j] += finite(x_j) * sum over entries (n, k) reading j of e P + n Q."""
         j = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)
         bv = tl.program_id(1) * BB + tl.arange(0, BB)
@@ -973,9 +1113,21 @@ def _triton_lsq_forward(x, gd, dtype):
 
     with _device_ctx(x.device):
         _lsq_fwd_kernel[grid](
-            x, gd.idx, gd.east[gdt], gd.north[gdt], gd.ctr, ge, gn,
-            n_in, N, K, B, _size_class(B * N), 100.0 * torch.finfo(gdt).eps,
-            ACC64=gdt == torch.float64, BLOCK_K=max(2, _next_pow2(K)),
+            x,
+            gd.idx,
+            gd.east[gdt],
+            gd.north[gdt],
+            gd.ctr,
+            ge,
+            gn,
+            n_in,
+            N,
+            K,
+            B,
+            _size_class(B * N),
+            100.0 * torch.finfo(gdt).eps,
+            ACC64=gdt == torch.float64,
+            BLOCK_K=max(2, _next_pow2(K)),
         )
     return ge, gn
 
@@ -1000,13 +1152,38 @@ def _triton_lsq_backward(x, gstencil, gd, dtype, gu, gw):
 
     with _device_ctx(x.device):
         _lsq_bwd1_kernel[grid1](
-            x, gd.idx, gd.east[gdt], gd.north[gdt], gd.ctr,
-            gu.contiguous(), gw.contiguous(), P, Q, gx,
-            n_in, N, K, B, _size_class(B * N), 100.0 * torch.finfo(gdt).eps,
-            ACC64=acc64, BLOCK_K=max(2, _next_pow2(K)),
+            x,
+            gd.idx,
+            gd.east[gdt],
+            gd.north[gdt],
+            gd.ctr,
+            gu.contiguous(),
+            gw.contiguous(),
+            P,
+            Q,
+            gx,
+            n_in,
+            N,
+            K,
+            B,
+            _size_class(B * N),
+            100.0 * torch.finfo(gdt).eps,
+            ACC64=acc64,
+            BLOCK_K=max(2, _next_pow2(K)),
         )
         _lsq_bwd2_kernel[grid2](
-            x, P, Q, ptr, tn, te, tno, gx, n_in, N, B, _size_class(B * n_in),
+            x,
+            P,
+            Q,
+            ptr,
+            tn,
+            te,
+            tno,
+            gx,
+            n_in,
+            N,
+            B,
+            _size_class(B * n_in),
             ACC64=acc64,
         )
     return gx.to(dtype)
@@ -1053,8 +1230,9 @@ class LsqGradientFunction(torch.autograd.Function):
         if opts.use_triton and not torch.is_grad_enabled():
             gx = _triton_lsq_backward(x, opts.stencil, gd, dtype, gu, gw)
         else:
-            gx = _torch_lsq_backward(x.detach().to(gdt), gd, gdt, gu.to(gdt), gw.to(gdt),
-                                     x.shape[1]).to(dtype)
+            gx = _torch_lsq_backward(
+                x.detach().to(gdt), gd, gdt, gu.to(gdt), gw.to(gdt), x.shape[1]
+            ).to(dtype)
         return gx, None
 
 
@@ -1086,23 +1264,37 @@ def lsq_gradient(x, stencil, *, backend="auto"):
 
 if _HAS_TRITON:
 
-    _EW_CFGS = _cfgs([({"BLOCK": bl, "BB": bb}, 4)
-                      for bl in (512, 1024) for bb in (1, 4)])
+    _EW_CFGS = _cfgs([({"BLOCK": bl, "BB": bb}, 4) for bl in (512, 1024) for bb in (1, 4)])
 
     def _prune_ew(configs, named_args, **kwargs):
-        return _prune_bb([c for c in configs if c.kwargs["BB"] >= 1], _meta(named_args, kwargs)["B"])
+        return _prune_bb(
+            [c for c in configs if c.kwargs["BB"] >= 1], _meta(named_args, kwargs)["B"]
+        )
 
-    @triton.autotune(configs=_EW_CFGS, key=["SIZE", "BWD"],
-                     prune_configs_by={"early_config_prune": _prune_ew})
+    @triton.autotune(
+        configs=_EW_CFGS, key=["SIZE", "BWD"], prune_configs_by={"early_config_prune": _prune_ew}
+    )
     @triton.jit
-    def _embed_kernel(a_ptr, e_ptr, no_ptr, out_ptr, N, B, SIZE,
-                      BWD: tl.constexpr, BLOCK: tl.constexpr, BB: tl.constexpr):
+    def _embed_kernel(
+        a_ptr,
+        e_ptr,
+        no_ptr,
+        out_ptr,
+        N,
+        B,
+        SIZE,
+        BWD: tl.constexpr,
+        BLOCK: tl.constexpr,
+        BB: tl.constexpr,
+    ):
         """Forward: a = uv [B, 2, N] -> out = V [B, 3, N].
         Backward: a = gV [B, 3, N] -> out = g_uv [B, 2, N]."""
         n = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)
         b0 = tl.program_id(1) * BB
         ok = n < N
-        e0 = tl.load(e_ptr + n, mask=ok, other=0.0).to(tl.float64 if a_ptr.dtype.element_ty == tl.float64 else tl.float32)
+        e0 = tl.load(e_ptr + n, mask=ok, other=0.0).to(
+            tl.float64 if a_ptr.dtype.element_ty == tl.float64 else tl.float32
+        )
         e1 = tl.load(e_ptr + N + n, mask=ok, other=0.0).to(e0.dtype)
         e2 = tl.load(e_ptr + 2 * N + n, mask=ok, other=0.0).to(e0.dtype)
         n0 = tl.load(no_ptr + n, mask=ok, other=0.0).to(e0.dtype)
@@ -1118,7 +1310,9 @@ if _HAS_TRITON:
                 g2 = tl.load(base + 2 * N + n, mask=m, other=0.0).to(e0.dtype)
                 ob = out_ptr + b * 2 * N
                 tl.store(ob + n, (g0 * e0 + g1 * e1 + g2 * e2).to(out_ptr.dtype.element_ty), mask=m)
-                tl.store(ob + N + n, (g0 * n0 + g1 * n1 + g2 * n2).to(out_ptr.dtype.element_ty), mask=m)
+                tl.store(
+                    ob + N + n, (g0 * n0 + g1 * n1 + g2 * n2).to(out_ptr.dtype.element_ty), mask=m
+                )
             else:
                 base = a_ptr + b * 2 * N
                 u = tl.load(base + n, mask=m, other=0.0).to(e0.dtype)
@@ -1128,11 +1322,26 @@ if _HAS_TRITON:
                 tl.store(ob + N + n, (u * e1 + v * n1).to(out_ptr.dtype.element_ty), mask=m)
                 tl.store(ob + 2 * N + n, (u * e2 + v * n2).to(out_ptr.dtype.element_ty), mask=m)
 
-    @triton.autotune(configs=_EW_CFGS, key=["SIZE", "G", "MEAN"],
-                     prune_configs_by={"early_config_prune": _prune_ew})
+    @triton.autotune(
+        configs=_EW_CFGS,
+        key=["SIZE", "G", "MEAN"],
+        prune_configs_by={"early_config_prune": _prune_ew},
+    )
     @triton.jit
-    def _contract_fwd_kernel(d_ptr, ax_ptr, bx_ptr, out_ptr, N, G, B, SIZE, SCALE,
-                             MEAN: tl.constexpr, BLOCK: tl.constexpr, BB: tl.constexpr):
+    def _contract_fwd_kernel(
+        d_ptr,
+        ax_ptr,
+        bx_ptr,
+        out_ptr,
+        N,
+        G,
+        B,
+        SIZE,
+        SCALE,
+        MEAN: tl.constexpr,
+        BLOCK: tl.constexpr,
+        BB: tl.constexpr,
+    ):
         """d [B, G, 6, N] -> out [B, 2, N] (MEAN) or [B, G, 2, N]."""
         n = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)
         b0 = tl.program_id(1) * BB
@@ -1168,11 +1377,26 @@ if _HAS_TRITON:
                 tl.store(obase + n, (div_acc * SCALE).to(out_ptr.dtype.element_ty), mask=m)
                 tl.store(obase + N + n, (curl_acc * SCALE).to(out_ptr.dtype.element_ty), mask=m)
 
-    @triton.autotune(configs=_EW_CFGS, key=["SIZE", "G", "MEAN"],
-                     prune_configs_by={"early_config_prune": _prune_ew})
+    @triton.autotune(
+        configs=_EW_CFGS,
+        key=["SIZE", "G", "MEAN"],
+        prune_configs_by={"early_config_prune": _prune_ew},
+    )
     @triton.jit
-    def _contract_bwd_kernel(go_ptr, ax_ptr, bx_ptr, gd_ptr, N, G, B, SIZE, SCALE,
-                             MEAN: tl.constexpr, BLOCK: tl.constexpr, BB: tl.constexpr):
+    def _contract_bwd_kernel(
+        go_ptr,
+        ax_ptr,
+        bx_ptr,
+        gd_ptr,
+        N,
+        G,
+        B,
+        SIZE,
+        SCALE,
+        MEAN: tl.constexpr,
+        BLOCK: tl.constexpr,
+        BB: tl.constexpr,
+    ):
         """g_out [B, 2, N] or [B, G, 2, N] -> g_d [B, G, 6, N]."""
         n = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)
         b0 = tl.program_id(1) * BB
@@ -1204,10 +1428,16 @@ if _HAS_TRITON:
                 for c in tl.static_range(3):
                     a = tl.load(ax_ptr + (g * 3 + c) * N + n, mask=ok, other=0.0).to(gdiv.dtype)
                     bb = tl.load(bx_ptr + (g * 3 + c) * N + n, mask=ok, other=0.0).to(gdiv.dtype)
-                    tl.store(dbase + c * N + n,
-                             (gdiv * a + gcurl * bb).to(gd_ptr.dtype.element_ty), mask=m)
-                    tl.store(dbase + (3 + c) * N + n,
-                             (gdiv * bb - gcurl * a).to(gd_ptr.dtype.element_ty), mask=m)
+                    tl.store(
+                        dbase + c * N + n,
+                        (gdiv * a + gcurl * bb).to(gd_ptr.dtype.element_ty),
+                        mask=m,
+                    )
+                    tl.store(
+                        dbase + (3 + c) * N + n,
+                        (gdiv * bb - gcurl * a).to(gd_ptr.dtype.element_ty),
+                        mask=m,
+                    )
 
 
 def _torch_embed(uv, east, north):
@@ -1231,6 +1461,7 @@ def _torch_contract(d, axis_a, axis_b, mean):
 def _ew_grid(n, B):
     def grid(meta):
         return (triton.cdiv(n, meta["BLOCK"]), triton.cdiv(B, meta["BB"]))
+
     return grid
 
 
@@ -1247,7 +1478,7 @@ class _EmbedFunction(torch.autograd.Function):
     @staticmethod
     def backward(ctx, g):
         east, north = ctx.saved_tensors
-        if torch.is_grad_enabled():      # double backward: recorded torch ops
+        if torch.is_grad_enabled():  # double backward: recorded torch ops
             return torch.stack(((g * east).sum(1), (g * north).sum(1)), 1), None, None
         g = g.contiguous()
         B, _, N = g.shape
@@ -1264,8 +1495,9 @@ class _ContractFunction(torch.autograd.Function):
         shape = (B, 2, N) if mean else (B, G, 2, N)
         out = torch.empty(shape, dtype=d.dtype, device=d.device)
         with _device_ctx(d.device):
-            _contract_fwd_kernel[_ew_grid(N, B)](d, axis_a, axis_b, out, N, G, B,
-                                                 _size_class(B * N * G), 1.0 / G, MEAN=mean)
+            _contract_fwd_kernel[_ew_grid(N, B)](
+                d, axis_a, axis_b, out, N, G, B, _size_class(B * N * G), 1.0 / G, MEAN=mean
+            )
         ctx.save_for_backward(axis_a, axis_b)
         ctx.mean = mean
         ctx.G = G
@@ -1275,7 +1507,7 @@ class _ContractFunction(torch.autograd.Function):
     def backward(ctx, g):
         axis_a, axis_b = ctx.saved_tensors
         mean, G = ctx.mean, ctx.G
-        if torch.is_grad_enabled():      # double backward: recorded torch ops
+        if torch.is_grad_enabled():  # double backward: recorded torch ops
             gg = (g[:, None] / G).expand(-1, G, -1, -1) if mean else g
             gdiv, gcurl = gg[:, :, 0:1, :], gg[:, :, 1:2, :]
             a, b = axis_a[None], axis_b[None]
@@ -1284,8 +1516,9 @@ class _ContractFunction(torch.autograd.Function):
         B, N = g.shape[0], g.shape[-1]
         gd = torch.empty(B, G, 6, N, dtype=g.dtype, device=g.device)
         with _device_ctx(g.device):
-            _contract_bwd_kernel[_ew_grid(N, B)](g, axis_a, axis_b, gd, N, G, B,
-                                                 _size_class(B * N * G), 1.0 / G, MEAN=mean)
+            _contract_bwd_kernel[_ew_grid(N, B)](
+                g, axis_a, axis_b, gd, N, G, B, _size_class(B * N * G), 1.0 / G, MEAN=mean
+            )
         return gd, None, None, None
 
 
@@ -1300,6 +1533,7 @@ def divcurl_contract(d, axis_a, axis_b, *, mean, backend="auto"):
     """``d [B, G, 6, N]`` directional derivatives -> div / curl, ``[B, 2, N]``
     with the gauge mean, else ``[B, G, 2, N]``."""
     if _use_triton(d, backend, (torch.float32, torch.float64)):
-        return _ContractFunction.apply(d.contiguous(), axis_a.contiguous(),
-                                       axis_b.contiguous(), bool(mean))
+        return _ContractFunction.apply(
+            d.contiguous(), axis_a.contiguous(), axis_b.contiguous(), bool(mean)
+        )
     return _torch_contract(d, axis_a, axis_b, mean)

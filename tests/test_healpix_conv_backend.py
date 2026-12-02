@@ -39,35 +39,46 @@ needs_cuda = pytest.mark.skipif(not HAS_CUDA, reason="needs CUDA")
 # Reference: main before #90
 # ---------------------------------------------------------------------------
 
+
 def reference_geometry(conv, cell_ids, dtype, device, return_support=False):
     """pos_safe, w_norm [4, G, K*P] and sort_order [K] (and support [G, K*P]), as on main."""
     level, G, P, K = conv.level, conv.G, conv.P, conv.K
-    ids_np = (np.arange(12 * 4**level, dtype=np.int64) if cell_ids is None
-              else np.asarray(cell_ids, dtype=np.int64).ravel())
-    # centres on the authalic sphere (the grid), metric of the ellipsoid
-    lon, lat = healpix_geo.nested.healpix_to_lonlat(
-        ids_np.tolist(), level, ellipsoid="sphere"
+    ids_np = (
+        np.arange(12 * 4**level, dtype=np.int64)
+        if cell_ids is None
+        else np.asarray(cell_ids, dtype=np.int64).ravel()
     )
+    # centres on the authalic sphere (the grid), metric of the ellipsoid
+    lon, lat = healpix_geo.nested.healpix_to_lonlat(ids_np.tolist(), level, ellipsoid="sphere")
     th = np.deg2rad(90.0 - np.asarray(lat, dtype=np.float64))
     ph = np.deg2rad(np.asarray(lon, dtype=np.float64))
-    R_tot = _build_rotation_matrices(th, ph, G, conv.gauge_type, device, dtype,
-                                     ref_direction=conv.ref_direction)
-    vec_t = torch.as_tensor(_local_kernel_grid(conv.kernel_sz, conv.nside),
-                            device=device, dtype=dtype)
+    R_tot = _build_rotation_matrices(
+        th, ph, G, conv.gauge_type, device, dtype, ref_direction=conv.ref_direction
+    )
+    vec_t = torch.as_tensor(
+        _local_kernel_grid(conv.kernel_sz, conv.nside), device=device, dtype=dtype
+    )
     flat = torch.einsum("kgij,pj->kgpi", R_tot, vec_t).reshape(-1, 3)
     if conv.ellipsoid != "sphere" and conv.kernel_sz > 1:
         _, lat_g = healpix_geo.nested.healpix_to_lonlat(
             ids_np.tolist(), level, ellipsoid=conv.ellipsoid
         )
-        flat = _stretch_to_ellipsoid(flat, th, ph,
-                                     authalic_scale(lat_g, conv.ellipsoid), G, P)
+        flat = _stretch_to_ellipsoid(flat, th, ph, authalic_scale(lat_g, conv.ellipsoid), G, P)
     idx_flat, w_flat = _get_interp_weights(conv.nside, flat, True, device, dtype)
     idx_all = idx_flat.view(4, K, G, P).permute(2, 0, 1, 3).reshape(G, 4, K * P)
     w_all = w_flat.view(4, K, G, P).permute(2, 0, 1, 3).reshape(G, 4, K * P)
     ids_sorted_t = torch.as_tensor(np.sort(ids_np), device=device, dtype=torch.long)
     sort_order = torch.as_tensor(np.argsort(ids_np), device=device, dtype=torch.long)
-    pos, w, support = _bind_support_batched(idx_all.clone(), w_all.clone(), ids_sorted_t,
-                                            conv.kernel_sz, K, P, device, return_support=True)
+    pos, w, support = _bind_support_batched(
+        idx_all.clone(),
+        w_all.clone(),
+        ids_sorted_t,
+        conv.kernel_sz,
+        K,
+        P,
+        device,
+        return_support=True,
+    )
     geom = (pos.permute(1, 0, 2).contiguous(), w.permute(1, 0, 2).contiguous(), sort_order)
     return geom + (support,) if return_support else geom
 
@@ -114,8 +125,9 @@ def reference_local_mean_forward(conv, geom, support, t, mask=None):
     num = (a * ivx * sup).sum(-1, keepdim=True)
     den = (a * cov).sum(-1, keepdim=True)
     has_den = den > 1e-6
-    xbar = torch.where(has_den, num / torch.where(has_den, den, torch.ones_like(den)),
-                       torch.zeros_like(den))
+    xbar = torch.where(
+        has_den, num / torch.where(has_den, den, torch.ones_like(den)), torch.zeros_like(den)
+    )
     has = cov > 1e-6
     z = torch.where(has, ivx / torch.where(has, iv, torch.ones_like(iv)), xbar.expand_as(ivx))
     g_mat = z.permute(2, 0, 3, 1, 4).contiguous().view(G, B * K, C * P)
@@ -140,16 +152,27 @@ CASES = {
     # full sphere, "phi" gauge
     "full": dict(level=3, cell_ids=None, G=4, k=3, B=2, C=3, Co=2, gauge="phi"),
     # unsorted regional domain, another gauge and a 5x5 stencil
-    "regional": dict(level=5, cell_ids=unsorted_patch(5, 4), G=2, k=5, B=3, C=2, Co=3,
-                     gauge="projected_ref"),
+    "regional": dict(
+        level=5, cell_ids=unsorted_patch(5, 4), G=2, k=5, B=3, C=2, Co=3, gauge="projected_ref"
+    ),
 }
 
 
 def make_conv(cs, dtype, device, **kw):
     torch.manual_seed(0)
-    conv = HealPixConv(cs["level"], cs["C"], cs["Co"], kernel_sz=cs["k"], n_gauges=cs["G"],
-                       gauge_type=cs["gauge"], cell_ids=cs["cell_ids"], device=device,
-                       dtype=dtype, cache_dir=None, **kw)
+    conv = HealPixConv(
+        cs["level"],
+        cs["C"],
+        cs["Co"],
+        kernel_sz=cs["k"],
+        n_gauges=cs["G"],
+        gauge_type=cs["gauge"],
+        cell_ids=cs["cell_ids"],
+        device=device,
+        dtype=dtype,
+        cache_dir=None,
+        **kw,
+    )
     with torch.no_grad():
         conv.weight.normal_()
         conv.bias.normal_()
@@ -163,18 +186,25 @@ def run(conv, x0, fwd):
     y = fwd(x)
     gy = torch.sin(torch.arange(y.numel(), dtype=torch.float64, device=y.device)).view_as(y)
     (y * gy.to(y.dtype)).sum().backward()
-    return (y.detach(), x.grad.detach(), conv.weight.grad.detach().clone(),
-            conv.bias.grad.detach().clone())
+    return (
+        y.detach(),
+        x.grad.detach(),
+        conv.weight.grad.detach().clone(),
+        conv.bias.grad.detach().clone(),
+    )
 
 
 def rel_errs(got, ref):
-    return [float((a.double() - b.double()).abs().max() / b.double().abs().max())
-            for a, b in zip(got, ref)]
+    return [
+        float((a.double() - b.double()).abs().max() / b.double().abs().max())
+        for a, b in zip(got, ref)
+    ]
 
 
 # ---------------------------------------------------------------------------
 # PyTorch backend, float64
 # ---------------------------------------------------------------------------
+
 
 @pytest.mark.parametrize("case", sorted(CASES))
 def test_geometry_matches_reference(case):
@@ -182,11 +212,12 @@ def test_geometry_matches_reference(case):
     conv = make_conv(cs, torch.float64, "cpu")
     pos, w, so = reference_geometry(conv, cs["cell_ids"], torch.float64, torch.device("cpu"))
     assert torch.equal(conv._sort_order, so)
-    assert torch.equal(conv._pos_safe, pos)          # legacy view of the tap geometry
+    assert torch.equal(conv._pos_safe, pos)  # legacy view of the tap geometry
     assert torch.equal(conv._w_norm, w)
     # folded indices: the input order, not the sorted one
-    assert torch.equal(conv._tap_idx.long(), so[pos.view(4, conv.G, conv.K, conv.P)]
-                       .permute(3, 0, 1, 2))
+    assert torch.equal(
+        conv._tap_idx.long(), so[pos.view(4, conv.G, conv.K, conv.P)].permute(3, 0, 1, 2)
+    )
     assert conv._tap_idx.dtype == torch.int32
 
 
@@ -207,10 +238,16 @@ def test_local_mean_matches_main(with_mask):
     """missing="local_mean" keeps the reference path of main (3510979): same
     outputs and gradients (x, weight, bias), NaN and masked pixels included."""
     cs = CASES["regional"]
-    conv = make_conv(cs, torch.float64, "cpu", missing="local_mean",
-                     local_mean_weights=np.linspace(1.0, 2.0, cs["k"] ** 2))
-    geom = reference_geometry(conv, cs["cell_ids"], torch.float64, torch.device("cpu"),
-                              return_support=True)
+    conv = make_conv(
+        cs,
+        torch.float64,
+        "cpu",
+        missing="local_mean",
+        local_mean_weights=np.linspace(1.0, 2.0, cs["k"] ** 2),
+    )
+    geom = reference_geometry(
+        conv, cs["cell_ids"], torch.float64, torch.device("cpu"), return_support=True
+    )
     gen = torch.Generator().manual_seed(4)
     x0 = torch.randn(cs["B"], cs["C"], conv.K, dtype=torch.float64, generator=gen)
     x0[:, :, ::9] = float("nan")
@@ -238,7 +275,7 @@ def test_local_mean_stencil_cache():
     pos, wn = conv._lm_stencil
     assert pos.dtype == torch.int64 and wn.dtype == torch.float32
     conv(x0)
-    assert conv._lm_stencil[0] is pos                     # reused, not rebuilt
+    assert conv._lm_stencil[0] is pos  # reused, not rebuilt
     clone = pickle.loads(pickle.dumps(conv))
     assert clone._lm_stencil is None
     assert torch.equal(clone(x0), y)
@@ -253,8 +290,9 @@ def test_legacy_whole_module_pickle():
     """A layer pickled whole before #90 holds _pos_safe / _w_norm buffers."""
     import pickle
 
-    conv = HealPixConv(2, 2, 3, kernel_sz=3, n_gauges=2, device="cpu",
-                       dtype=torch.float64, cache_dir=None)
+    conv = HealPixConv(
+        2, 2, 3, kernel_sz=3, n_gauges=2, device="cpu", dtype=torch.float64, cache_dir=None
+    )
     x = torch.randn(1, 2, conv.K, dtype=torch.float64)
     y = conv(x)
     state = conv.__dict__.copy()
@@ -272,8 +310,9 @@ def test_legacy_whole_module_pickle():
 
 
 def test_gradcheck_level2():
-    conv = HealPixConv(2, 2, 2, kernel_sz=3, n_gauges=2, device="cpu",
-                       dtype=torch.float64, cache_dir=None)
+    conv = HealPixConv(
+        2, 2, 2, kernel_sz=3, n_gauges=2, device="cpu", dtype=torch.float64, cache_dir=None
+    )
     x = torch.randn(2, 2, conv.K, dtype=torch.float64, requires_grad=True)
     W = torch.randn_like(conv.weight).requires_grad_(True)
     b = torch.randn_like(conv.bias).requires_grad_(True)
@@ -286,8 +325,9 @@ def test_gradcheck_level2():
 
 def test_gradgradcheck_torch_backend():
     """Second-order gradients (create_graph=True, e.g. a gradient penalty)."""
-    conv = HealPixConv(1, 2, 2, kernel_sz=3, n_gauges=2, device="cpu",
-                       dtype=torch.float64, cache_dir=None)
+    conv = HealPixConv(
+        1, 2, 2, kernel_sz=3, n_gauges=2, device="cpu", dtype=torch.float64, cache_dir=None
+    )
     x = torch.randn(1, 2, conv.K, dtype=torch.float64, requires_grad=True)
     W = torch.randn_like(conv.weight).requires_grad_(True)
     b = torch.randn_like(conv.bias).requires_grad_(True)
@@ -317,9 +357,19 @@ def test_gauge_equivariance(backend):
     tol = 1e-5 if backend == "triton" else 1e-9
     # geometry built in float64 in both cases: a float32 build rounds the two
     # rotated stencils differently (~1e-5), which is not what is tested here
-    conv = HealPixConv(4, 2, 3, kernel_sz=k, n_gauges=G, gauge_type="projected_ref",
-                       singularity_lonlat=(20.0, 5.0), device=device, dtype=torch.float64,
-                       cache_dir=None, backend=backend).to(dtype)
+    conv = HealPixConv(
+        4,
+        2,
+        3,
+        kernel_sz=k,
+        n_gauges=G,
+        gauge_type="projected_ref",
+        singularity_lonlat=(20.0, 5.0),
+        device=device,
+        dtype=torch.float64,
+        cache_dir=None,
+        backend=backend,
+    ).to(dtype)
     rng = np.random.default_rng(5)
     W = rng.standard_normal((2, 3, k * k))
     x = torch.as_tensor(rng.standard_normal((2, 2, conv.K)), dtype=dtype, device=device)
@@ -327,12 +377,12 @@ def test_gauge_equivariance(backend):
         y = conv.set_kernel(W)(x)
         perm = _rot90_taps(k)
         W_rot = np.empty_like(W)
-        W_rot[..., perm] = W                  # W_rot[p'] = W[p]
+        W_rot[..., perm] = W  # W_rot[p'] = W[p]
         y_rot = conv.set_kernel(W_rot)(x)
     Co = 3
     for g in range(G // 2):
-        a = y[:, (g + G // 2) * Co:(g + G // 2 + 1) * Co]
-        b = y_rot[:, g * Co:(g + 1) * Co]
+        a = y[:, (g + G // 2) * Co : (g + G // 2 + 1) * Co]
+        b = y_rot[:, g * Co : (g + 1) * Co]
         err = float((a - b).abs().max() / b.abs().max())
         assert err < tol, (g, err)
 
@@ -340,6 +390,7 @@ def test_gauge_equivariance(backend):
 # ---------------------------------------------------------------------------
 # Phase 1: device, dtype, cache, state_dict
 # ---------------------------------------------------------------------------
+
 
 def test_module_to_follows_dtype_and_device():
     conv = HealPixConv(2, 2, 3, kernel_sz=3, n_gauges=2, device="cpu", cache_dir=None)
@@ -351,37 +402,47 @@ def test_module_to_follows_dtype_and_device():
     if HAS_CUDA:
         conv.to("cuda")
         assert conv.device.type == "cuda" and conv._tap_idx.is_cuda
-        y = conv(torch.randn(1, 2, conv.K, dtype=torch.float64))   # moved to the layer
+        y = conv(torch.randn(1, 2, conv.K, dtype=torch.float64))  # moved to the layer
         assert y.is_cuda
 
 
 def test_use_norm_follows_dtype():
-    conv = HealPixConv(2, 2, 4, n_gauges=2, use_norm=True, device="cpu",
-                       dtype=torch.float64, cache_dir=None)
+    conv = HealPixConv(
+        2, 2, 4, n_gauges=2, use_norm=True, device="cpu", dtype=torch.float64, cache_dir=None
+    )
     assert conv.norm.weight.dtype == torch.float64
     assert conv(torch.randn(1, 2, conv.K, dtype=torch.float64)).dtype == torch.float64
 
 
 def test_set_kernel_keeps_float64():
-    conv = HealPixConv(2, 2, 3, kernel_sz=3, n_gauges=2, device="cpu",
-                       dtype=torch.float64, cache_dir=None)
+    conv = HealPixConv(
+        2, 2, 3, kernel_sz=3, n_gauges=2, device="cpu", dtype=torch.float64, cache_dir=None
+    )
     W = np.random.default_rng(0).standard_normal((2, 2, 3, 9))
     b = np.random.default_rng(1).standard_normal(6)
     conv.set_kernel(W, bias=b)
     assert np.array_equal(conv.weight.detach().numpy(), W)
     assert np.array_equal(conv.bias.detach().numpy(), b)
-    conv.set_kernel(torch.as_tensor(W[0]))         # [C_in, C_out, P] broadcast, tensor input
+    conv.set_kernel(torch.as_tensor(W[0]))  # [C_in, C_out, P] broadcast, tensor input
     assert np.array_equal(conv.weight.detach().numpy()[1], W[0])
 
 
 def test_cache_keeps_float64(tmp_path):
-    kw = dict(level=3, in_channels=1, out_channels=1, kernel_sz=3, n_gauges=2,
-              cell_ids=unsorted_patch(3, 2), device="cpu", dtype=torch.float64)
+    kw = dict(
+        level=3,
+        in_channels=1,
+        out_channels=1,
+        kernel_sz=3,
+        n_gauges=2,
+        cell_ids=unsorted_patch(3, 2),
+        device="cpu",
+        dtype=torch.float64,
+    )
     fresh = HealPixConv(cache_dir=None, **kw)
-    first = HealPixConv(cache_dir=tmp_path, **kw)     # computes and writes
+    first = HealPixConv(cache_dir=tmp_path, **kw)  # computes and writes
     files = list(tmp_path.glob("healpixconv_*.pt"))
     assert len(files) == 1
-    second = HealPixConv(cache_dir=tmp_path, **kw)    # loads
+    second = HealPixConv(cache_dir=tmp_path, **kw)  # loads
     for conv in (first, second):
         assert conv._tap_w.dtype == torch.float64
         assert torch.equal(conv._tap_w, fresh._tap_w)
@@ -397,8 +458,15 @@ def test_cache_keeps_float64(tmp_path):
 
 def test_cache_key_uses_order_and_precision():
     ids = nested_patch(4, 2)
-    args = dict(nside=16, kernel_sz=3, G=2, gauge_type="phi", ref_direction=None,
-                nest=True, ellipsoid="WGS84")
+    args = dict(
+        nside=16,
+        kernel_sz=3,
+        G=2,
+        gauge_type="phi",
+        ref_direction=None,
+        nest=True,
+        ellipsoid="WGS84",
+    )
     k1 = _geometry_cache_key(cell_ids=ids, **args)
     assert k1 == _geometry_cache_key(cell_ids=ids.tolist(), **args)
     assert k1 != _geometry_cache_key(cell_ids=ids[::-1].copy(), **args)
@@ -407,8 +475,15 @@ def test_cache_key_uses_order_and_precision():
 
 
 def test_state_dict_without_geometry_and_legacy_load():
-    kw = dict(level=2, in_channels=2, out_channels=3, kernel_sz=3, n_gauges=2,
-              device="cpu", cache_dir=None)
+    kw = dict(
+        level=2,
+        in_channels=2,
+        out_channels=3,
+        kernel_sz=3,
+        n_gauges=2,
+        device="cpu",
+        cache_dir=None,
+    )
     conv = HealPixConv(**kw)
     sd = conv.state_dict()
     assert not any(k.endswith(("_tap_idx", "_tap_w", "_pos_safe", "_w_norm")) for k in sd)
@@ -446,15 +521,17 @@ def test_transposed_map_is_the_transpose():
     conv = make_conv(CASES["regional"], torch.float64, "cpu")
     ptr, base, tk, tw = cb.build_transposed_map(conv._tap_idx, conv._tap_w, conv.K)
     P, _, G, K = conv._tap_idx.shape
-    dense = torch.zeros(P, G, K, K, dtype=torch.float64)   # [p, g, target, source]
+    dense = torch.zeros(P, G, K, K, dtype=torch.float64)  # [p, g, target, source]
     for p in range(P):
         for j in range(4):
             dense[p].view(G * K, K).index_put_(
                 (torch.arange(G * K), conv._tap_idx[p, j].reshape(-1).long()),
-                conv._tap_w[p, j].reshape(-1), accumulate=True)
+                conv._tap_w[p, j].reshape(-1),
+                accumulate=True,
+            )
     dense_t = torch.zeros_like(dense)
     for p in range(P):
-        counts = (ptr[p, 1:] - ptr[p, :-1]).long()            # entries per (g, source)
+        counts = (ptr[p, 1:] - ptr[p, :-1]).long()  # entries per (g, source)
         rows = torch.repeat_interleave(torch.arange(G * K), counts)
         e = slice(int(base[p]), int(base[p + 1]))
         assert int(counts.sum()) == e.stop - e.start
@@ -467,6 +544,7 @@ def test_transposed_map_is_the_transpose():
 # ---------------------------------------------------------------------------
 # Triton backend, float32
 # ---------------------------------------------------------------------------
+
 
 @needs_triton
 @pytest.mark.parametrize("deterministic", [False, True])
@@ -494,7 +572,9 @@ def test_triton_channel_tiles(C, Co):
     x0 = torch.randn(2, C, conv.K, device=dev)
     for det in (False, True):
         conv.deterministic = det
-        errs = rel_errs(run(conv, x0, conv), run(conv, x0, lambda x: reference_forward(conv, geom, x)))
+        errs = rel_errs(
+            run(conv, x0, conv), run(conv, x0, lambda x: reference_forward(conv, geom, x))
+        )
         assert max(errs) < 1e-5, (det, errs)
 
 
@@ -503,13 +583,18 @@ def test_triton_deterministic_is_bitwise_reproducible():
     cs = CASES["full"]
     dev = torch.device("cuda")
     conv = make_conv(dict(cs, C=16, Co=16, B=4), torch.float32, dev, backend="triton")
-    assert conv.deterministic                       # the default
+    assert conv.deterministic  # the default
     x0 = torch.randn(4, 16, conv.K, device=dev)
     a = run(conv, x0, conv)
     b = run(conv, x0, conv)
     # without a cached map, gauge_conv builds it at the backward pass: same bits
-    c = run(conv, x0, lambda x: cb.gauge_conv(x, conv.weight, conv.bias, conv._tap_idx,
-                                              conv._tap_w, backend="triton"))
+    c = run(
+        conv,
+        x0,
+        lambda x: cb.gauge_conv(
+            x, conv.weight, conv.bias, conv._tap_idx, conv._tap_w, backend="triton"
+        ),
+    )
     for u, v, t in zip(a, b, c):
         assert torch.equal(u, v) and torch.equal(u, t)
 
@@ -530,8 +615,10 @@ def test_triton_double_backward_matches_torch(deterministic, monkeypatch):
     def penalty(backend):
         conv.backend = backend
         if backend == "triton":
+
             def fail(*a, **k):
                 raise AssertionError("the PyTorch backend ran on the Triton path")
+
             for name in ("_torch_forward", "_torch_transpose", "_torch_grad_w"):
                 monkeypatch.setattr(cb, name, fail)
         else:
@@ -541,7 +628,7 @@ def test_triton_double_backward_matches_torch(deterministic, monkeypatch):
         y = conv(x)
         gy = torch.sin(torch.arange(y.numel(), dtype=torch.float64, device=dev)).view_as(y)
         loss = (y * gy.float()).sum() + y.square().sum()
-        gx, = torch.autograd.grad(loss, x, create_graph=True)
+        (gx,) = torch.autograd.grad(loss, x, create_graph=True)
         (loss + gx.pow(2).sum()).backward()
         return gx.detach(), x.grad.detach(), conv.weight.grad.clone(), conv.bias.grad.clone()
 
@@ -568,8 +655,9 @@ def test_torch_backend_on_cuda_is_reproducible_under_deterministic_algorithms():
 
     cs = CASES["regional"]
     dev = torch.device("cuda")
-    conv = make_conv(dict(cs, C=16, Co=16), torch.float32, dev, backend="torch",
-                     deterministic=False)
+    conv = make_conv(
+        dict(cs, C=16, Co=16), torch.float32, dev, backend="torch", deterministic=False
+    )
     x0 = torch.randn(cs["B"], 16, conv.K, device=dev)
     prev = torch.are_deterministic_algorithms_enabled()
     prev_warn = torch.is_deterministic_algorithms_warn_only_enabled()
@@ -595,8 +683,9 @@ def test_triton_16bit(dtype, deterministic):
     geom = reference_geometry(conv, cs["cell_ids"], torch.float64, dev)
     x0 = torch.randn(cs["B"], 16, conv.K, device=dev)
     ref = run(conv, x0, lambda x: reference_forward(conv, geom, x))
-    half = make_conv(dict(cs, C=16, Co=16), torch.float32, dev,
-                     deterministic=deterministic).to(dtype)
+    half = make_conv(dict(cs, C=16, Co=16), torch.float32, dev, deterministic=deterministic).to(
+        dtype
+    )
     with torch.no_grad():
         half.weight.copy_(conv.weight)
         half.bias.copy_(conv.bias)

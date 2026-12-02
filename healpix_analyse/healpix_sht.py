@@ -109,6 +109,7 @@ _EARTH_MEAN_RADIUS_M = 6371008.8
 # Normalised associated Legendre polynomials
 # ===========================================================================
 
+
 def _double_factorial_log(n: int) -> float:
     """log(n!!) with convention 0!! = 1."""
     if n <= 0:
@@ -143,26 +144,23 @@ def _compute_legendre_m(
     -------
     result : (lmax-m+1, R) complex128
     """
-    n_l   = lmax - m + 1
-    R     = x.shape[0]
-    res   = np.zeros((n_l, R), dtype=np.float64)
+    n_l = lmax - m + 1
+    R = x.shape[0]
+    res = np.zeros((n_l, R), dtype=np.float64)
     ratio = np.zeros((n_l, 1), dtype=np.float64)
     log_lim = math.log(limit_range)
     inv_lim = 1.0 / limit_range
 
     # seed log-ratio for P_{mm}
     ratio[0, 0] = (
-        _double_factorial_log(2 * m - 1)
-        - 0.5 * float(np.sum(np.log(1.0 + np.arange(2 * m))))
+        _double_factorial_log(2 * m - 1) - 0.5 * float(np.sum(np.log(1.0 + np.arange(2 * m))))
         if m > 0
         else _double_factorial_log(2 * m - 1)
     )
 
     # P_{mm}(x)
     Pmm = (
-        np.ones(R, dtype=np.float64)
-        if m == 0
-        else (0.5 - m % 2) * 2.0 * (1.0 - x ** 2) ** (m / 2.0)
+        np.ones(R, dtype=np.float64) if m == 0 else (0.5 - m % 2) * 2.0 * (1.0 - x**2) ** (m / 2.0)
     )
     res[0] = Pmm
 
@@ -170,25 +168,22 @@ def _compute_legendre_m(
         return res * np.exp(ratio) * math.sqrt(4.0 * math.pi) + 0j
 
     # P_{m+1,m}(x)
-    res[1]      = x * (2 * m + 1) * res[0]
+    res[1] = x * (2 * m + 1) * res[0]
     ratio[1, 0] = ratio[0, 0] - 0.5 * math.log(2 * m + 1)
 
     # three-term recurrence for l = m+2 … lmax
     for ell in range(m + 2, lmax + 1):
-        res[ell - m] = (
-            (2 * ell - 1) * x * res[ell - m - 1]
-            - (ell + m - 1) * res[ell - m - 2]
-        ) / (ell - m)
+        res[ell - m] = ((2 * ell - 1) * x * res[ell - m - 1] - (ell + m - 1) * res[ell - m - 2]) / (
+            ell - m
+        )
         ratio[ell - m, 0] = (
-            0.5 * math.log(ell - m)
-            - 0.5 * math.log(ell + m)
-            + ratio[ell - m - 1, 0]
+            0.5 * math.log(ell - m) - 0.5 * math.log(ell + m) + ratio[ell - m - 1, 0]
         )
         if np.max(np.abs(res[ell - m])) > limit_range:
             res[ell - m - 1] *= inv_lim
-            res[ell - m]     *= inv_lim
+            res[ell - m] *= inv_lim
             ratio[ell - m - 1, 0] += log_lim
-            ratio[ell - m, 0]     += log_lim
+            ratio[ell - m, 0] += log_lim
 
     return res * np.exp(ratio) * math.sqrt(4.0 * math.pi) + 0j
 
@@ -196,6 +191,7 @@ def _compute_legendre_m(
 # ===========================================================================
 # HEALPixSHT
 # ===========================================================================
+
 
 class HEALPixSHT:
     """
@@ -214,10 +210,10 @@ class HEALPixSHT:
     def __init__(
         self,
         level: int,
-        lmax:      int | None               = None,
-        dtype:     torch.dtype                 = torch.float32,
-        device:    str | torch.device | None = None,
-        ellipsoid: str                         = "sphere",
+        lmax: int | None = None,
+        dtype: torch.dtype = torch.float32,
+        device: str | torch.device | None = None,
+        ellipsoid: str = "sphere",
     ) -> None:
         ellipsoid = canonicalize_ellipsoid(ellipsoid)
         if isinstance(level, bool) or int(level) != level or int(level) < 0:
@@ -225,31 +221,29 @@ class HEALPixSHT:
         if dtype not in (torch.float32, torch.float64):
             raise ValueError("dtype must be torch.float32 or torch.float64.")
 
-        self.level     = int(level)
-        self.nside     = 2 ** self.level
-        self.lmax      = int(lmax) if lmax is not None else 3 * self.nside - 1
-        self.dtype     = dtype
-        self.cdtype    = (
-            torch.complex64 if dtype == torch.float32 else torch.complex128
-        )
+        self.level = int(level)
+        self.nside = 2**self.level
+        self.lmax = int(lmax) if lmax is not None else 3 * self.nside - 1
+        self.dtype = dtype
+        self.cdtype = torch.complex64 if dtype == torch.float32 else torch.complex128
         self.ellipsoid = str(ellipsoid)
-        self.device    = (
+        self.device = (
             torch.device(device)
             if device is not None
             else torch.device("cuda" if torch.cuda.is_available() else "cpu")
         )
 
-        self._depth  = self.level
-        self.n_pix   = 12 * self.nside ** 2
+        self._depth = self.level
+        self.n_pix = 12 * self.nside**2
         self.n_rings = 4 * self.nside - 1
-        self.n_alm   = (self.lmax + 1) * (self.lmax + 2) // 2
+        self.n_alm = (self.lmax + 1) * (self.lmax + 2) // 2
 
         # precompute ring geometry
         (
-            self._ring_theta,    # (R,) float64  colatitude per ring
-            self._ring_phi0,     # (R,) float64  starting longitude per ring
-            self._ring_n,        # (R,) int64     pixels per ring
-            self._ring_start,    # (R,) int64     first pixel index per ring
+            self._ring_theta,  # (R,) float64  colatitude per ring
+            self._ring_phi0,  # (R,) float64  starting longitude per ring
+            self._ring_n,  # (R,) int64     pixels per ring
+            self._ring_start,  # (R,) int64     first pixel index per ring
             self._ring2nest_np,  # (N,) int64     ring→nested permutation
             self._nest2ring_np,  # (N,) int64     nested→ring permutation
         ) = self._build_ring_geometry()
@@ -267,8 +261,8 @@ class HEALPixSHT:
         # spin-weighted harmonic tables (lazily filled by _ensure_spin)
         # _spin_Yp[s][m], _spin_Ym[s][m]       — with pixel weight (analysis)
         # _spin_Yp_syn[s][m], _spin_Ym_syn[s][m] — without (synthesis)
-        self._spin_Yp:     dict[int, dict[int, torch.Tensor]] = {}
-        self._spin_Ym:     dict[int, dict[int, torch.Tensor]] = {}
+        self._spin_Yp: dict[int, dict[int, torch.Tensor]] = {}
+        self._spin_Ym: dict[int, dict[int, torch.Tensor]] = {}
         self._spin_Yp_syn: dict[int, dict[int, torch.Tensor]] = {}
         self._spin_Ym_syn: dict[int, dict[int, torch.Tensor]] = {}
 
@@ -278,26 +272,32 @@ class HEALPixSHT:
 
     def _build_ring_geometry(self) -> tuple:
         """Compute per-ring arrays and ring ↔ nested permutations."""
-        nside  = self.nside
-        depth  = self._depth
-        R      = self.n_rings
-        N      = self.n_pix
+        nside = self.nside
+        depth = self._depth
+        R = self.n_rings
+        N = self.n_pix
 
         ring_start = np.empty(R, dtype=np.int64)
-        ring_n     = np.empty(R, dtype=np.int64)
+        ring_n = np.empty(R, dtype=np.int64)
         n = 0
         # north polar cap  (rings 0 … nside-2)
         for k in range(nside - 1):
             Nr = 4 * (k + 1)
-            ring_start[k] = n;  ring_n[k] = Nr;  n += Nr
+            ring_start[k] = n
+            ring_n[k] = Nr
+            n += Nr
         # equatorial belt  (rings nside-1 … 3*nside-1)
         for k in range(2 * nside + 1):
             Nr = 4 * nside
-            ring_start[nside - 1 + k] = n;  ring_n[nside - 1 + k] = Nr;  n += Nr
+            ring_start[nside - 1 + k] = n
+            ring_n[nside - 1 + k] = Nr
+            n += Nr
         # south polar cap  (rings 3*nside … 4*nside-2)
         for k in range(nside - 1):
             Nr = 4 * (nside - 1 - k)
-            ring_start[3 * nside + k] = n;  ring_n[3 * nside + k] = Nr;  n += Nr
+            ring_start[3 * nside + k] = n
+            ring_n[3 * nside + k] = Nr
+            n += Nr
 
         # (θ_r, φ_0^r) from the first pixel of each ring
         lon_deg, lat_deg = healpix_geo.ring.healpix_to_lonlat(
@@ -307,7 +307,7 @@ class HEALPixSHT:
         lat_deg = np.asarray(lat_deg, dtype=np.float64)
 
         ring_theta = np.radians(90.0 - lat_deg)  # colatitude
-        ring_phi0  = np.radians(lon_deg)          # starting longitude
+        ring_phi0 = np.radians(lon_deg)  # starting longitude
 
         # ring ↔ nested permutations via round-trip lon/lat
         all_ring = np.arange(N, dtype=np.int64)
@@ -318,13 +318,11 @@ class HEALPixSHT:
         lat_all = np.asarray(lat_all, dtype=np.float64)
 
         ring2nest = np.asarray(
-            healpix_geo.nested.lonlat_to_healpix(
-                lon_all, lat_all, depth, ellipsoid=self.ellipsoid
-            ),
+            healpix_geo.nested.lonlat_to_healpix(lon_all, lat_all, depth, ellipsoid=self.ellipsoid),
             dtype=np.int64,
         )
-        nest2ring              = np.empty_like(ring2nest)
-        nest2ring[ring2nest]   = all_ring
+        nest2ring = np.empty_like(ring2nest)
+        nest2ring[ring2nest] = all_ring
 
         return ring_theta, ring_phi0, ring_n, ring_start, ring2nest, nest2ring
 
@@ -333,9 +331,9 @@ class HEALPixSHT:
         exp(-i·m·φ_0^r)  for m = 0…lmax, r = 0…R-1.
         Shape: (R, lmax+1), complex.
         """
-        m    = np.arange(self.lmax + 1, dtype=np.float64)   # (M,)
-        phi0 = self._ring_phi0[:, None]                      # (R, 1)
-        ph   = np.exp(-1j * phi0 * m[None, :])               # (R, M)
+        m = np.arange(self.lmax + 1, dtype=np.float64)  # (M,)
+        phi0 = self._ring_phi0[:, None]  # (R, 1)
+        ph = np.exp(-1j * phi0 * m[None, :])  # (R, M)
         return torch.tensor(ph, dtype=self.cdtype, device=self.device)
 
     def _build_legendre_tables(self) -> None:
@@ -346,25 +344,21 @@ class HEALPixSHT:
         _plm_syn[m][l-m, r] = sqrt(2l+1)/(4π) × √4π·P̃_lm(cos θ_r)
                              = sqrt((2l+1)/4π) · P̃_lm(cos θ_r)   ← = Y_lm(θ,0)
         """
-        co_th = np.cos(self._ring_theta)   # (R,) float64
-        lmax  = self.lmax
-        N     = float(self.n_pix)
+        co_th = np.cos(self._ring_theta)  # (R,) float64
+        lmax = self.lmax
+        N = float(self.n_pix)
 
         for m in range(lmax + 1):
-            plm_raw = _compute_legendre_m(co_th, m, lmax)   # (L, R) complex128
-            L       = lmax - m + 1
-            l_vals  = np.arange(m, lmax + 1, dtype=np.float64)  # (L,)
-            sqrt2lp1 = np.sqrt(2.0 * l_vals + 1.0)[:, None]     # (L, 1)
+            plm_raw = _compute_legendre_m(co_th, m, lmax)  # (L, R) complex128
+            L = lmax - m + 1
+            l_vals = np.arange(m, lmax + 1, dtype=np.float64)  # (L,)
+            sqrt2lp1 = np.sqrt(2.0 * l_vals + 1.0)[:, None]  # (L, 1)
 
-            ana = plm_raw * (sqrt2lp1 / N)                  # (L, R)
-            syn = plm_raw * (sqrt2lp1 / (4.0 * math.pi))   # (L, R)
+            ana = plm_raw * (sqrt2lp1 / N)  # (L, R)
+            syn = plm_raw * (sqrt2lp1 / (4.0 * math.pi))  # (L, R)
 
-            self._plm_ana.append(
-                torch.tensor(ana, dtype=self.cdtype, device=self.device)
-            )
-            self._plm_syn.append(
-                torch.tensor(syn, dtype=self.cdtype, device=self.device)
-            )
+            self._plm_ana.append(torch.tensor(ana, dtype=self.cdtype, device=self.device))
+            self._plm_syn.append(torch.tensor(syn, dtype=self.cdtype, device=self.device))
 
     def _ensure_spin(self, spin: int) -> None:
         """
@@ -387,12 +381,12 @@ class HEALPixSHT:
         quaternionic, _spherical_pkg = _import_spherical()
 
         lmax = self.lmax
-        lth  = self._ring_theta                        # (R,) float64
-        R    = len(lth)
-        w    = 4.0 * math.pi / float(self.n_pix)      # equal-area pixel weight
+        lth = self._ring_theta  # (R,) float64
+        R = len(lth)
+        w = 4.0 * math.pi / float(self.n_pix)  # equal-area pixel weight
 
         wigner = _spherical_pkg.Wigner(lmax)
-        R_q    = quaternionic.array.from_spherical_coordinates(lth, np.zeros(R))
+        R_q = quaternionic.array.from_spherical_coordinates(lth, np.zeros(R))
 
         # sYlm(s, R) returns shape (R_pts, K_alm) — transpose → (K_alm, R_pts).
         #
@@ -418,24 +412,26 @@ class HEALPixSHT:
         # tables simultaneously, which:
         #   - is a no-op for spin=2  ((-1)^2=1)  → misleading coincidence
         #   - negates almE and flips Im(almE) for spin=1, making it wrong
-        iplus_w  = (wigner.sYlm( spin, R_q) * w).T.real   # (K_alm, R) ana +s
-        imoins_w = (wigner.sYlm(-spin, R_q) * w).T.real   # (K_alm, R) ana -s
-        iplus    =  wigner.sYlm( spin, R_q).T.real         # (K_alm, R) syn +s
-        imoins   =  wigner.sYlm(-spin, R_q).T.real         # (K_alm, R) syn -s
+        iplus_w = (wigner.sYlm(spin, R_q) * w).T.real  # (K_alm, R) ana +s
+        imoins_w = (wigner.sYlm(-spin, R_q) * w).T.real  # (K_alm, R) ana -s
+        iplus = wigner.sYlm(spin, R_q).T.real  # (K_alm, R) syn +s
+        imoins = wigner.sYlm(-spin, R_q).T.real  # (K_alm, R) syn -s
 
-        Yp_dict  = {};  Ym_dict  = {}
-        Yps_dict = {};  Yms_dict = {}
+        Yp_dict = {}
+        Ym_dict = {}
+        Yps_dict = {}
+        Yms_dict = {}
 
         for m in range(lmax + 1):
             idx = np.array([wigner.Yindex(l, m) for l in range(m, lmax + 1)])
 
-            Yp_dict[m]  = torch.tensor(iplus_w[idx]  + 0j, dtype=self.cdtype, device=self.device)
-            Ym_dict[m]  = torch.tensor(imoins_w[idx] + 0j, dtype=self.cdtype, device=self.device)
-            Yps_dict[m] = torch.tensor(iplus[idx]    + 0j, dtype=self.cdtype, device=self.device)
-            Yms_dict[m] = torch.tensor(imoins[idx]   + 0j, dtype=self.cdtype, device=self.device)
+            Yp_dict[m] = torch.tensor(iplus_w[idx] + 0j, dtype=self.cdtype, device=self.device)
+            Ym_dict[m] = torch.tensor(imoins_w[idx] + 0j, dtype=self.cdtype, device=self.device)
+            Yps_dict[m] = torch.tensor(iplus[idx] + 0j, dtype=self.cdtype, device=self.device)
+            Yms_dict[m] = torch.tensor(imoins[idx] + 0j, dtype=self.cdtype, device=self.device)
 
-        self._spin_Yp[spin]     = Yp_dict
-        self._spin_Ym[spin]     = Ym_dict
+        self._spin_Yp[spin] = Yp_dict
+        self._spin_Ym[spin] = Ym_dict
         self._spin_Yp_syn[spin] = Yps_dict
         self._spin_Ym_syn[spin] = Yms_dict
 
@@ -457,27 +453,27 @@ class HEALPixSHT:
              ft[b, r, m] = FFT_m(ring_r) × exp(-i·m·φ_0^r)
         """
         lmax = self.lmax
-        R    = self.n_rings
-        B    = im.shape[0]
+        R = self.n_rings
+        B = im.shape[0]
 
         im = im if im.is_complex() else im.to(self.cdtype)
 
         rows: list[torch.Tensor] = []
         for r in range(R):
-            s   = int(self._ring_start[r])
-            Nr  = int(self._ring_n[r])
-            F   = torch.fft.fft(im[:, s : s + Nr], dim=-1)   # (B, Nr)
+            s = int(self._ring_start[r])
+            Nr = int(self._ring_n[r])
+            F = torch.fft.fft(im[:, s : s + Nr], dim=-1)  # (B, Nr)
 
             # Tile short rings to cover lmax+1 modes (same as FOSCAT comp_tf)
             if Nr < lmax + 1:
                 repeat = (lmax + Nr) // Nr
                 F = F.repeat(1, repeat)
-            F = F[:, : lmax + 1]               # (B, lmax+1)
-            rows.append(F.unsqueeze(1))        # (B, 1, lmax+1)
+            F = F[:, : lmax + 1]  # (B, lmax+1)
+            rows.append(F.unsqueeze(1))  # (B, 1, lmax+1)
 
-        ft = torch.cat(rows, dim=1)            # (B, R, lmax+1)
+        ft = torch.cat(rows, dim=1)  # (B, R, lmax+1)
         # Apply per-ring phase shift  exp(-i·m·φ_0^r)
-        ft = ft * self._phase[None]            # (B, R, lmax+1)
+        ft = ft * self._phase[None]  # (B, R, lmax+1)
         return ft
 
     def _fft_to_rings(self, ft_syn: torch.Tensor) -> torch.Tensor:
@@ -496,11 +492,11 @@ class HEALPixSHT:
         im : (B, N) real Tensor in RING order.
         """
         lmax = self.lmax
-        B    = ft_syn.shape[0]
-        dev  = ft_syn.device
+        B = ft_syn.shape[0]
+        dev = ft_syn.device
 
         # Undo phase correction: × exp(+i·m·φ_0^r)
-        ft_up = ft_syn * self._phase[None].conj()   # (B, R, lmax+1)
+        ft_up = ft_syn * self._phase[None].conj()  # (B, R, lmax+1)
 
         rings: list[torch.Tensor] = []
         for r in range(self.n_rings):
@@ -528,16 +524,16 @@ class HEALPixSHT:
             # both their positive and conjugate contributions are accumulated
             # independently, which is correct.
             H = torch.zeros(B, Nr, dtype=self.cdtype, device=dev)
-            H[:, 0] = H[:, 0] + Nr * ft_up[:, r, 0]          # DC
+            H[:, 0] = H[:, 0] + Nr * ft_up[:, r, 0]  # DC
             for m in range(1, lmax + 1):
                 k_pos = m % Nr
                 k_neg = (Nr - m) % Nr
                 H[:, k_pos] = H[:, k_pos] + Nr * ft_up[:, r, m]
                 H[:, k_neg] = H[:, k_neg] + Nr * ft_up[:, r, m].conj()
 
-            rings.append(torch.fft.ifft(H, dim=-1).real)   # (B, Nr)
+            rings.append(torch.fft.ifft(H, dim=-1).real)  # (B, Nr)
 
-        return torch.cat(rings, dim=1)   # (B, N)
+        return torch.cat(rings, dim=1)  # (B, N)
 
     # ------------------------------------------------------------------
     # alm flat-index helper
@@ -545,7 +541,7 @@ class HEALPixSHT:
 
     def _alm_slice(self, m: int) -> slice:
         """Slice for azimuthal order m in the flat alm vector."""
-        lmax  = self.lmax
+        lmax = self.lmax
         start = m * (2 * lmax - m + 3) // 2
         return slice(start, start + lmax - m + 1)
 
@@ -556,17 +552,13 @@ class HEALPixSHT:
     def _r2n(self) -> torch.Tensor:
         """Ring→nested index tensor (long, on device)."""
         if not hasattr(self, "_r2n_t"):
-            self._r2n_t = torch.as_tensor(
-                self._ring2nest_np, dtype=torch.long, device=self.device
-            )
+            self._r2n_t = torch.as_tensor(self._ring2nest_np, dtype=torch.long, device=self.device)
         return self._r2n_t
 
     def _n2r(self) -> torch.Tensor:
         """Nested→ring index tensor (long, on device)."""
         if not hasattr(self, "_n2r_t"):
-            self._n2r_t = torch.as_tensor(
-                self._nest2ring_np, dtype=torch.long, device=self.device
-            )
+            self._n2r_t = torch.as_tensor(self._nest2ring_np, dtype=torch.long, device=self.device)
         return self._n2r_t
 
     # ------------------------------------------------------------------
@@ -610,7 +602,7 @@ class HEALPixSHT:
 
     def map2alm(
         self,
-        im:   ArrayLike,
+        im: ArrayLike,
         nest: bool = False,
     ) -> torch.Tensor:
         """
@@ -631,30 +623,30 @@ class HEALPixSHT:
               K = (lmax+1)·(lmax+2)//2.
               Flat layout: ``[m=0: l=0..lmax | m=1: l=1..lmax | … | m=lmax]``.
         """
-        im      = self._to_real(im)
+        im = self._to_real(im)
         self._check_map(im, "im")
         leading = im.shape[:-1]
-        B       = max(1, int(np.prod(leading)))
-        im_2d   = im.reshape(B, self.n_pix)
+        B = max(1, int(np.prod(leading)))
+        im_2d = im.reshape(B, self.n_pix)
 
         if nest:
             # ``_ring2nest_np[r]`` is the NESTED destination of RING
             # sample ``r``.  Gathering a NESTED input in RING order must
             # therefore use that forward map, not its inverse.
-            im_2d = im_2d[:, self._r2n()]   # nested → ring
+            im_2d = im_2d[:, self._r2n()]  # nested → ring
 
         lmax = self.lmax
-        K    = self.n_alm
-        ft   = self._rings_to_fft(im_2d)   # (B, R, lmax+1) complex
+        K = self.n_alm
+        ft = self._rings_to_fft(im_2d)  # (B, R, lmax+1) complex
 
         alm = torch.zeros(B, K, dtype=self.cdtype, device=self.device)
 
         for m in range(lmax + 1):
-            plm = self._plm_ana[m]              # (L, R) complex
-            fm  = ft[:, :, m]                  # (B, R) complex
+            plm = self._plm_ana[m]  # (L, R) complex
+            fm = ft[:, :, m]  # (B, R) complex
 
             # a_lm = Σ_r plm[l-m, r] · ft[r, m]
-            tmp = torch.einsum("lr,br->bl", plm, fm)   # (B, L)
+            tmp = torch.einsum("lr,br->bl", plm, fm)  # (B, L)
             alm[:, self._alm_slice(m)] = tmp
 
         return alm.reshape(leading + (K,))
@@ -665,7 +657,7 @@ class HEALPixSHT:
 
     def alm2map(
         self,
-        alm:  ArrayLike,
+        alm: ArrayLike,
         nest: bool = False,
     ) -> torch.Tensor:
         """
@@ -684,29 +676,29 @@ class HEALPixSHT:
         -------
         im : (..., N) real Tensor.
         """
-        alm     = self._to_complex(alm)
+        alm = self._to_complex(alm)
         self._check_alm(alm, "alm")
         leading = alm.shape[:-1]
-        B       = max(1, int(np.prod(leading)))
-        alm_2d  = alm.reshape(B, self.n_alm)
+        B = max(1, int(np.prod(leading)))
+        alm_2d = alm.reshape(B, self.n_alm)
 
-        lmax   = self.lmax
-        R      = self.n_rings
+        lmax = self.lmax
+        R = self.n_rings
         ft_syn = torch.zeros(B, R, lmax + 1, dtype=self.cdtype, device=self.device)
 
         for m in range(lmax + 1):
-            plm = self._plm_syn[m]                        # (L, R) complex
-            a   = alm_2d[:, self._alm_slice(m)]           # (B, L) complex
+            plm = self._plm_syn[m]  # (L, R) complex
+            a = alm_2d[:, self._alm_slice(m)]  # (B, L) complex
 
             # F^r_m = Σ_l a_lm · Y_lm(θ_r, 0) = Σ_l a_lm · plm_syn[l-m, r]
             ft_syn[:, :, m] = torch.einsum("bl,lr->br", a, plm)  # (B, R)
 
-        im_2d = self._fft_to_rings(ft_syn)   # (B, N) real
+        im_2d = self._fft_to_rings(ft_syn)  # (B, N) real
 
         if nest:
             # Output position ``n`` needs the RING sample given by
             # ``_nest2ring_np[n]``.
-            im_2d = im_2d[:, self._n2r()]    # ring → nested
+            im_2d = im_2d[:, self._n2r()]  # ring → nested
 
         return im_2d.reshape(leading + (self.n_pix,))
 
@@ -716,9 +708,9 @@ class HEALPixSHT:
 
     def map2alm_spin(
         self,
-        Q:    ArrayLike,
-        U:    ArrayLike,
-        spin: int  = 2,
+        Q: ArrayLike,
+        U: ArrayLike,
+        spin: int = 2,
         nest: bool = False,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """
@@ -761,26 +753,28 @@ class HEALPixSHT:
 
         self._ensure_spin(spin)
 
-        Q = self._to_real(Q);  U = self._to_real(U)
-        self._check_map(Q, "Q");  self._check_map(U, "U")
+        Q = self._to_real(Q)
+        U = self._to_real(U)
+        self._check_map(Q, "Q")
+        self._check_map(U, "U")
         leading = Q.shape[:-1]
-        B       = max(1, int(np.prod(leading)))
-        Q2      = Q.reshape(B, self.n_pix)
-        U2      = U.reshape(B, self.n_pix)
+        B = max(1, int(np.prod(leading)))
+        Q2 = Q.reshape(B, self.n_pix)
+        U2 = U.reshape(B, self.n_pix)
 
         if nest:
-            Q2 = Q2[:, self._r2n()]          # nested → ring
+            Q2 = Q2[:, self._r2n()]  # nested → ring
             U2 = U2[:, self._r2n()]
 
         # Complex spin combinations
-        QpU = torch.complex(Q2, U2)    # Q + iU
+        QpU = torch.complex(Q2, U2)  # Q + iU
         QmU = torch.complex(Q2, -U2)  # Q - iU
 
         lmax = self.lmax
-        K    = self.n_alm
+        K = self.n_alm
 
-        ft_p = self._rings_to_fft(QpU)   # (B, R, lmax+1)
-        ft_m = self._rings_to_fft(QmU)   # (B, R, lmax+1)
+        ft_p = self._rings_to_fft(QpU)  # (B, R, lmax+1)
+        ft_m = self._rings_to_fft(QmU)  # (B, R, lmax+1)
 
         almE = torch.zeros(B, K, dtype=self.cdtype, device=self.device)
         almB = torch.zeros(B, K, dtype=self.cdtype, device=self.device)
@@ -803,21 +797,21 @@ class HEALPixSHT:
         # sign convention difference between the `spherical` Wigner package
         # (Boyle) and libsharp (healpy).
 
-        sg     = (-1) ** spin
+        sg = (-1) ** spin
         sign_E = (-1) ** (1 - spin // 2)
         sign_B = (-1) ** (spin + 1)
 
         for m in range(lmax + 1):
-            yp  = Yp[m]
-            ym  = Ym[m]
+            yp = Yp[m]
+            ym = Ym[m]
             fpm = ft_p[:, :, m]
             fmm = ft_m[:, :, m]
 
-            Sp = torch.einsum("lr,br->bl", yp, fpm)   # (B, L)
-            Sm = torch.einsum("lr,br->bl", ym, fmm)   # (B, L)
+            Sp = torch.einsum("lr,br->bl", yp, fpm)  # (B, L)
+            Sm = torch.einsum("lr,br->bl", ym, fmm)  # (B, L)
 
             almE[:, self._alm_slice(m)] = sign_E * (-(sg * Sp + Sm)) / 2.0
-            almB[:, self._alm_slice(m)] = sign_B *  ( sg * Sp - Sm) / (2.0j)
+            almB[:, self._alm_slice(m)] = sign_B * (sg * Sp - Sm) / (2.0j)
 
         return (
             almE.reshape(leading + (K,)),
@@ -832,7 +826,7 @@ class HEALPixSHT:
         self,
         almE: ArrayLike,
         almB: ArrayLike,
-        spin: int  = 2,
+        spin: int = 2,
         nest: bool = False,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """
@@ -867,16 +861,17 @@ class HEALPixSHT:
 
         almE = self._to_complex(almE)
         almB = self._to_complex(almB)
-        self._check_alm(almE, "almE");  self._check_alm(almB, "almB")
+        self._check_alm(almE, "almE")
+        self._check_alm(almB, "almB")
         leading = almE.shape[:-1]
-        B       = max(1, int(np.prod(leading)))
-        E2      = almE.reshape(B, self.n_alm)
-        B2      = almB.reshape(B, self.n_alm)
+        B = max(1, int(np.prod(leading)))
+        E2 = almE.reshape(B, self.n_alm)
+        B2 = almB.reshape(B, self.n_alm)
 
-        lmax  = self.lmax
-        R     = self.n_rings
-        Yp    = self._spin_Yp_syn[spin]
-        Ym    = self._spin_Ym_syn[spin]
+        lmax = self.lmax
+        R = self.n_rings
+        Yp = self._spin_Yp_syn[spin]
+        Ym = self._spin_Ym_syn[spin]
 
         # Adjoint of the corrected map2alm_spin.
         #
@@ -897,7 +892,7 @@ class HEALPixSHT:
         #   coeff_p = sg · (-almE·sign_E + i·almB·sign_B)
         #   coeff_m =      (-almE·sign_E - i·almB·sign_B)
 
-        sg     = (-1) ** spin
+        sg = (-1) ** spin
         sign_E = (-1) ** (1 - spin // 2)
         sign_B = (-1) ** (spin + 1)
 
@@ -908,10 +903,11 @@ class HEALPixSHT:
             yp = Yp[m]
             ym = Ym[m]
             sl = self._alm_slice(m)
-            eE = E2[:, sl];  eB = B2[:, sl]
+            eE = E2[:, sl]
+            eB = B2[:, sl]
 
-            coeff_p = sg * (-eE * sign_E + 1j * eB * sign_B)   # (B, L)
-            coeff_m =      (-eE * sign_E - 1j * eB * sign_B)   # (B, L)
+            coeff_p = sg * (-eE * sign_E + 1j * eB * sign_B)  # (B, L)
+            coeff_m = -eE * sign_E - 1j * eB * sign_B  # (B, L)
 
             ft_p[:, :, m] = torch.einsum("bl,lr->br", coeff_p, yp)
             ft_m[:, :, m] = torch.einsum("bl,lr->br", coeff_m, ym)
@@ -926,13 +922,13 @@ class HEALPixSHT:
         # Using both for numerical stability:
         #   Q = (QpU + QmU).real / 2
         #   U = (QpU - QmU).imag / 2
-        QpU = self._fft_to_rings_complex(ft_p)   # (B, N) ≈ Q + iU
-        QmU = self._fft_to_rings_complex(ft_m)   # (B, N) ≈ Q - iU
-        Q2  = ((QpU + QmU) / 2.0).real
-        U2  = ((QpU - QmU) / 2.0j).real
+        QpU = self._fft_to_rings_complex(ft_p)  # (B, N) ≈ Q + iU
+        QmU = self._fft_to_rings_complex(ft_m)  # (B, N) ≈ Q - iU
+        Q2 = ((QpU + QmU) / 2.0).real
+        U2 = ((QpU - QmU) / 2.0j).real
 
         if nest:
-            Q2 = Q2[:, self._n2r()]          # ring → nested
+            Q2 = Q2[:, self._n2r()]  # ring → nested
             U2 = U2[:, self._n2r()]
 
         return (
@@ -957,23 +953,23 @@ class HEALPixSHT:
         then IFFT(H)[j] = (Q+iU)_j.
         """
         lmax = self.lmax
-        B    = ft_syn.shape[0]
-        dev  = ft_syn.device
+        B = ft_syn.shape[0]
+        dev = ft_syn.device
 
-        ft_up = ft_syn * self._phase[None].conj()   # (B, R, lmax+1)
+        ft_up = ft_syn * self._phase[None].conj()  # (B, R, lmax+1)
 
         rings: list[torch.Tensor] = []
         for r in range(self.n_rings):
             Nr = int(self._ring_n[r])
-            H  = torch.zeros(B, Nr, dtype=self.cdtype, device=dev)
+            H = torch.zeros(B, Nr, dtype=self.cdtype, device=dev)
             # m=0: weight 1
             H[:, 0] = H[:, 0] + Nr * ft_up[:, r, 0]
             # m>0: weight 2 (positive-freq only spectrum, factor 2 for m>0)
             for m in range(1, lmax + 1):
                 H[:, m % Nr] = H[:, m % Nr] + 2 * Nr * ft_up[:, r, m]
-            rings.append(torch.fft.ifft(H, dim=-1))   # (B, Nr) complex
+            rings.append(torch.fft.ifft(H, dim=-1))  # (B, Nr) complex
 
-        return torch.cat(rings, dim=1)   # (B, N) complex
+        return torch.cat(rings, dim=1)  # (B, N) complex
 
     # ------------------------------------------------------------------
     # Power spectrum: anafast
@@ -981,9 +977,9 @@ class HEALPixSHT:
 
     def anafast(
         self,
-        im:   ArrayLike,
+        im: ArrayLike,
         map2: ArrayLike | None = None,
-        spin: int  = 0,
+        spin: int = 0,
         nest: bool = False,
     ) -> torch.Tensor:
         """
@@ -1018,19 +1014,19 @@ class HEALPixSHT:
             alm2 = self.map2alm(map2, nest=nest) if map2 is not None else alm1
 
             leading = alm1.shape[:-1]
-            B       = max(1, int(np.prod(leading)))
-            a1      = alm1.reshape(B, self.n_alm)
-            a2      = alm2.reshape(B, self.n_alm)
+            B = max(1, int(np.prod(leading)))
+            a1 = alm1.reshape(B, self.n_alm)
+            a2 = alm2.reshape(B, self.n_alm)
 
             cl = torch.zeros(B, lmax + 1, dtype=self.dtype, device=self.device)
 
             for m in range(lmax + 1):
-                sl      = self._alm_slice(m)
-                power   = (a1[:, sl] * a2[:, sl].conj()).real   # (B, L)
-                w       = 1.0 if m == 0 else 2.0
-                L       = lmax - m + 1
-                l_idx   = torch.arange(m, lmax + 1, device=self.device)
-                two_lp1 = (2.0 * l_idx.float() + 1.0)          # (L,)
+                sl = self._alm_slice(m)
+                power = (a1[:, sl] * a2[:, sl].conj()).real  # (B, L)
+                w = 1.0 if m == 0 else 2.0
+                L = lmax - m + 1
+                l_idx = torch.arange(m, lmax + 1, device=self.device)
+                two_lp1 = 2.0 * l_idx.float() + 1.0  # (L,)
                 cl[:, m : m + L] += w * power / two_lp1[None]
 
             return cl.reshape(leading + (lmax + 1,))
@@ -1049,15 +1045,15 @@ class HEALPixSHT:
             almE1, almB1 = self.map2alm_spin(Q1, U1, spin=spin, nest=nest)
 
             if map2 is not None:
-                m2   = self._to_real(map2) if not torch.is_tensor(map2) else map2.to(self.device)
-                Q2   = m2[..., 0, :]
-                U2   = m2[..., 1, :]
+                m2 = self._to_real(map2) if not torch.is_tensor(map2) else map2.to(self.device)
+                Q2 = m2[..., 0, :]
+                U2 = m2[..., 1, :]
                 almE2, almB2 = self.map2alm_spin(Q2, U2, spin=spin, nest=nest)
             else:
                 almE2, almB2 = almE1, almB1
 
             leading = almE1.shape[:-1]
-            B       = max(1, int(np.prod(leading)))
+            B = max(1, int(np.prod(leading)))
             E1 = almE1.reshape(B, self.n_alm)
             B1 = almB1.reshape(B, self.n_alm)
             E2 = almE2.reshape(B, self.n_alm)
@@ -1068,10 +1064,10 @@ class HEALPixSHT:
             clEB = torch.zeros_like(clEE)
 
             for m in range(lmax + 1):
-                sl       = self._alm_slice(m)
-                w        = 1.0 if m == 0 else 2.0
-                l_idx    = torch.arange(m, lmax + 1, device=self.device)
-                two_lp1  = (2.0 * l_idx.float() + 1.0)
+                sl = self._alm_slice(m)
+                w = 1.0 if m == 0 else 2.0
+                l_idx = torch.arange(m, lmax + 1, device=self.device)
+                two_lp1 = 2.0 * l_idx.float() + 1.0
 
                 pEE = (E1[:, sl] * E2[:, sl].conj()).real
                 pBB = (B1[:, sl] * B2[:, sl].conj()).real
@@ -1186,7 +1182,7 @@ class HEALPixSHT:
         """
         almE, almB = self.map2alm_spin(-v, u, spin=1, nest=nest)
         fac = -self._ell_factor() / float(radius)
-        div  = self.alm2map(almE * fac, nest=nest)
+        div = self.alm2map(almE * fac, nest=nest)
         curl = self.alm2map(almB * fac, nest=nest)
         return div, curl
 

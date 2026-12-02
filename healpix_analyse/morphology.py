@@ -264,7 +264,6 @@ def binary_erosion(
     return cells[keep]
 
 
-
 def _validate_inputs(
     cells: np.ndarray,
     radius: float,
@@ -282,9 +281,7 @@ def _validate_inputs(
         raise ValueError("'radius' must be greater than or equal to zero.")
 
     if not 0 <= refinement_level <= 29:
-        raise ValueError(
-            "'refinement_level' must be between 0 and 29."
-        )
+        raise ValueError("'refinement_level' must be between 0 and 29.")
 
     cells = np.unique(cells)
 
@@ -299,8 +296,6 @@ def _validate_inputs(
     domain = np.unique(domain)
 
     if not np.all(np.isin(cells, domain)):
-        raise ValueError(
-            "All active 'cells' must belong to 'domain'."
-        )
+        raise ValueError("All active 'cells' must belong to 'domain'.")
 
     return cells, domain

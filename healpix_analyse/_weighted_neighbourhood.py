@@ -59,41 +59,27 @@ def _validate_cell_ids(
     cell_ids: np.ndarray,
 ) -> np.ndarray:
     """Validate signal-cell IDs used for neighbour lookup."""
-    raw = np.asarray(
-        cell_ids
-    )
+    raw = np.asarray(cell_ids)
 
     if raw.ndim != 1:
-        raise ValueError(
-            "'cell_ids' must be a one-dimensional array."
-        )
+        raise ValueError("'cell_ids' must be a one-dimensional array.")
 
     if raw.dtype == np.bool_ or not np.issubdtype(
         raw.dtype,
         np.integer,
     ):
-        raise TypeError(
-            "'cell_ids' must contain integer HEALPix cell IDs."
-        )
+        raise TypeError("'cell_ids' must contain integer HEALPix cell IDs.")
 
-    if np.any(
-        raw < 0
-    ):
-        raise ValueError(
-            "'cell_ids' must contain non-negative HEALPix cell IDs."
-        )
+    if np.any(raw < 0):
+        raise ValueError("'cell_ids' must contain non-negative HEALPix cell IDs.")
 
     cells = raw.astype(
         np.uint64,
         copy=False,
     )
 
-    if np.unique(
-        cells
-    ).size != cells.size:
-        raise ValueError(
-            "'cell_ids' must not contain duplicate HEALPix cell IDs."
-        )
+    if np.unique(cells).size != cells.size:
+        raise ValueError("'cell_ids' must not contain duplicate HEALPix cell IDs.")
 
     return cells
 
@@ -104,36 +90,24 @@ def _validate_neighbour_arrays(
     weights: np.ndarray,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Validate padded neighbourhood IDs, masks, and supplied weights."""
-    neighbours = np.asarray(
-        neighbour_ids
-    )
+    neighbours = np.asarray(neighbour_ids)
 
     if neighbours.ndim != 2:
-        raise ValueError(
-            "'neighbour_ids' must be a two-dimensional padded array."
-        )
+        raise ValueError("'neighbour_ids' must be a two-dimensional padded array.")
 
     if neighbours.dtype == np.bool_ or not np.issubdtype(
         neighbours.dtype,
         np.integer,
     ):
-        raise TypeError(
-            "'neighbour_ids' must contain integer HEALPix cell IDs "
-            "or -1 padding."
-        )
+        raise TypeError("'neighbour_ids' must contain integer HEALPix cell IDs " "or -1 padding.")
 
     neighbours = neighbours.astype(
         np.int64,
         copy=False,
     )
 
-    if np.any(
-        neighbours < -1
-    ):
-        raise ValueError(
-            "'neighbour_ids' may contain only valid cell IDs "
-            "or -1 padding."
-        )
+    if np.any(neighbours < -1):
+        raise ValueError("'neighbour_ids' may contain only valid cell IDs " "or -1 padding.")
 
     mask = np.asarray(
         valid_mask,
@@ -141,20 +115,12 @@ def _validate_neighbour_arrays(
     )
 
     if mask.shape != neighbours.shape:
-        raise ValueError(
-            "'valid_mask' must have the same shape as 'neighbour_ids'."
-        )
+        raise ValueError("'valid_mask' must have the same shape as 'neighbour_ids'.")
 
-    if np.any(
-        mask & (neighbours < 0)
-    ):
-        raise ValueError(
-            "'valid_mask' marks padded neighbour positions as valid."
-        )
+    if np.any(mask & (neighbours < 0)):
+        raise ValueError("'valid_mask' marks padded neighbour positions as valid.")
 
-    supplied_weights = np.asarray(
-        weights
-    )
+    supplied_weights = np.asarray(weights)
 
     if supplied_weights.ndim == 0:
         supplied_weights = np.full(
@@ -173,20 +139,11 @@ def _validate_neighbour_arrays(
             )
         except ValueError as exc:
             raise ValueError(
-                "'weights' must be scalar or broadcastable to the "
-                "shape of 'neighbour_ids'."
+                "'weights' must be scalar or broadcastable to the " "shape of 'neighbour_ids'."
             ) from exc
 
-    if np.any(
-        ~np.isfinite(
-            supplied_weights[
-                mask
-            ]
-        )
-    ):
-        raise ValueError(
-            "'weights' must be finite at valid neighbour positions."
-        )
+    if np.any(~np.isfinite(supplied_weights[mask])):
+        raise ValueError("'weights' must be finite at valid neighbour positions.")
 
     # Padding positions never participate. Their numerical weight is made
     # explicitly zero so downstream code cannot accidentally use them.
@@ -212,19 +169,14 @@ def _validate_values(
         values,
         (np.ndarray, torch.Tensor),
     ):
-        raise TypeError(
-            "'values' must be a NumPy array or PyTorch tensor."
-        )
+        raise TypeError("'values' must be a NumPy array or PyTorch tensor.")
 
     if values.ndim < 1:
-        raise ValueError(
-            "'values' must have at least one dimension."
-        )
+        raise ValueError("'values' must have at least one dimension.")
 
     if values.shape[-1] != number_of_cells:
         raise ValueError(
-            "The last dimension of 'values' must match the number "
-            "of entries in 'cell_ids'."
+            "The last dimension of 'values' must match the number " "of entries in 'cell_ids'."
         )
 
 
@@ -263,13 +215,9 @@ def neighbour_positions(
     Every valid neighbour must occur in ``cell_ids``. Neighbourhood/domain
     construction is responsible for enforcing this before aggregation.
     """
-    cells = _validate_cell_ids(
-        cell_ids
-    )
+    cells = _validate_cell_ids(cell_ids)
 
-    neighbours = np.asarray(
-        neighbour_ids
-    )
+    neighbours = np.asarray(neighbour_ids)
 
     mask = np.asarray(
         valid_mask,
@@ -277,14 +225,10 @@ def neighbour_positions(
     )
 
     if neighbours.ndim != 2:
-        raise ValueError(
-            "'neighbour_ids' must be a two-dimensional padded array."
-        )
+        raise ValueError("'neighbour_ids' must be a two-dimensional padded array.")
 
     if mask.shape != neighbours.shape:
-        raise ValueError(
-            "'valid_mask' must have the same shape as 'neighbour_ids'."
-        )
+        raise ValueError("'valid_mask' must have the same shape as 'neighbour_ids'.")
 
     positions = np.full(
         neighbours.shape,
@@ -292,22 +236,14 @@ def neighbour_positions(
         dtype=np.int64,
     )
 
-    if not np.any(
-        mask
-    ):
+    if not np.any(mask):
         return positions
 
-    sorter = np.argsort(
-        cells
-    )
+    sorter = np.argsort(cells)
 
-    sorted_ids = cells[
-        sorter
-    ]
+    sorted_ids = cells[sorter]
 
-    valid_neighbours = neighbours[
-        mask
-    ].astype(
+    valid_neighbours = neighbours[mask].astype(
         np.uint64,
         copy=False,
     )
@@ -317,31 +253,18 @@ def neighbour_positions(
         valid_neighbours,
     )
 
-    if np.any(
-        sorted_positions
-        >= sorted_ids.size
-    ):
-        raise ValueError(
-            "A valid neighbour cell is absent from 'cell_ids'."
-        )
+    if np.any(sorted_positions >= sorted_ids.size):
+        raise ValueError("A valid neighbour cell is absent from 'cell_ids'.")
 
-    matched = sorted_ids[
-        sorted_positions
-    ]
+    matched = sorted_ids[sorted_positions]
 
     if not np.array_equal(
         matched,
         valid_neighbours,
     ):
-        raise ValueError(
-            "A valid neighbour cell is absent from 'cell_ids'."
-        )
+        raise ValueError("A valid neighbour cell is absent from 'cell_ids'.")
 
-    positions[
-        mask
-    ] = sorter[
-        sorted_positions
-    ]
+    positions[mask] = sorter[sorted_positions]
 
     return positions
 
@@ -411,9 +334,7 @@ def compact_weighted_neighbourhood_reduce(
             positions.shape,
         ).astype(np.float64, copy=False)
     except ValueError as exc:
-        raise ValueError(
-            "'weights' must be scalar or match the neighbour vector."
-        ) from exc
+        raise ValueError("'weights' must be scalar or match the neighbour vector.") from exc
     if not np.all(np.isfinite(supplied_weights)):
         raise ValueError("'weights' must be finite.")
     if not isinstance(normalize, (bool, np.bool_)):
@@ -509,10 +430,7 @@ def _torch_output_dtype(
     values: torch.Tensor,
 ) -> torch.dtype:
     """Return a suitable numeric output dtype for weighted filtering."""
-    if (
-        values.is_floating_point()
-        or values.is_complex()
-    ):
+    if values.is_floating_point() or values.is_complex():
         return values.dtype
 
     return torch.get_default_dtype()
@@ -570,11 +488,7 @@ def _numpy_weighted_neighbourhood(
         dtype=output_dtype,
     )
 
-    prefix = (
-        1,
-    ) * (
-        values.ndim - 1
-    )
+    prefix = (1,) * (values.ndim - 1)
 
     geometry_valid = valid_mask.reshape(
         *prefix,
@@ -591,12 +505,7 @@ def _numpy_weighted_neighbourhood(
 
     # Invalid/padded positions and NaN signal samples are both treated as
     # unavailable contributions.
-    sample_valid = (
-        geometry_valid
-        & ~np.isnan(
-            gathered
-        )
-    )
+    sample_valid = geometry_valid & ~np.isnan(gathered)
 
     effective_weights = np.where(
         sample_valid,
@@ -611,8 +520,7 @@ def _numpy_weighted_neighbourhood(
     )
 
     numerator = np.sum(
-        effective_weights
-        * safe_values,
+        effective_weights * safe_values,
         axis=-1,
     )
 
@@ -656,13 +564,9 @@ def _torch_weighted_neighbourhood(
 
     Gradients are preserved with respect to ``values``.
     """
-    dtype = _torch_output_dtype(
-        values
-    )
+    dtype = _torch_output_dtype(values)
 
-    signal = values.to(
-        dtype=dtype
-    )
+    signal = values.to(dtype=dtype)
 
     output_shape = (
         *signal.shape[:-1],
@@ -718,11 +622,7 @@ def _torch_weighted_neighbourhood(
         *position_tensor.shape,
     )
 
-    prefix = (
-        1,
-    ) * (
-        signal.ndim - 1
-    )
+    prefix = (1,) * (signal.ndim - 1)
 
     geometry_valid = valid_tensor.reshape(
         *prefix,
@@ -739,22 +639,9 @@ def _torch_weighted_neighbourhood(
     )
 
     if signal.is_complex():
-        sample_valid = (
-            geometry_valid
-            & ~torch.isnan(
-                gathered.real
-            )
-            & ~torch.isnan(
-                gathered.imag
-            )
-        )
+        sample_valid = geometry_valid & ~torch.isnan(gathered.real) & ~torch.isnan(gathered.imag)
     else:
-        sample_valid = (
-            geometry_valid
-            & ~torch.isnan(
-                gathered
-            )
-        )
+        sample_valid = geometry_valid & ~torch.isnan(gathered)
 
     zero = torch.zeros(
         (),
@@ -775,8 +662,7 @@ def _torch_weighted_neighbourhood(
     )
 
     numerator = torch.sum(
-        effective_weights
-        * safe_values,
+        effective_weights * safe_values,
         dim=-1,
     )
 
@@ -795,15 +681,10 @@ def _torch_weighted_neighbourhood(
     safe_denominator = torch.where(
         nonzero,
         denominator,
-        torch.ones_like(
-            denominator
-        ),
+        torch.ones_like(denominator),
     )
 
-    result = (
-        numerator
-        / safe_denominator
-    )
+    result = numerator / safe_denominator
 
     return torch.where(
         nonzero,
@@ -945,9 +826,7 @@ def weighted_neighbourhood_reduce(
     This separation allows the same aggregation implementation to be shared
     by several scientifically different spatial operators.
     """
-    cells = _validate_cell_ids(
-        cell_ids
-    )
+    cells = _validate_cell_ids(cell_ids)
 
     _validate_values(
         values,
@@ -958,9 +837,7 @@ def weighted_neighbourhood_reduce(
         normalize,
         (bool, np.bool_),
     ):
-        raise TypeError(
-            "'normalize' must be a boolean."
-        )
+        raise TypeError("'normalize' must be a boolean.")
 
     (
         neighbours,

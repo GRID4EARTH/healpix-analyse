@@ -71,9 +71,7 @@ _CHUNK_PAIRS = 200_000
 _VERTEX_SLOTS = np.array([1, 3, 5, 7])
 
 
-def domain_neighbour_table(
-    domain: np.ndarray, refinement_level: int
-) -> np.ndarray:
+def domain_neighbour_table(domain: np.ndarray, refinement_level: int) -> np.ndarray:
     """Return, per domain cell, the domain positions of its 8 neighbours.
 
     Neighbours that do not exist or are not in the domain are ``-1``.  The
@@ -83,20 +81,14 @@ def domain_neighbour_table(
     order = np.argsort(domain)
     sorted_domain = domain[order]
     probe = np.where(global_ids < 0, 0, global_ids).astype(np.uint64)
-    position = np.minimum(
-        np.searchsorted(sorted_domain, probe), domain.size - 1
-    )
+    position = np.minimum(np.searchsorted(sorted_domain, probe), domain.size - 1)
     found = (global_ids >= 0) & (sorted_domain[position] == probe)
     return np.where(found, order[position], -1).astype(np.int64)
 
 
-def edge_lengths(
-    domain: np.ndarray, table: np.ndarray, refinement_level: int
-) -> np.ndarray:
+def edge_lengths(domain: np.ndarray, table: np.ndarray, refinement_level: int) -> np.ndarray:
     """Geodesic centre-to-centre length of every edge of ``table``."""
-    lon, lat = nested.healpix_to_lonlat(
-        domain, refinement_level, ellipsoid="WGS84"
-    )
+    lon, lat = nested.healpix_to_lonlat(domain, refinement_level, ellipsoid="WGS84")
     lon = np.asarray(lon)
     lat = np.asarray(lat)
     valid = table >= 0
@@ -215,17 +207,13 @@ def barrier_pairs(
     ``radius`` of every cell, blocked ones included.
     """
     n_cells = geometry.center_ids.size
-    rows = np.repeat(
-        np.arange(n_cells, dtype=np.int64), np.diff(geometry.row_offsets)
-    )
+    rows = np.repeat(np.arange(n_cells, dtype=np.int64), np.diff(geometry.row_offsets))
     columns = geometry.neighbour_indices.astype(np.int64)
     straight = geometry.distance_m.copy()
     straight[rows == columns] = 0.0
 
     # Rows whose search disc holds a blocked cell need the path search.
-    near_blocked = (
-        np.bincount(rows, weights=blocked[columns], minlength=n_cells) > 0
-    )
+    near_blocked = np.bincount(rows, weights=blocked[columns], minlength=n_cells) > 0
     searched = near_blocked & ~blocked
     in_search = searched[rows]
     distance = straight.copy()

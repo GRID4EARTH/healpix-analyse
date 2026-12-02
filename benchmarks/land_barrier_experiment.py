@@ -101,7 +101,12 @@ def scene_metrics(ids, land_ids, u, v, source, far, label):
                 for s in STEPS
             }
         result[f"sigma{sigma}"] = entry
-        print(label, sigma, {k: {s: round(v2["far"], 5) for s, v2 in e.items()} for k, e in entry.items()}, flush=True)
+        print(
+            label,
+            sigma,
+            {k: {s: round(v2["far"], 5) for s, v2 in e.items()} for k, e in entry.items()},
+            flush=True,
+        )
     return result
 
 
@@ -271,7 +276,11 @@ def demo(path, sigmas=(0.7, 1.0, 2.0)):
         loss_lost = 1.0 - np.asarray(L.sum(axis=0)).ravel()
         loss_kept = 1.0 - np.asarray(K.sum(axis=0)).ravel()
         bands = {}
-        for label, low, high in (("0-1 cells", 0, 1.5), ("1-3 cells", 1.5, 3.5), ("3-6 cells", 3.5, 6.5)):
+        for label, low, high in (
+            ("0-1 cells", 0, 1.5),
+            ("1-3 cells", 1.5, 3.5),
+            ("3-6 cells", 3.5, 6.5),
+        ):
             sel = water & (distance > low) & (distance <= high)
             if sel.sum() == 0:
                 continue
@@ -305,7 +314,9 @@ if __name__ == "__main__":
         default="/Users/todaka/python/git/FISH/pangeo-fish/notebooks/test/A19124/emission_diff.zarr",
     )
     parser.add_argument("--skip-demo", action="store_true")
-    parser.add_argument("--only-demo", action="store_true", help="keep the stored synthetic results")
+    parser.add_argument(
+        "--only-demo", action="store_true", help="keep the stored synthetic results"
+    )
     parser.add_argument("--demo-sigmas", default="0.7,1,2")
     args = parser.parse_args()
     path = HERE / "land_barrier_experiment.json"

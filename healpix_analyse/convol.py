@@ -100,9 +100,9 @@ def _geometry_cache_key(
     kernel_sz: int,
     G: int,
     gauge_type: str,
-    ref_direction,        # np.ndarray or None
+    ref_direction,  # np.ndarray or None
     nest: bool,
-    cell_ids,             # np.ndarray or None
+    cell_ids,  # np.ndarray or None
     ellipsoid: str,
     geom_dtype: torch.dtype = torch.float32,
     stride: int = 1,
@@ -118,22 +118,25 @@ def _geometry_cache_key(
     less than serialising a list.  ``stride`` enters only when it is not 1,
     so that the keys of stride-1 layers are those of earlier versions.
     """
-    ids = None if cell_ids is None else np.ascontiguousarray(
-        np.asarray(cell_ids, dtype=np.int64).ravel(), dtype="<i8"
+    ids = (
+        None
+        if cell_ids is None
+        else np.ascontiguousarray(np.asarray(cell_ids, dtype=np.int64).ravel(), dtype="<i8")
     )
     state: dict = {
         "cache_format": _CACHE_FORMAT,
-        "nside":      nside,
-        "kernel_sz":  kernel_sz,
-        "G":          G,
+        "nside": nside,
+        "kernel_sz": kernel_sz,
+        "G": G,
         "gauge_type": gauge_type,
-        "nest":       nest,
-        "ellipsoid":  ellipsoid,
+        "nest": nest,
+        "ellipsoid": ellipsoid,
         "geom_dtype": str(geom_dtype).replace("torch.", ""),
         # round to 9 decimal places to avoid float noise from different
         # construction paths that produce the same effective direction
         "ref_direction": (
-            None if ref_direction is None
+            None
+            if ref_direction is None
             else np.round(np.asarray(ref_direction, dtype=np.float64), 9).tolist()
         ),
         "n_cells": None if ids is None else int(ids.size),
@@ -169,13 +172,12 @@ def _load_geometry_cache(
     try:
         data = torch.load(path, map_location="cpu", weights_only=True)
         return {
-            "tap_idx":    data["tap_idx"].to(device=device, dtype=torch.int32),  # [P, 4, G, K]
-            "tap_w":      data["tap_w"].to(device=device),                       # [P, 4, G, K]
-            "sort_order": data["sort_order"].to(device=device),                  # [K] long
-            "inv_order":  data["inv_order"].to(device=device),                   # [K] long
+            "tap_idx": data["tap_idx"].to(device=device, dtype=torch.int32),  # [P, 4, G, K]
+            "tap_w": data["tap_w"].to(device=device),  # [P, 4, G, K]
+            "sort_order": data["sort_order"].to(device=device),  # [K] long
+            "inv_order": data["inv_order"].to(device=device),  # [K] long
             # [G, K*P], the in-domain fraction of each stencil point
-            "support":    (data["support"].to(device=device)
-                           if "support" in data else None),
+            "support": (data["support"].to(device=device) if "support" in data else None),
         }
     except Exception:
         # Corrupt or outdated cache — ignore and recompute
@@ -185,26 +187,26 @@ def _load_geometry_cache(
 def _save_geometry_cache(
     cache_dir: Path,
     key: str,
-    tap_idx:    torch.Tensor,   # [P, 4, G, K] int32
-    tap_w:      torch.Tensor,   # [P, 4, G, K]
-    sort_order: torch.Tensor,   # [K]
-    inv_order:  torch.Tensor,   # [K]
-    support:    torch.Tensor | None = None,   # [G, K*P]
+    tap_idx: torch.Tensor,  # [P, 4, G, K] int32
+    tap_w: torch.Tensor,  # [P, 4, G, K]
+    sort_order: torch.Tensor,  # [K]
+    inv_order: torch.Tensor,  # [K]
+    support: torch.Tensor | None = None,  # [G, K*P]
 ) -> None:
     """Save geometry buffers to disk as CPU tensors (weights in their own dtype)."""
     try:
         cache_dir.mkdir(parents=True, exist_ok=True)
         tmp = _cache_path(cache_dir, key).with_suffix(".tmp")
         data = {
-            "tap_idx":    tap_idx.cpu().to(dtype=torch.int32),
-            "tap_w":      tap_w.cpu(),
+            "tap_idx": tap_idx.cpu().to(dtype=torch.int32),
+            "tap_w": tap_w.cpu(),
             "sort_order": sort_order.cpu(),
-            "inv_order":  inv_order.cpu(),
+            "inv_order": inv_order.cpu(),
         }
         if support is not None:
             data["support"] = support.cpu()
         torch.save(data, tmp)
-        tmp.replace(_cache_path(cache_dir, key))   # atomic rename
+        tmp.replace(_cache_path(cache_dir, key))  # atomic rename
     except Exception:
         # Non-fatal: cache write failure just means the next run recomputes
         pass
@@ -214,23 +216,25 @@ def _save_geometry_cache(
 # I/O helpers  (unchanged)
 # ===========================================================================
 
+
 def _prepare_input_conv(x, device, dtype):
     """Normalise input to [B, C, N]. Returns (tensor, is_numpy, was_1d, was_2d)."""
     is_numpy = isinstance(x, np.ndarray)
-    t = torch.as_tensor(x, dtype=dtype, device=device) if is_numpy \
+    t = (
+        torch.as_tensor(x, dtype=dtype, device=device)
+        if is_numpy
         else x.to(device=device, dtype=dtype)
+    )
 
-    was_1d = (t.ndim == 1)
-    was_2d = (t.ndim <= 2)
+    was_1d = t.ndim == 1
+    was_2d = t.ndim <= 2
 
     if t.ndim == 1:
         t = t.unsqueeze(0).unsqueeze(0)
     elif t.ndim == 2:
         t = t.unsqueeze(1)
     elif t.ndim != 3:
-        raise ValueError(
-            f"Input must have shape [N], [B, N] or [B, C, N]; got {tuple(t.shape)}"
-        )
+        raise ValueError(f"Input must have shape [N], [B, N] or [B, C, N]; got {tuple(t.shape)}")
     return t, is_numpy, was_1d, was_2d
 
 
@@ -249,8 +253,7 @@ def _mask_as_bcn(mask, t):
         m = m.view(1, 1, -1)
     elif m.dim() == 2:
         m = m.unsqueeze(1)
-    if (m.dim() != 3 or m.shape[-1] != N or m.shape[0] not in (1, B)
-            or m.shape[1] not in (1, C)):
+    if m.dim() != 3 or m.shape[-1] != N or m.shape[0] not in (1, B) or m.shape[1] not in (1, C):
         raise ValueError(
             f"mask must have shape [N], [B, N] or [B, C, N] with N={N}, B={B} "
             f"(or 1), C={C} (or 1); got {shape}."
@@ -273,6 +276,7 @@ def _restore_output_conv(t, is_numpy, was_1d):
 # ===========================================================================
 # Geometry helpers  (unchanged)
 # ===========================================================================
+
 
 def _build_rotation_matrices(th, ph, G, gauge_type, device, dtype, ref_direction=None):
     """
@@ -325,7 +329,7 @@ def _build_rotation_matrices(th, ph, G, gauge_type, device, dtype, ref_direction
     """
     th = np.asarray(th, dtype=np.float64).reshape(-1)
     ph = np.asarray(ph, dtype=np.float64).reshape(-1)
-    K  = th.shape[0]
+    K = th.shape[0]
 
     th_t = torch.as_tensor(th, device=device, dtype=dtype)
     ph_t = torch.as_tensor(ph, device=device, dtype=dtype)
@@ -333,80 +337,86 @@ def _build_rotation_matrices(th, ph, G, gauge_type, device, dtype, ref_direction
     cp, sp = torch.cos(ph_t), torch.sin(ph_t)
 
     R_base = torch.zeros(K, 3, 3, device=device, dtype=dtype)
-    R_base[:, 0, 0] =  cp * ct;  R_base[:, 0, 1] = -sp;  R_base[:, 0, 2] =  cp * st
-    R_base[:, 1, 0] =  sp * ct;  R_base[:, 1, 1] =  cp;  R_base[:, 1, 2] =  sp * st
-    R_base[:, 2, 0] = -st;       R_base[:, 2, 1] = 0.;   R_base[:, 2, 2] =  ct
+    R_base[:, 0, 0] = cp * ct
+    R_base[:, 0, 1] = -sp
+    R_base[:, 0, 2] = cp * st
+    R_base[:, 1, 0] = sp * ct
+    R_base[:, 1, 1] = cp
+    R_base[:, 1, 2] = sp * st
+    R_base[:, 2, 0] = -st
+    R_base[:, 2, 1] = 0.0
+    R_base[:, 2, 2] = ct
 
     n = R_base[:, :, 2]
     n = n / n.norm(dim=1, keepdim=True).clamp_min(1e-12)
 
     if gauge_type == "cosmo":
-        is_south   = th_t > math.pi / 2
-        alpha_base = torch.where(is_south,  ph_t, -ph_t)
-        sign_g     = torch.where(is_south,
-                                 -torch.ones_like(th_t),
-                                  torch.ones_like(th_t))
+        is_south = th_t > math.pi / 2
+        alpha_base = torch.where(is_south, ph_t, -ph_t)
+        sign_g = torch.where(is_south, -torch.ones_like(th_t), torch.ones_like(th_t))
 
     elif gauge_type in ("projected_ref", "two_ref"):
         # Local orthonormal tangent frame at each pixel
-        e_th  = torch.stack([ ct * cp,  ct * sp, -st],               dim=1)  # [K, 3]
-        e_ph  = torch.stack([-sp,        cp,      torch.zeros_like(st)], dim=1)  # [K, 3]
-        n_pix = torch.stack([ st * cp,  st * sp,  ct],               dim=1)  # [K, 3]
+        e_th = torch.stack([ct * cp, ct * sp, -st], dim=1)  # [K, 3]
+        e_ph = torch.stack([-sp, cp, torch.zeros_like(st)], dim=1)  # [K, 3]
+        n_pix = torch.stack([st * cp, st * sp, ct], dim=1)  # [K, 3]
 
         def _tangent_complex(r_vec):
             """Project unit vector r onto the tangent plane → (r_eth, r_eph)."""
-            r  = torch.as_tensor(r_vec, device=device, dtype=dtype)
-            r  = r / r.norm().clamp_min(1e-12)
-            r_dot_n  = (r[None, :] * n_pix).sum(dim=1, keepdim=True)   # [K, 1]
-            r_proj   = r[None, :] - r_dot_n * n_pix                     # [K, 3]
-            r_eth    = (r_proj * e_th).sum(dim=1)                        # [K]
-            r_eph    = (r_proj * e_ph).sum(dim=1)                        # [K]
-            return r_eth, r_eph                                           # Re(z), Im(z)
+            r = torch.as_tensor(r_vec, device=device, dtype=dtype)
+            r = r / r.norm().clamp_min(1e-12)
+            r_dot_n = (r[None, :] * n_pix).sum(dim=1, keepdim=True)  # [K, 1]
+            r_proj = r[None, :] - r_dot_n * n_pix  # [K, 3]
+            r_eth = (r_proj * e_th).sum(dim=1)  # [K]
+            r_eph = (r_proj * e_ph).sum(dim=1)  # [K]
+            return r_eth, r_eph  # Re(z), Im(z)
 
         if gauge_type == "projected_ref":
             # Single reference vector → singularities at {+r, −r}
             if ref_direction is None:
                 ref_direction = [1.0, 0.0, 0.0]
-            eth, eph   = _tangent_complex(ref_direction)
+            eth, eph = _tangent_complex(ref_direction)
             alpha_base = torch.atan2(eph, eth)
 
         else:  # "two_ref"
             # Two reference vectors → singularities at {+r1,−r1,+r2,−r2}
             # alpha = arg(z1 · z2)  via complex product, never wraps
-            eth1, eph1 = _tangent_complex(ref_direction[0])   # Re(z1), Im(z1)
-            eth2, eph2 = _tangent_complex(ref_direction[1])   # Re(z2), Im(z2)
-            re_prod    = eth1 * eth2 - eph1 * eph2            # Re(z1·z2)
-            im_prod    = eth1 * eph2 + eph1 * eth2            # Im(z1·z2)
+            eth1, eph1 = _tangent_complex(ref_direction[0])  # Re(z1), Im(z1)
+            eth2, eph2 = _tangent_complex(ref_direction[1])  # Re(z2), Im(z2)
+            re_prod = eth1 * eth2 - eph1 * eph2  # Re(z1·z2)
+            im_prod = eth1 * eph2 + eph1 * eth2  # Im(z1·z2)
             alpha_base = torch.atan2(im_prod, re_prod)
 
         sign_g = torch.ones_like(th_t)
 
     else:  # "phi"
         alpha_base = torch.zeros_like(th_t)
-        sign_g     = torch.ones_like(th_t)
+        sign_g = torch.ones_like(th_t)
 
     g_shifts = torch.arange(G, device=device, dtype=dtype) * (math.pi / G)
-    alpha_g  = alpha_base[:, None] + sign_g[:, None] * g_shifts[None, :]
-    ca = torch.cos(alpha_g);  sa = torch.sin(alpha_g)
+    alpha_g = alpha_base[:, None] + sign_g[:, None] * g_shifts[None, :]
+    ca = torch.cos(alpha_g)
+    sa = torch.sin(alpha_g)
 
-    n_g  = n[:, None, :].expand(K, G, 3)
+    n_g = n[:, None, :].expand(K, G, 3)
     nxg, nyg, nzg = n_g[..., 0], n_g[..., 1], n_g[..., 2]
 
     K_skew = torch.zeros(K, G, 3, 3, device=device, dtype=dtype)
-    K_skew[..., 0, 1] = -nzg;  K_skew[..., 0, 2] =  nyg
-    K_skew[..., 1, 0] =  nzg;  K_skew[..., 1, 2] = -nxg
-    K_skew[..., 2, 0] = -nyg;  K_skew[..., 2, 1] =  nxg
+    K_skew[..., 0, 1] = -nzg
+    K_skew[..., 0, 2] = nyg
+    K_skew[..., 1, 0] = nzg
+    K_skew[..., 1, 2] = -nxg
+    K_skew[..., 2, 0] = -nyg
+    K_skew[..., 2, 1] = nxg
 
-    outer  = n_g.unsqueeze(-1) * n_g.unsqueeze(-2)
-    I      = torch.eye(3, device=device, dtype=dtype).view(1, 1, 3, 3)
+    outer = n_g.unsqueeze(-1) * n_g.unsqueeze(-2)
+    I = torch.eye(3, device=device, dtype=dtype).view(1, 1, 3, 3)
     R_gauge = (
-        I      * ca.view(K, G, 1, 1)
-        + K_skew * sa.view(K, G, 1, 1)
-        + outer  * (1.0 - ca).view(K, G, 1, 1)
+        I * ca.view(K, G, 1, 1) + K_skew * sa.view(K, G, 1, 1) + outer * (1.0 - ca).view(K, G, 1, 1)
     )
 
     R_tot = torch.matmul(R_gauge, R_base[:, None, :, :].expand(K, G, 3, 3))
-    return R_tot   # [K, G, 3, 3]
+    return R_tot  # [K, G, 3, 3]
 
 
 def _local_kernel_grid(kernel_sz, nside):
@@ -416,10 +426,10 @@ def _local_kernel_grid(kernel_sz, nside):
     """
     grid = np.arange(kernel_sz) - kernel_sz // 2
     xx, yy = np.meshgrid(grid, grid)
-    alpha_pix = np.sqrt(4 * np.pi / (12 * nside ** 2))
+    alpha_pix = np.sqrt(4 * np.pi / (12 * nside**2))
 
-    dtheta = np.sqrt(xx ** 2 + yy ** 2).ravel() * alpha_pix
-    dphi   = np.arctan2(yy, xx).ravel()
+    dtheta = np.sqrt(xx**2 + yy**2).ravel() * alpha_pix
+    dphi = np.arctan2(yy, xx).ravel()
 
     x = np.sin(dtheta) * np.cos(dphi)
     y = np.sin(dtheta) * np.sin(dphi)
@@ -443,9 +453,9 @@ def _stretch_to_ellipsoid(rot, th, ph, k, G, P):
     th_t = torch.as_tensor(th, dtype=v.dtype, device=v.device)[:, None]
     ph_t = torch.as_tensor(ph, dtype=v.dtype, device=v.device)[:, None]
     ct, st, cp, sp = th_t.cos(), th_t.sin(), ph_t.cos(), ph_t.sin()
-    n = torch.stack([st * cp, st * sp, ct], -1)                    # [M, 1, 3]
-    e_s = torch.stack([ct * cp, ct * sp, -st], -1)                 # south
-    e_e = torch.stack([-sp, cp, torch.zeros_like(st)], -1)         # east
+    n = torch.stack([st * cp, st * sp, ct], -1)  # [M, 1, 3]
+    e_s = torch.stack([ct * cp, ct * sp, -st], -1)  # south
+    e_e = torch.stack([-sp, cp, torch.zeros_like(st)], -1)  # east
     t_s = (v * e_s).sum(-1)
     t_e = (v * e_e).sum(-1)
     up = (v * n).sum(-1)
@@ -457,14 +467,16 @@ def _stretch_to_ellipsoid(rot, th, ph, k, G, P):
     o_s, o_e = t_s * scale * kk, t_e * scale / kk
     r = torch.hypot(o_s, o_e)
     sinc = torch.where(r > 0, r.sin() / torch.where(r > 0, r, one), one)
-    v.copy_(r.cos()[..., None] * n
-            + sinc[..., None] * (o_s[..., None] * e_s + o_e[..., None] * e_e))
+    v.copy_(
+        r.cos()[..., None] * n + sinc[..., None] * (o_s[..., None] * e_s + o_e[..., None] * e_e)
+    )
     return rot
 
 
 # ===========================================================================
 # Helper 1 — _get_interp_weights  (unchanged)
 # ===========================================================================
+
 
 def _get_interp_weights(nside, vecs, nest, device, dtype):
     """
@@ -479,9 +491,9 @@ def _get_interp_weights(nside, vecs, nest, device, dtype):
     idx_t : LongTensor [4, M]
     w_t   : Tensor     [4, M]
     """
-    vn    = vecs / vecs.norm(dim=1, keepdim=True).clamp_min(1e-12)
-    theta = torch.acos(vn[:, 2].clamp(-1., 1.))
-    phi   = torch.atan2(vn[:, 1], vn[:, 0]) % (2.0 * math.pi)
+    vn = vecs / vecs.norm(dim=1, keepdim=True).clamp_min(1e-12)
+    theta = torch.acos(vn[:, 2].clamp(-1.0, 1.0))
+    phi = torch.atan2(vn[:, 1], vn[:, 0]) % (2.0 * math.pi)
 
     lon_np = np.rad2deg(phi.detach().cpu().numpy())
     lat_np = 90.0 - np.rad2deg(theta.detach().cpu().numpy())
@@ -499,14 +511,15 @@ def _get_interp_weights(nside, vecs, nest, device, dtype):
 # Helper 2 — _bind_support_batched  (unchanged)
 # ===========================================================================
 
+
 def _bind_support_batched(
-    idx_t:       torch.Tensor,   # [G, 4, K*P]
-    w_t:         torch.Tensor,   # [G, 4, K*P]
-    ids_sorted:  torch.Tensor,   # [N_in] sorted pixel ids
-    kernel_sz:   int,
-    K:           int,
-    P:           int,
-    device:      torch.device,
+    idx_t: torch.Tensor,  # [G, 4, K*P]
+    w_t: torch.Tensor,  # [G, 4, K*P]
+    ids_sorted: torch.Tensor,  # [N_in] sorted pixel ids
+    kernel_sz: int,
+    K: int,
+    P: int,
+    device: torch.device,
     return_support: bool = False,
 ):
     """
@@ -538,17 +551,15 @@ def _bind_support_batched(
     cmp_vals = torch.full_like(idx_t, -1)
     cmp_vals[in_range] = ids_sorted[pos[in_range]]
     # neighbours inside the domain with a weight that counts
-    present  = _significant(w_t, cmp_vals == idx_t, dim=1)   # [G, 4, M]
-    support  = (w_t * present).sum(dim=1) if return_support else None
+    present = _significant(w_t, cmp_vals == idx_t, dim=1)  # [G, 4, M]
+    support = (w_t * present).sum(dim=1) if return_support else None
 
-    p_ref  = (kernel_sz // 2) * (kernel_sz + 1)
-    empty  = ~present.any(dim=1)          # [G, M]
+    p_ref = (kernel_sz // 2) * (kernel_sz + 1)
+    empty = ~present.any(dim=1)  # [G, M]
 
     if empty.any():
-        k_id     = torch.div(
-            torch.arange(M, device=device), P, rounding_mode="floor"
-        )
-        ref_cols = (k_id * P + p_ref)
+        k_id = torch.div(torch.arange(M, device=device), P, rounding_mode="floor")
+        ref_cols = k_id * P + p_ref
 
         for g in range(G):
             empty_g = empty[g]
@@ -557,33 +568,30 @@ def _bind_support_batched(
 
             ref_g = ref_cols[empty_g]
             idx_t[g, :, empty_g] = idx_t[g, :, ref_g]
-            w_t  [g, :, empty_g] = w_t  [g, :, ref_g]
+            w_t[g, :, empty_g] = w_t[g, :, ref_g]
 
-            idx_e  = idx_t[g, :, empty_g].reshape(-1)
-            pos_e  = torch.searchsorted(ids_sorted, idx_e)
+            idx_e = idx_t[g, :, empty_g].reshape(-1)
+            pos_e = torch.searchsorted(ids_sorted, idx_e)
             valid_e = pos_e < N_sorted
             pos_e_c = pos_e.clamp(0, max(N_sorted - 1, 0))
-            pres_e  = valid_e & (ids_sorted[pos_e_c] == idx_e)
-            present[g, :, empty_g] = _significant(
-                w_t[g, :, empty_g], pres_e.view(4, -1), dim=0)
-            pos    [g, :, empty_g] = pos_e_c.view(4, -1)
+            pres_e = valid_e & (ids_sorted[pos_e_c] == idx_e)
+            present[g, :, empty_g] = _significant(w_t[g, :, empty_g], pres_e.view(4, -1), dim=0)
+            pos[g, :, empty_g] = pos_e_c.view(4, -1)
 
-    w      = w_t * present
+    w = w_t * present
     colsum = w.sum(dim=1, keepdim=True)
     zero_c = colsum == 0
 
     if zero_c.any():
         zero_mask = zero_c.squeeze(1)
-        w[:, 0, :] = torch.where(
-            zero_mask, present[:, 0, :].to(w.dtype), w[:, 0, :]
-        )
+        w[:, 0, :] = torch.where(zero_mask, present[:, 0, :].to(w.dtype), w[:, 0, :])
         colsum = w.sum(dim=1, keepdim=True)
 
-    w_norm   = w / colsum.clamp_min(1e-12)
+    w_norm = w / colsum.clamp_min(1e-12)
     pos_safe = torch.where(present, pos, torch.zeros_like(pos))
     if return_support:
-        return pos_safe, w_norm, support               # [G,4,K*P] x2, [G,K*P]
-    return pos_safe, w_norm                             # [G, 4, K*P] each
+        return pos_safe, w_norm, support  # [G,4,K*P] x2, [G,K*P]
+    return pos_safe, w_norm  # [G, 4, K*P] each
 
 
 def _stencil_major(t: torch.Tensor) -> torch.Tensor:
@@ -594,6 +602,7 @@ def _stencil_major(t: torch.Tensor) -> torch.Tensor:
 # ===========================================================================
 # HealPixConv
 # ===========================================================================
+
 
 class HealPixConv(nn.Module):
     """
@@ -895,35 +904,33 @@ class HealPixConv(nn.Module):
             raise ValueError(f"backend must be one of {BACKENDS}, got {backend!r}.")
         self.backend = backend
         self.deterministic = bool(deterministic)
-        self._tmap = None   # transposed stencil maps, built on demand
+        self._tmap = None  # transposed stencil maps, built on demand
         self._gmap = None
 
         if device is None:
             device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.device = torch.device(device)
-        self.dtype  = dtype
+        self.dtype = dtype
         self.ellipsoid = canonicalize_ellipsoid(ellipsoid)
 
         if isinstance(level, bool) or int(level) != level or int(level) < 0:
             raise ValueError("level must be an integer >= 0.")
         if self.stride == 2 and int(level) < 1:
             raise ValueError("stride=2 needs level >= 1.")
-        self.level        = int(level)
-        self.level_out    = self.level - (self.stride - 1)
-        self.nside        = 2 ** self.level
-        self.in_channels  = int(in_channels)
+        self.level = int(level)
+        self.level_out = self.level - (self.stride - 1)
+        self.nside = 2**self.level
+        self.in_channels = int(in_channels)
         self.out_channels = int(out_channels)
-        self.kernel_sz    = int(kernel_sz)
-        self.G            = int(max(1, n_gauges))
-        self.P            = self.kernel_sz * self.kernel_sz
-        self.nest         = bool(nest)
+        self.kernel_sz = int(kernel_sz)
+        self.G = int(max(1, n_gauges))
+        self.P = self.kernel_sz * self.kernel_sz
+        self.nest = bool(nest)
 
         if self.kernel_sz < 1 or self.kernel_sz % 2 == 0:
             raise ValueError("kernel_sz must be a positive odd integer.")
         if gauge_type not in ("phi", "cosmo", "projected_ref", "two_ref"):
-            raise ValueError(
-                "gauge_type must be 'phi', 'cosmo', 'projected_ref', or 'two_ref'."
-            )
+            raise ValueError("gauge_type must be 'phi', 'cosmo', 'projected_ref', or 'two_ref'.")
         self.gauge_type = gauge_type
 
         # ------------------------------------------------------------------
@@ -934,11 +941,14 @@ class HealPixConv(nn.Module):
                 lon_s_deg, lat_s_deg = float(singularity_lonlat[0]), float(singularity_lonlat[1])
                 lon_s = np.radians(lon_s_deg)
                 lat_s = np.radians(lat_s_deg)
-                rd = np.array([
-                    np.cos(lat_s) * np.cos(lon_s),
-                    np.cos(lat_s) * np.sin(lon_s),
-                    np.sin(lat_s),
-                ], dtype=np.float64)
+                rd = np.array(
+                    [
+                        np.cos(lat_s) * np.cos(lon_s),
+                        np.cos(lat_s) * np.sin(lon_s),
+                        np.sin(lat_s),
+                    ],
+                    dtype=np.float64,
+                )
                 self.ref_direction = rd / np.linalg.norm(rd)
                 self.singularity_1 = (lon_s_deg % 360.0, lat_s_deg)
                 self.singularity_2 = ((lon_s_deg + 180.0) % 360.0, -lat_s_deg)
@@ -953,11 +963,14 @@ class HealPixConv(nn.Module):
 
                 def _lonlat_to_vec(lon_deg, lat_deg):
                     lon_r, lat_r = np.radians(lon_deg), np.radians(lat_deg)
-                    v = np.array([
-                        np.cos(lat_r) * np.cos(lon_r),
-                        np.cos(lat_r) * np.sin(lon_r),
-                        np.sin(lat_r),
-                    ], dtype=np.float64)
+                    v = np.array(
+                        [
+                            np.cos(lat_r) * np.cos(lon_r),
+                            np.cos(lat_r) * np.sin(lon_r),
+                            np.sin(lat_r),
+                        ],
+                        dtype=np.float64,
+                    )
                     return v / np.linalg.norm(v)
 
                 def _vec_to_lonlat(v):
@@ -969,9 +982,9 @@ class HealPixConv(nn.Module):
                 r2 = _lonlat_to_vec(*singularity_lonlat[1])
                 self.ref_direction = np.stack([r1, r2], axis=0)
 
-                self.singularity_1  = _vec_to_lonlat(r1)
+                self.singularity_1 = _vec_to_lonlat(r1)
                 self.singularity_1b = _vec_to_lonlat(-r1)
-                self.singularity_2  = _vec_to_lonlat(r2)
+                self.singularity_2 = _vec_to_lonlat(r2)
                 self.singularity_2b = _vec_to_lonlat(-r2)
 
             else:
@@ -991,13 +1004,15 @@ class HealPixConv(nn.Module):
                 rd[0] /= np.linalg.norm(rd[0])
                 rd[1] /= np.linalg.norm(rd[1])
                 self.ref_direction = rd
+
                 def _v2ll(v):
                     lat = np.degrees(np.arcsin(np.clip(v[2], -1.0, 1.0)))
                     lon = np.degrees(np.arctan2(v[1], v[0])) % 360.0
                     return lon, lat
-                self.singularity_1  = _v2ll(rd[0])
+
+                self.singularity_1 = _v2ll(rd[0])
                 self.singularity_1b = _v2ll(-rd[0])
-                self.singularity_2  = _v2ll(rd[1])
+                self.singularity_2 = _v2ll(rd[1])
                 self.singularity_2b = _v2ll(-rd[1])
             else:
                 rd = np.asarray(ref_direction, dtype=np.float64).ravel()
@@ -1009,16 +1024,14 @@ class HealPixConv(nn.Module):
                 self.singularity_2 = ((lon_s + 180.0) % 360.0, -lat_s)
         else:
             if gauge_type == "two_ref":
-                self.ref_direction = np.array(
-                    [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=np.float64
-                )
-                self.singularity_1  = (0.0,  0.0)
+                self.ref_direction = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=np.float64)
+                self.singularity_1 = (0.0, 0.0)
                 self.singularity_1b = (180.0, 0.0)
-                self.singularity_2  = (90.0,  0.0)
+                self.singularity_2 = (90.0, 0.0)
                 self.singularity_2b = (270.0, 0.0)
             else:
                 self.ref_direction = np.array([1.0, 0.0, 0.0], dtype=np.float64)
-                self.singularity_1 = (0.0,   0.0)
+                self.singularity_1 = (0.0, 0.0)
                 self.singularity_2 = (180.0, 0.0)
 
         # ---- pixel domain ----
@@ -1031,23 +1044,21 @@ class HealPixConv(nn.Module):
                 raise ValueError("cell_ids must contain unique identifiers.")
             npix = 12 * self.nside**2
             if np.any(ids_np < 0) or np.any(ids_np >= npix):
-                raise ValueError(
-                    f"cell_ids contain identifiers outside level={self.level}."
-                )
+                raise ValueError(f"cell_ids contain identifiers outside level={self.level}.")
         else:
-            ids_np = np.arange(12 * self.nside ** 2, dtype=np.int64)
-        self.K = len(ids_np)            # input cells
+            ids_np = np.arange(12 * self.nside**2, dtype=np.int64)
+        self.K = len(ids_np)  # input cells
         self._cell_ids_in = ids_np if self.partial else None
 
         # ---- stencil centres (output cells) ----
         if self.stride == 1:
             ids_out = ids_np
         elif self.partial:
-            ids_out = np.unique(ids_np // 4).astype(np.int64)   # as HealPixDown
+            ids_out = np.unique(ids_np // 4).astype(np.int64)  # as HealPixDown
         else:
-            ids_out = np.arange(12 * 4 ** self.level_out, dtype=np.int64)
+            ids_out = np.arange(12 * 4**self.level_out, dtype=np.int64)
         self._cell_ids_out = ids_out
-        self.K_out = len(ids_out)       # output cells (= K for stride 1)
+        self.K_out = len(ids_out)  # output cells (= K for stride 1)
 
         # ------------------------------------------------------------------
         # OPT 4 — Geometry cache
@@ -1061,42 +1072,39 @@ class HealPixConv(nn.Module):
         # Cache file = <cache_dir>/healpixconv_<key>.pt
         # Written atomically (tmp → rename) so a crash cannot corrupt the cache.
         # ------------------------------------------------------------------
-        _cache_dir_resolved = (
-            Path(cache_dir) if cache_dir is not None else None
-        )
+        _cache_dir_resolved = Path(cache_dir) if cache_dir is not None else None
         # missing="local_mean" switches rules on the valid fraction of each
         # stencil point, which a float32 build gets wrong just outside the
         # domain (acos near the poles): that geometry is built in float64
-        geom_dtype = (torch.float64 if self.missing == "local_mean"
-                      else _geometry_dtype(self.dtype))
+        geom_dtype = torch.float64 if self.missing == "local_mean" else _geometry_dtype(self.dtype)
         _cache_key = _geometry_cache_key(
-            nside      = self.nside,
-            kernel_sz  = self.kernel_sz,
-            G          = self.G,
-            gauge_type = self.gauge_type,
-            ref_direction = getattr(self, "ref_direction", None),
-            nest       = self.nest,
-            cell_ids   = cell_ids,
-            ellipsoid  = self.ellipsoid,
-            geom_dtype = geom_dtype,
-            stride     = self.stride,
+            nside=self.nside,
+            kernel_sz=self.kernel_sz,
+            G=self.G,
+            gauge_type=self.gauge_type,
+            ref_direction=getattr(self, "ref_direction", None),
+            nest=self.nest,
+            cell_ids=cell_ids,
+            ellipsoid=self.ellipsoid,
+            geom_dtype=geom_dtype,
+            stride=self.stride,
         )
         _cached = (
             _load_geometry_cache(_cache_dir_resolved, _cache_key, self.device)
-            if _cache_dir_resolved is not None else None
+            if _cache_dir_resolved is not None
+            else None
         )
 
-        if (_cached is not None and self.missing == "local_mean"
-                and _cached.get("support") is None):
-            _cached = None   # cache without the support: recompute once
+        if _cached is not None and self.missing == "local_mean" and _cached.get("support") is None:
+            _cached = None  # cache without the support: recompute once
 
         if _cached is not None:
             # ---- Fast path: restore buffers from disk ----
-            _support     = _cached["support"]
+            _support = _cached["support"]
             sort_order_t = _cached["sort_order"]
-            inv_order_t  = _cached["inv_order"]
-            tap_idx      = _cached["tap_idx"]
-            tap_w        = _cached["tap_w"]
+            inv_order_t = _cached["inv_order"]
+            tap_idx = _cached["tap_idx"]
+            tap_w = _cached["tap_w"]
 
         else:
             # ---- Slow path: full geometry computation ----
@@ -1110,39 +1118,36 @@ class HealPixConv(nn.Module):
             # to 0.13 degree).  The ellipsoid only sets the metric, through
             # the scale k of the authalic map.
             lon, lat = healpix_geo.nested.healpix_to_lonlat(
-                ids_out.tolist(), self.level_out, ellipsoid="sphere",
+                ids_out.tolist(),
+                self.level_out,
+                ellipsoid="sphere",
             )
             k_ell = None
             if self.ellipsoid != "sphere" and self.kernel_sz > 1:
                 _, lat_g = healpix_geo.nested.healpix_to_lonlat(
-                    ids_out.tolist(), self.level_out, ellipsoid=self.ellipsoid,
+                    ids_out.tolist(),
+                    self.level_out,
+                    ellipsoid=self.ellipsoid,
                 )
-                k_ell = authalic_scale(
-                    np.asarray(lat_g, dtype=np.float64), self.ellipsoid
-                )
+                k_ell = authalic_scale(np.asarray(lat_g, dtype=np.float64), self.ellipsoid)
             th = np.deg2rad(90.0 - np.asarray(lat, dtype=np.float64))
             ph = np.deg2rad(np.asarray(lon, dtype=np.float64))
             vec_t = torch.as_tensor(
                 _local_kernel_grid(self.kernel_sz, self.nside),
-                device=self.device, dtype=geom_dtype,
+                device=self.device,
+                dtype=geom_dtype,
             )  # [P, 3]
             K_out, G, P = self.K_out, self.G, self.P
 
             # Stage B: binding
-            ids_sorted   = np.sort(ids_np)
-            ids_sorted_t = torch.as_tensor(
-                ids_sorted, device=self.device, dtype=torch.long
-            )
+            ids_sorted = np.sort(ids_np)
+            ids_sorted_t = torch.as_tensor(ids_sorted, device=self.device, dtype=torch.long)
 
             sort_order = np.argsort(ids_np)
-            inv_order  = np.empty_like(sort_order)
+            inv_order = np.empty_like(sort_order)
             inv_order[sort_order] = np.arange(len(sort_order))
-            sort_order_t = torch.as_tensor(
-                sort_order, dtype=torch.long, device=self.device
-            )
-            inv_order_t = torch.as_tensor(
-                inv_order, dtype=torch.long, device=self.device
-            )
+            sort_order_t = torch.as_tensor(sort_order, dtype=torch.long, device=self.device)
+            inv_order_t = torch.as_tensor(inv_order, dtype=torch.long, device=self.device)
 
             # Stages A and B by chunks of output cells, written into the
             # final tap-major buffers: the float64 temporaries of the build
@@ -1161,15 +1166,18 @@ class HealPixConv(nn.Module):
                 kc = k1 - k0
                 # Stage A: rotation matrices + stencil projection
                 R_tot = _build_rotation_matrices(
-                    th[k0:k1], ph[k0:k1], G, self.gauge_type, self.device, geom_dtype,
+                    th[k0:k1],
+                    ph[k0:k1],
+                    G,
+                    self.gauge_type,
+                    self.device,
+                    geom_dtype,
                     ref_direction=self.ref_direction,
                 )  # [kc, G, 3, 3]
                 flat = torch.einsum("kgij,pj->kgpi", R_tot, vec_t).reshape(-1, 3)
                 del R_tot
                 if k_ell is not None:
-                    flat = _stretch_to_ellipsoid(
-                        flat, th[k0:k1], ph[k0:k1], k_ell[k0:k1], G, P
-                    )
+                    flat = _stretch_to_ellipsoid(flat, th[k0:k1], ph[k0:k1], k_ell[k0:k1], G, P)
                 idx_flat, w_flat = _get_interp_weights(
                     self.nside, flat, self.nest, self.device, geom_dtype
                 )  # [4, kc*G*P]
@@ -1179,7 +1187,13 @@ class HealPixConv(nn.Module):
                 del idx_flat, w_flat
                 # Stage B: binding (idx_c / w_c are fresh copies, modified in place)
                 pos_c, wn_c, sup_c = _bind_support_batched(
-                    idx_c, w_c, ids_sorted_t, self.kernel_sz, kc, P, self.device,
+                    idx_c,
+                    w_c,
+                    ids_sorted_t,
+                    self.kernel_sz,
+                    kc,
+                    P,
+                    self.device,
                     return_support=True,
                 )  # [G, 4, kc*P] each, [G, kc*P]
                 del idx_c, w_c
@@ -1187,8 +1201,12 @@ class HealPixConv(nn.Module):
                 # order: the sort permutation is folded into the indices once
                 # here, so the forward gathers the input as it comes.
                 ti, tw = tap_geometry(
-                    pos_c.permute(1, 0, 2), wn_c.permute(1, 0, 2),
-                    sort_order_t, G, kc, P,
+                    pos_c.permute(1, 0, 2),
+                    wn_c.permute(1, 0, 2),
+                    sort_order_t,
+                    G,
+                    kc,
+                    P,
                 )
                 tap_idx[..., k0:k1] = ti
                 tap_w[..., k0:k1] = tw
@@ -1199,8 +1217,12 @@ class HealPixConv(nn.Module):
             # Persist to disk for the next run
             if _cache_dir_resolved is not None:
                 _save_geometry_cache(
-                    _cache_dir_resolved, _cache_key,
-                    tap_idx, tap_w, sort_order_t, inv_order_t,
+                    _cache_dir_resolved,
+                    _cache_key,
+                    tap_idx,
+                    tap_w,
+                    sort_order_t,
+                    inv_order_t,
                     support=_support,
                 )
 
@@ -1208,11 +1230,9 @@ class HealPixConv(nn.Module):
         # (or reloaded from the disk cache) at construction: it is not part
         # of the state_dict.  Only the two [K] permutations are, as before.
         self.register_buffer("_sort_order", sort_order_t)
-        self.register_buffer("_inv_order",  inv_order_t)
+        self.register_buffer("_inv_order", inv_order_t)
         self.register_buffer("_tap_idx", tap_idx.contiguous(), persistent=False)
-        self.register_buffer(
-            "_tap_w", tap_w.to(dtype=self.dtype).contiguous(), persistent=False
-        )
+        self.register_buffer("_tap_w", tap_w.to(dtype=self.dtype).contiguous(), persistent=False)
 
         # ---- missing="local_mean": domain fraction and local-mean weights ----
         # Not persistent, so the state_dict of the default mode is unchanged.
@@ -1227,7 +1247,8 @@ class HealPixConv(nn.Module):
             else:
                 lmw = torch.as_tensor(
                     np.asarray(local_mean_weights, dtype=np.float64).ravel(),
-                    device=self.device, dtype=self.dtype,
+                    device=self.device,
+                    dtype=self.dtype,
                 )
                 if lmw.numel() != self.P or bool((lmw < 0).any()) or float(lmw.sum()) <= 0:
                     raise ValueError(
@@ -1241,20 +1262,25 @@ class HealPixConv(nn.Module):
         # ---- learnable kernel and bias ----
         self.weight = nn.Parameter(
             torch.empty(
-                self.G, self.in_channels, self.out_channels, self.P,
-                device=self.device, dtype=self.dtype,
+                self.G,
+                self.in_channels,
+                self.out_channels,
+                self.P,
+                device=self.device,
+                dtype=self.dtype,
             )
         )
         nn.init.kaiming_uniform_(
-            self.weight.view(
-                self.G * self.in_channels, self.out_channels * self.P
-            ),
-            a=0., mode="fan_in", nonlinearity="relu",
+            self.weight.view(self.G * self.in_channels, self.out_channels * self.P),
+            a=0.0,
+            mode="fan_in",
+            nonlinearity="relu",
         )
         self.bias = nn.Parameter(
             torch.zeros(
                 self.G * self.out_channels,
-                device=self.device, dtype=self.dtype,
+                device=self.device,
+                dtype=self.dtype,
             )
         )
 
@@ -1317,7 +1343,7 @@ class HealPixConv(nn.Module):
     def _pos_safe(self) -> torch.Tensor:
         """Legacy view ``[4, G, K*P]``: neighbour positions in the sorted cell
         order (built on access from the tap geometry)."""
-        pos = self._inv_order[self._tap_idx.long()]              # [P, 4, G, K]
+        pos = self._inv_order[self._tap_idx.long()]  # [P, 4, G, K]
         return _stencil_major(pos).reshape(4, self.G, -1)
 
     @property
@@ -1327,7 +1353,7 @@ class HealPixConv(nn.Module):
 
     def __getstate__(self):
         state = self.__dict__.copy()
-        state["_tmap"] = None          # derived caches, rebuilt on demand
+        state["_tmap"] = None  # derived caches, rebuilt on demand
         state["_gmap"] = None
         state["_lm_stencil"] = None
         return state
@@ -1362,7 +1388,7 @@ class HealPixConv(nn.Module):
         """
         c = self._lm_stencil
         if c is None or c[0].device != device or c[1].dtype != dtype:
-            idx = _stencil_major(self._tap_idx.to(device=device))             # [4, G, K, P]
+            idx = _stencil_major(self._tap_idx.to(device=device))  # [4, G, K, P]
             w = _stencil_major(self._tap_w.to(device=device, dtype=dtype))
             c = (idx.reshape(4, -1).long(), w.contiguous())
             self._lm_stencil = c
@@ -1381,8 +1407,12 @@ class HealPixConv(nn.Module):
         return self._gmap
 
     def _backend_kwargs(self):
-        return dict(backend=self.backend, deterministic=self.deterministic,
-                    transposed=self._transposed_map, gather_map=self._gather_map)
+        return dict(
+            backend=self.backend,
+            deterministic=self.deterministic,
+            transposed=self._transposed_map,
+            gather_map=self._gather_map,
+        )
 
     # ------------------------------------------------------------------
     # Kernel management
@@ -1414,8 +1444,7 @@ class HealPixConv(nn.Module):
         expected = tuple(self.weight.shape)
         if tuple(W_t.shape) != expected:
             raise ValueError(
-                f"W must have shape {expected} or {expected[1:]}; "
-                f"got {tuple(W_t.shape)}."
+                f"W must have shape {expected} or {expected[1:]}; " f"got {tuple(W_t.shape)}."
             )
         with torch.no_grad():
             self.weight.copy_(W_t)
@@ -1465,15 +1494,11 @@ class HealPixConv(nn.Module):
         PyTorch reference path instead, which does.  Row k of the geometry is
         pixel ``cell_ids[k]``, so the output follows the input order.
         """
-        t, is_numpy, was_1d, _ = _prepare_input_conv(
-            x, self._tap_w.device, self.weight.dtype
-        )
+        t, is_numpy, was_1d, _ = _prepare_input_conv(x, self._tap_w.device, self.weight.dtype)
         B, C_in, N = t.shape
 
         if C_in != self.in_channels:
-            raise ValueError(
-                f"Expected in_channels={self.in_channels}, got {C_in}."
-            )
+            raise ValueError(f"Expected in_channels={self.in_channels}, got {C_in}.")
         if N != self.K:
             raise ValueError(f"Expected {self.K} pixels, got {N}.")
 
@@ -1485,7 +1510,11 @@ class HealPixConv(nn.Module):
             if mask is not None:
                 raise ValueError("mask= needs missing='local_mean'.")
             y = gauge_conv(
-                t, self.weight, self.bias, self._tap_idx, self._tap_w,
+                t,
+                self.weight,
+                self.bias,
+                self._tap_idx,
+                self._tap_w,
                 **self._backend_kwargs(),
             )
 
@@ -1505,7 +1534,7 @@ class HealPixConv(nn.Module):
         C_out = self.out_channels
         g_mat = gathered.permute(2, 0, 3, 1, 4).reshape(G, B * K, C_in * P)
         W_mat = self.weight.permute(0, 1, 3, 2).reshape(G, C_in * P, C_out)
-        y = torch.bmm(g_mat, W_mat)                                 # [G, B*K, C_out]
+        y = torch.bmm(g_mat, W_mat)  # [G, B*K, C_out]
         y = y.view(G, B, K, C_out).permute(1, 0, 3, 2).reshape(B, G * C_out, K)
         return y + self.bias.view(1, -1, 1)
 
@@ -1533,12 +1562,12 @@ class HealPixConv(nn.Module):
         vx = xz * v
 
         ivx = t.new_zeros(B, C, G, K, P)
-        iv  = t.new_zeros(B, C, G, K, P)
+        iv = t.new_zeros(B, C, G, K, P)
         for j in range(4):
             pj = pos[j]
             wj = wn[j].view(1, 1, G, K, P)
             ivx = ivx + vx.index_select(2, pj).view(B, C, G, K, P) * wj
-            iv  = iv + v.index_select(2, pj).view(B, C, G, K, P) * wj
+            iv = iv + v.index_select(2, pj).view(B, C, G, K, P) * wj
 
         # wn is renormalised over the neighbours inside the domain; sup puts
         # back the fraction outside it (0 for a point with no neighbour in it)
@@ -1547,8 +1576,9 @@ class HealPixConv(nn.Module):
         num = (a * ivx * sup).sum(-1, keepdim=True)
         den = (a * cov).sum(-1, keepdim=True)
         has_den = den > 1e-6
-        xbar = torch.where(has_den, num / torch.where(has_den, den, torch.ones_like(den)),
-                           torch.zeros_like(den))
+        xbar = torch.where(
+            has_den, num / torch.where(has_den, den, torch.ones_like(den)), torch.zeros_like(den)
+        )
 
         # renormalised interpolation where a valid neighbour has weight,
         # else the local mean (sup is exact: the geometry of this mode is
@@ -1637,22 +1667,17 @@ class HealPixConv(nn.Module):
             base += f", missing={self.missing!r}"
         if self.gauge_type == "projected_ref":
             s1, s2 = self.singularity_1, self.singularity_2
-            base += (
-                f", sing1=({s1[0]:.1f}°,{s1[1]:.1f}°)"
-                f", sing2=({s2[0]:.1f}°,{s2[1]:.1f}°)"
-            )
+            base += f", sing1=({s1[0]:.1f}°,{s1[1]:.1f}°)" f", sing2=({s2[0]:.1f}°,{s2[1]:.1f}°)"
         elif self.gauge_type == "two_ref":
             s1, s2 = self.singularity_1, self.singularity_2
-            base += (
-                f", sing1=({s1[0]:.1f}°,{s1[1]:.1f}°)"
-                f", sing2=({s2[0]:.1f}°,{s2[1]:.1f}°)"
-            )
+            base += f", sing1=({s1[0]:.1f}°,{s1[1]:.1f}°)" f", sing2=({s2[0]:.1f}°,{s2[1]:.1f}°)"
         return base
 
 
 # ===========================================================================
 # HealPixConvTranspose
 # ===========================================================================
+
 
 class HealPixConvTranspose(HealPixConv):
     """Transposed gauge-equivariant convolution: the adjoint of a strided :class:`HealPixConv`.
@@ -1733,11 +1758,24 @@ class HealPixConvTranspose(HealPixConv):
         # the geometry and the weight [G, out, in, P] of the layer it is the
         # adjoint of: HealPixConv(in=out_channels, out=in_channels)
         super().__init__(
-            level, out_channels, in_channels, kernel_sz=kernel_sz, n_gauges=n_gauges,
-            gauge_type=gauge_type, singularity_lonlat=singularity_lonlat,
-            ref_direction=ref_direction, cell_ids=cell_ids, nest=nest, use_norm=False,
-            device=device, ellipsoid=ellipsoid, dtype=dtype, cache_dir=cache_dir,
-            backend=backend, deterministic=deterministic, stride=stride,
+            level,
+            out_channels,
+            in_channels,
+            kernel_sz=kernel_sz,
+            n_gauges=n_gauges,
+            gauge_type=gauge_type,
+            singularity_lonlat=singularity_lonlat,
+            ref_direction=ref_direction,
+            cell_ids=cell_ids,
+            nest=nest,
+            use_norm=False,
+            device=device,
+            ellipsoid=ellipsoid,
+            dtype=dtype,
+            cache_dir=cache_dir,
+            backend=backend,
+            deterministic=deterministic,
+            stride=stride,
         )
         self.in_channels = int(in_channels)
         self.out_channels = int(out_channels)
@@ -1781,9 +1819,7 @@ class HealPixConvTranspose(HealPixConv):
         """
         if mask is not None:
             raise ValueError("HealPixConvTranspose has no mask argument.")
-        t, is_numpy, was_1d, _ = _prepare_input_conv(
-            x, self._tap_w.device, self.weight.dtype
-        )
+        t, is_numpy, was_1d, _ = _prepare_input_conv(x, self._tap_w.device, self.weight.dtype)
         B, C, N = t.shape
         if C != self.G * self.in_channels:
             raise ValueError(
@@ -1793,7 +1829,12 @@ class HealPixConvTranspose(HealPixConv):
         if N != self.K_out:
             raise ValueError(f"Expected {self.K_out} pixels, got {N}.")
         y = gauge_conv_transpose(
-            t, self.weight, self.bias, self._tap_idx, self._tap_w, k_in=self.K,
+            t,
+            self.weight,
+            self.bias,
+            self._tap_idx,
+            self._tap_w,
+            k_in=self.K,
             **self._backend_kwargs(),
         )
         if self.use_norm and self.norm is not None:
@@ -1801,7 +1842,9 @@ class HealPixConvTranspose(HealPixConv):
         return _restore_output_conv(y, is_numpy, was_1d)
 
     def completed_stencil(self, x, mask=None):
-        raise NotImplementedError("completed_stencil is a HealPixConv(missing='local_mean') method.")
+        raise NotImplementedError(
+            "completed_stencil is a HealPixConv(missing='local_mean') method."
+        )
 
     def extra_repr(self):
         return "transposed, " + super().extra_repr()

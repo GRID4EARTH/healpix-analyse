@@ -7,9 +7,7 @@ import pytest
 import torch
 from healpix_geo import nested
 
-neighbour_reduce_module = importlib.import_module(
-    "healpix_analyse.neighbour_reduce"
-)
+neighbour_reduce_module = importlib.import_module("healpix_analyse.neighbour_reduce")
 from healpix_analyse.morphology import binary_dilation
 from healpix_analyse.neighbour_reduce import (
     HealPixNeighbourReducer,
@@ -330,10 +328,7 @@ def test_even_numerical_median_uses_mean_of_central_values(
         *args,
         **kwargs,
     ):
-        return [
-            full_neighbourhood.copy()
-            for _ in cells
-        ]
+        return [full_neighbourhood.copy() for _ in cells]
 
     monkeypatch.setattr(
         neighbour_reduce_module,
@@ -387,10 +382,7 @@ def test_median_and_mode_are_distinct(
         *args,
         **kwargs,
     ):
-        return [
-            full_neighbourhood.copy()
-            for _ in cells
-        ]
+        return [full_neighbourhood.copy() for _ in cells]
 
     monkeypatch.setattr(
         neighbour_reduce_module,
@@ -488,10 +480,7 @@ def test_cartesian_3x3_numerical_median_semantics(
         *args,
         **kwargs,
     ):
-        return [
-            full_neighbourhood.copy()
-            for _ in cells
-        ]
+        return [full_neighbourhood.copy() for _ in cells]
 
     monkeypatch.setattr(
         neighbour_reduce_module,
@@ -1495,7 +1484,6 @@ def test_cpu_cuda_consistency(
     )
 
 
-
 # ---------------------------------------------------------------------------
 # CPU / MPS consistency
 # ---------------------------------------------------------------------------
@@ -1852,15 +1840,9 @@ def test_real_geometry_multiple_refinement_levels(
         neighbourhood="cell_center",
     )
 
-    center_position = np.flatnonzero(
-        domain == 0
-    )[0]
+    center_position = np.flatnonzero(domain == 0)[0]
 
-    assert result[
-        center_position
-    ] == pytest.approx(
-        7.25
-    )
+    assert result[center_position] == pytest.approx(7.25)
 
 
 def test_real_radius_smaller_than_cell_spacing():
@@ -1918,32 +1900,22 @@ def test_real_neighbourhood_count_matches_morphology_geometry():
         neighbourhood="cell_center",
     )
 
-    center_position = np.flatnonzero(
-        domain == 0
-    )[0]
+    center_position = np.flatnonzero(domain == 0)[0]
 
-    assert result[
-        center_position
-    ] == domain.size
+    assert result[center_position] == domain.size
 
 
 def test_real_neighbourhood_across_base_pixel_boundary():
     refinement_level = 2
     radius_m = 2_000_000.0
 
-    cells_per_base_pixel = (
-        4**refinement_level
-    )
+    cells_per_base_pixel = 4**refinement_level
 
-    number_of_pixels = (
-        12 * cells_per_base_pixel
-    )
+    number_of_pixels = 12 * cells_per_base_pixel
 
     found = None
 
-    for center in range(
-        number_of_pixels
-    ):
+    for center in range(number_of_pixels):
         neighbourhood = binary_dilation(
             np.array(
                 [center],
@@ -1954,15 +1926,9 @@ def test_real_neighbourhood_across_base_pixel_boundary():
             neighbourhood="cell_center",
         )
 
-        base_pixels = (
-            neighbourhood
-            // cells_per_base_pixel
-        )
+        base_pixels = neighbourhood // cells_per_base_pixel
 
-        if (
-            np.unique(base_pixels).size
-            > 1
-        ):
+        if np.unique(base_pixels).size > 1:
             found = (
                 center,
                 neighbourhood,
@@ -1987,22 +1953,16 @@ def test_real_neighbourhood_across_base_pixel_boundary():
         neighbourhood="cell_center",
     )
 
-    center_position = np.flatnonzero(
-        domain == center
-    )[0]
+    center_position = np.flatnonzero(domain == center)[0]
 
-    assert result[
-        center_position
-    ] == domain.size
+    assert result[center_position] == domain.size
 
 
 def test_real_neighbourhood_near_pole():
     refinement_level = 3
     radius_m = 1_000_000.0
 
-    number_of_pixels = (
-        12 * 4**refinement_level
-    )
+    number_of_pixels = 12 * 4**refinement_level
 
     all_cells = np.arange(
         number_of_pixels,
@@ -2015,13 +1975,7 @@ def test_real_neighbourhood_near_pole():
         ellipsoid="WGS84",
     )
 
-    center = int(
-        all_cells[
-            np.argmax(
-                np.abs(latitude)
-            )
-        ]
-    )
+    center = int(all_cells[np.argmax(np.abs(latitude))])
 
     domain = binary_dilation(
         np.array(
@@ -2047,24 +2001,16 @@ def test_real_neighbourhood_near_pole():
         neighbourhood="cell_center",
     )
 
-    center_position = np.flatnonzero(
-        domain == center
-    )[0]
+    center_position = np.flatnonzero(domain == center)[0]
 
-    assert result[
-        center_position
-    ] == pytest.approx(
-        1.0
-    )
+    assert result[center_position] == pytest.approx(1.0)
 
 
 def test_real_neighbourhood_across_longitude_wrap():
     refinement_level = 3
     radius_m = 1_200_000.0
 
-    number_of_pixels = (
-        12 * 4**refinement_level
-    )
+    number_of_pixels = 12 * 4**refinement_level
 
     all_cells = np.arange(
         number_of_pixels,
@@ -2077,30 +2023,20 @@ def test_real_neighbourhood_across_longitude_wrap():
         ellipsoid="WGS84",
     )
 
-    longitude = np.asarray(
-        longitude
-    )
+    longitude = np.asarray(longitude)
 
     # healpix-geo may expose longitude using a signed or unsigned
     # representation. Choose a cell close to the relevant numerical
     # discontinuity without assuming one particular convention.
     if np.nanmin(longitude) < 0:
-        distance_to_wrap = np.abs(
-            np.abs(longitude) - 180.0
-        )
+        distance_to_wrap = np.abs(np.abs(longitude) - 180.0)
     else:
         distance_to_wrap = np.minimum(
             np.abs(longitude),
             np.abs(longitude - 360.0),
         )
 
-    center = int(
-        all_cells[
-            np.argmin(
-                distance_to_wrap
-            )
-        ]
-    )
+    center = int(all_cells[np.argmin(distance_to_wrap)])
 
     domain = binary_dilation(
         np.array(
@@ -2112,29 +2048,18 @@ def test_real_neighbourhood_across_longitude_wrap():
         neighbourhood="cell_center",
     )
 
-    neighbourhood_longitude, _ = (
-        nested.healpix_to_lonlat(
-            domain,
-            refinement_level,
-            ellipsoid="WGS84",
-        )
+    neighbourhood_longitude, _ = nested.healpix_to_lonlat(
+        domain,
+        refinement_level,
+        ellipsoid="WGS84",
     )
 
-    neighbourhood_longitude = (
-        np.asarray(
-            neighbourhood_longitude
-        )
-    )
+    neighbourhood_longitude = np.asarray(neighbourhood_longitude)
 
     # A neighbourhood crossing the representation discontinuity has a
     # large raw numerical longitude span although it is geographically
     # local on the sphere.
-    assert (
-        np.ptp(
-            neighbourhood_longitude
-        )
-        > 180.0
-    )
+    assert np.ptp(neighbourhood_longitude) > 180.0
 
     values = np.ones(
         domain.size,
@@ -2150,15 +2075,9 @@ def test_real_neighbourhood_across_longitude_wrap():
         neighbourhood="cell_center",
     )
 
-    center_position = np.flatnonzero(
-        domain == center
-    )[0]
+    center_position = np.flatnonzero(domain == center)[0]
 
-    assert result[
-        center_position
-    ] == pytest.approx(
-        1.0
-    )
+    assert result[center_position] == pytest.approx(1.0)
 
 
 def test_real_cone_coverage_reduction():
@@ -2191,12 +2110,6 @@ def test_real_cone_coverage_reduction():
         neighbourhood="cone_coverage",
     )
 
-    center_position = np.flatnonzero(
-        domain == 0
-    )[0]
+    center_position = np.flatnonzero(domain == 0)[0]
 
-    assert result[
-        center_position
-    ] == pytest.approx(
-        1.0
-    )
+    assert result[center_position] == pytest.approx(1.0)

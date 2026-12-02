@@ -45,7 +45,7 @@ def main():
     print("-" * len(header))
 
     for level, jmax in [(5, 2), (6, 3), (7, 3)]:
-        npix = 12 * 4 ** level
+        npix = 12 * 4**level
         decomp = HealPixDecomp(level=level, ellipsoid="sphere", dtype=torch.float32, Jmax=jmax)
         kernel = kernel_gaussian(sigma_pix=1.2)
 

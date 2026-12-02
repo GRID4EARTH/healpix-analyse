@@ -48,6 +48,7 @@ from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 # et une erreur y est silencieuse (résultat plausible mais faux).
 # ---------------------------------------------------------------------------
 
+
 def _ring_above(z: np.ndarray, nside: int) -> np.ndarray:
     """Numéro de l'anneau immédiatement au nord (ou au pôle) de z=cos(theta)."""
     az = np.abs(z)
@@ -188,8 +189,8 @@ def _get_interpol_ring(theta: np.ndarray, phi: np.ndarray, nside: int):
     south_pole = (ir2 == 4 * nside) & ~north_pole
     if south_pole.any():
         wtheta = (theta[south_pole] - theta1[south_pole]) / (np.pi - theta1[south_pole])
-        wgt[south_pole, 0] *= (1 - wtheta)
-        wgt[south_pole, 1] *= (1 - wtheta)
+        wgt[south_pole, 0] *= 1 - wtheta
+        wgt[south_pole, 1] *= 1 - wtheta
         fac = wtheta * 0.25
         wgt[south_pole, 0] += fac
         wgt[south_pole, 1] += fac
@@ -201,8 +202,8 @@ def _get_interpol_ring(theta: np.ndarray, phi: np.ndarray, nside: int):
     mid = ~north_pole & ~south_pole
     if mid.any():
         wtheta = (theta[mid] - theta1[mid]) / (theta2[mid] - theta1[mid])
-        wgt[mid, 0] *= (1 - wtheta)
-        wgt[mid, 1] *= (1 - wtheta)
+        wgt[mid, 0] *= 1 - wtheta
+        wgt[mid, 1] *= 1 - wtheta
         wgt[mid, 2] *= wtheta
         wgt[mid, 3] *= wtheta
 
@@ -212,6 +213,7 @@ def _get_interpol_ring(theta: np.ndarray, phi: np.ndarray, nside: int):
 # ---------------------------------------------------------------------------
 # API principale
 # ---------------------------------------------------------------------------
+
 
 def get_interp_weights(
     lon: np.ndarray,
@@ -265,14 +267,13 @@ def get_interp_weights(
     lat = np.asarray(lat, dtype=np.float64)
     if lon.shape != lat.shape:
         raise ValueError(
-            f"lon et lat doivent avoir la même forme "
-            f"(got {lon.shape} vs {lat.shape})"
+            f"lon et lat doivent avoir la même forme " f"(got {lon.shape} vs {lat.shape})"
         )
     lon_flat = lon.ravel()
     lat_flat = lat.ravel()
 
     if ellipsoid == "sphere":
-        nside = 2 ** depth
+        nside = 2**depth
         theta = np.radians(90.0 - lat_flat)
         phi = np.radians(lon_flat) % (2.0 * np.pi)
         # x % 2pi returns exactly 2pi for a tiny negative x (e.g. -6.28e-15):
@@ -402,17 +403,21 @@ if __name__ == "__main__":
     t0 = time.perf_counter()
     vals_sphere = get_interp_val(hpx_map, lon_grid, lat_grid, depth=depth, ellipsoid="sphere")
     t1 = time.perf_counter()
-    print(f"healpix-geo (sphere)  : shape={vals_sphere.shape}  "
-          f"min={vals_sphere.min():.4f}  max={vals_sphere.max():.4f}  "
-          f"[{(t1-t0)*1000:.1f} ms]")
+    print(
+        f"healpix-geo (sphere)  : shape={vals_sphere.shape}  "
+        f"min={vals_sphere.min():.4f}  max={vals_sphere.max():.4f}  "
+        f"[{(t1-t0)*1000:.1f} ms]"
+    )
 
     # --- healpix-geo (WGS84) ---
     t0 = time.perf_counter()
     vals_wgs84 = get_interp_val(hpx_map, lon_grid, lat_grid, depth=depth, ellipsoid="WGS84")
     t1 = time.perf_counter()
-    print(f"healpix-geo (WGS84)   : shape={vals_wgs84.shape}  "
-          f"min={vals_wgs84.min():.4f}  max={vals_wgs84.max():.4f}  "
-          f"[{(t1-t0)*1000:.1f} ms]")
+    print(
+        f"healpix-geo (WGS84)   : shape={vals_wgs84.shape}  "
+        f"min={vals_wgs84.min():.4f}  max={vals_wgs84.max():.4f}  "
+        f"[{(t1-t0)*1000:.1f} ms]"
+    )
 
     # Différence sphere vs WGS84
     diff = np.abs(vals_sphere - vals_wgs84)
@@ -421,6 +426,7 @@ if __name__ == "__main__":
     # --- Comparaison avec healpy (si disponible) ---
     try:
         import healpy as hp
+
         # healpy utilise le schéma RING par défaut ; on convertit la carte
         hpx_map_ring = hp.reorder(hpx_map, n2r=True)
         lons_flat = lon_grid.ravel()

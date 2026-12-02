@@ -67,6 +67,7 @@ ArrayLike = Union[np.ndarray, torch.Tensor]
 # Internal I/O helpers
 # ---------------------------------------------------------------------------
 
+
 def _torch_dtype(x: ArrayLike) -> torch.dtype:
     """torch dtype of a tensor or of a numpy array."""
     if isinstance(x, torch.Tensor):
@@ -102,9 +103,7 @@ def _prepare_input(
         t = x.to(device=device, dtype=target if target is not None else x.dtype)
 
     if t.ndim < 1:
-        raise ValueError(
-            f"Input must have shape [N], [B, N] or [..., N], got {tuple(t.shape)}"
-        )
+        raise ValueError(f"Input must have shape [N], [B, N] or [..., N], got {tuple(t.shape)}")
     lead = tuple(t.shape[:-1])
     return t.reshape(-1, t.shape[-1]), is_numpy, lead
 
@@ -119,7 +118,7 @@ def _restore_output(
     """
     t = t.reshape(tuple(lead) + (t.shape[-1],))
     if is_numpy:
-        if t.dtype == torch.bfloat16:      # numpy has no bfloat16
+        if t.dtype == torch.bfloat16:  # numpy has no bfloat16
             t = t.float()
         return t.detach().cpu().numpy()
     return t
@@ -134,13 +133,23 @@ _HALF_DTYPES = (torch.float16, torch.bfloat16)
 # Buffers that keep at least float32 when the module is cast to a 16-bit
 # dtype: the sparse matrix (CPU sparse kernels have no 16-bit version) and the
 # normalisation / coverage vectors.
-_KEEP_PRECISION = ("_M_val", "_MT_val", "_ell_w", "_ellT_w", "_fast_v", "_fast_d",
-                   "_coverage", "_col_sum", "_col_l2")
+_KEEP_PRECISION = (
+    "_M_val",
+    "_MT_val",
+    "_ell_w",
+    "_ellT_w",
+    "_fast_v",
+    "_fast_d",
+    "_coverage",
+    "_col_sum",
+    "_col_l2",
+)
 
 
 def _storage_dtype(dtype: torch.dtype) -> torch.dtype:
     """dtype of the stored matrix for a module of dtype ``dtype``."""
     return torch.float32 if dtype in _HALF_DTYPES else dtype
+
 
 class _CsrMatmul(torch.autograd.Function):
     """
@@ -185,8 +194,7 @@ class _SparseOperatorMixin:
     """
 
     def _apply(self, fn, *args, **kwargs):
-        keep = {n: b for n, b in self._buffers.items()
-                if n in _KEEP_PRECISION and b is not None}
+        keep = {n: b for n, b in self._buffers.items() if n in _KEEP_PRECISION and b is not None}
         probe = fn(torch.zeros((), dtype=self.dtype, device=self.device))
         out = super()._apply(fn, *args, **kwargs)
         self.dtype, self.device = probe.dtype, probe.device
@@ -201,7 +209,7 @@ class _SparseOperatorMixin:
         """dtype in which the sparse product is computed."""
         if self.dtype not in _HALF_DTYPES:
             return self.dtype
-        for name in ("_M_val", "_ell_w", "_fast_v"):    # the stored precision
+        for name in ("_M_val", "_ell_w", "_fast_v"):  # the stored precision
             b = self._buffers.get(name)
             if b is not None:
                 return b.dtype
@@ -221,12 +229,13 @@ class _SparseOperatorMixin:
             return True
         if self.backend != "auto":
             return False
-        return not (_ub._HAS_TRITON and self.device.type == "cuda"
-                    and self._compute_dtype() in _ub._TRITON_DTYPES)
+        return not (
+            _ub._HAS_TRITON
+            and self.device.type == "cuda"
+            and self._compute_dtype() in _ub._TRITON_DTYPES
+        )
 
-    def _register_sparse(
-        self, M: torch.Tensor, div: torch.Tensor | None = None
-    ) -> None:
+    def _register_sparse(self, M: torch.Tensor, div: torch.Tensor | None = None) -> None:
         """
         Store ``M`` (a sparse ``[R, C]`` matrix) and the operator of the
         backward pass.  ``div`` (``[R]``, ELL only) is the row normalisation
@@ -243,8 +252,12 @@ class _SparseOperatorMixin:
             if div is not None:
                 vals = (vals.double() / div.double()[rows]).to(vals.dtype)
             idx_t, w_t = _ub.build_ell(cols, rows, vals, C, R)
-            for name, b in (("_ell_idx", idx), ("_ell_w", w),
-                            ("_ellT_idx", idx_t), ("_ellT_w", w_t)):
+            for name, b in (
+                ("_ell_idx", idx),
+                ("_ell_w", w),
+                ("_ellT_idx", idx_t),
+                ("_ellT_w", w_t),
+            ):
                 self.register_buffer(name, b, persistent=False)
             return
         with warnings.catch_warnings():
@@ -263,8 +276,7 @@ class _SparseOperatorMixin:
     def _ell_ops(self):
         """The stored operator and its backward as ``_ub.Ell`` tuples."""
         R, C = self._M_size
-        return (_ub.Ell(self._ell_idx, self._ell_w, C),
-                _ub.Ell(self._ellT_idx, self._ellT_w, R))
+        return (_ub.Ell(self._ell_idx, self._ell_w, C), _ub.Ell(self._ellT_idx, self._ellT_w, R))
 
     def _csr(self, transpose: bool = False) -> torch.Tensor:
         """The stored matrix (or its transpose) as a CSR tensor, no copy.
@@ -276,7 +288,8 @@ class _SparseOperatorMixin:
             cache = self.__dict__.setdefault("_csr_cache", {})
             if transpose not in cache:
                 cache[transpose] = _ub.ell_to_csr(
-                    self._ell_idx, self._ell_w, self._M_size[1], transpose=transpose)
+                    self._ell_idx, self._ell_w, self._M_size[1], transpose=transpose
+                )
             return cache[transpose]
         name = "_MT" if transpose else "_M"
         R, C = self._M_size
@@ -308,8 +321,7 @@ class _SparseOperatorMixin:
             # a contiguous copy costs more than the CSR product on the CPU
             return _CsrMatmul.apply(t.T, self._csr(), self._csr(transpose=True)).T
         fwd, bwd = self._ell_ops()
-        return _ub.ell_matmul(t, fwd, bwd, div=div, out_dtype=out_dtype,
-                              backend=self.backend)
+        return _ub.ell_matmul(t, fwd, bwd, div=div, out_dtype=out_dtype, backend=self.backend)
 
     def _sparse_coo(self) -> torch.Tensor:
         """The stored matrix as a coalesced COO tensor."""
@@ -336,6 +348,7 @@ class _SparseOperatorMixin:
 # ---------------------------------------------------------------------------
 # HealPixDown
 # ---------------------------------------------------------------------------
+
 
 class HealPixDown(_SparseOperatorMixin, nn.Module):
     """
@@ -491,17 +504,16 @@ class HealPixDown(_SparseOperatorMixin, nn.Module):
         self.level_in = int(level)
         self.level_out = self.level_in - 1
         self.level = self.level_in
-        self.nside_in = 2 ** self.level_in
+        self.nside_in = 2**self.level_in
         self.nside_out = self.nside_in // 2
-        self.N_in_full  = 12 * self.nside_in  * self.nside_in
+        self.N_in_full = 12 * self.nside_in * self.nside_in
         self.N_out_full = 12 * self.nside_out * self.nside_out
 
         # ---- validate mode / weight_norm ----
         self.mode = mode.lower().strip()
         if self.mode not in ("smooth", "smooth_conservative", "maxpool", "mean"):
             raise ValueError(
-                "mode must be 'smooth', 'smooth_conservative', 'maxpool' or "
-                "'mean'."
+                "mode must be 'smooth', 'smooth_conservative', 'maxpool' or " "'mean'."
             )
         self.skipna = bool(skipna)
         if self.skipna and self.mode != "mean":
@@ -510,9 +522,7 @@ class HealPixDown(_SparseOperatorMixin, nn.Module):
         if self.weight_norm not in ("l1", "l2", "none"):
             raise ValueError("weight_norm must be 'l1', 'l2', or 'none'.")
         if self.mode == "smooth_conservative" and self.weight_norm != "l1":
-            raise ValueError(
-                "mode='smooth_conservative' requires weight_norm='l1'."
-            )
+            raise ValueError("mode='smooth_conservative' requires weight_norm='l1'.")
 
         # ---- regional domain ----
         self.partial = cell_ids is not None
@@ -523,29 +533,27 @@ class HealPixDown(_SparseOperatorMixin, nn.Module):
             if np.unique(cell_ids_in).size != cell_ids_in.size:
                 raise ValueError("cell_ids must contain unique identifiers.")
             if np.any(cell_ids_in < 0) or np.any(cell_ids_in >= self.N_in_full):
-                raise ValueError(
-                    f"cell_ids contain identifiers outside level={self.level_in}."
-                )
+                raise ValueError(f"cell_ids contain identifiers outside level={self.level_in}.")
             # Coarse output pixels: parent of each input pixel in NESTED ordering
             cell_ids_out = np.unique(cell_ids_in // 4).astype(np.int64)
-            self._cell_ids_in  = cell_ids_in
+            self._cell_ids_in = cell_ids_in
             self._cell_ids_out = cell_ids_out
-            self.N_in  = len(cell_ids_in)
+            self.N_in = len(cell_ids_in)
             self.N_out = len(cell_ids_out)
         else:
-            self._cell_ids_in  = None
+            self._cell_ids_in = None
             self._cell_ids_out = np.arange(self.N_out_full, dtype=np.int64)
-            self.N_in  = self.N_in_full
+            self.N_in = self.N_in_full
             self.N_out = self.N_out_full
 
         # ---- Gaussian scale (smooth mode) ----
         if self.mode in ("smooth", "smooth_conservative"):
             pix_area = 4.0 * np.pi / self.N_in_full
-            pix_deg  = np.degrees(np.sqrt(pix_area))
+            pix_deg = np.degrees(np.sqrt(pix_area))
             self.radius_deg = float(radius_deg) if radius_deg is not None else 3.0 * pix_deg
-            self.sigma_deg  = float(sigma_deg)  if sigma_deg  is not None else self.radius_deg / 2.0
+            self.sigma_deg = float(sigma_deg) if sigma_deg is not None else self.radius_deg / 2.0
             self.radius_rad = np.radians(self.radius_deg)
-            self.sigma_rad  = np.radians(self.sigma_deg)
+            self.sigma_rad = np.radians(self.sigma_deg)
 
             self._register_sparse(self._build_smooth_matrix())
             if self.mode == "smooth_conservative":
@@ -556,12 +564,14 @@ class HealPixDown(_SparseOperatorMixin, nn.Module):
                     present = np.ones(children.shape, dtype=bool)
                 self.register_buffer(
                     "_coverage",
-                    torch.as_tensor(present.sum(axis=1) / 4.0,
-                                    dtype=torch.float64, device=self.device),
+                    torch.as_tensor(
+                        present.sum(axis=1) / 4.0, dtype=torch.float64, device=self.device
+                    ),
                 )
         # contiguous NESTED blocks: mean / maxpool reduce a view, no index array
         self._blocks = (
-            self.backend != "csr" and self.mode in ("mean", "maxpool")
+            self.backend != "csr"
+            and self.mode in ("mean", "maxpool")
             and _ub.nested_blocks(self._cell_ids_in)
         )
         if self.mode in ("smooth", "smooth_conservative") or self._blocks:
@@ -581,10 +591,7 @@ class HealPixDown(_SparseOperatorMixin, nn.Module):
         """Haversine angular distance (radians) between (lat1,lon1) and (lat2,lon2)."""
         dlat = 0.5 * (lat2 - lat1)
         dlon = 0.5 * (lon2 - lon1)
-        a = np.clip(
-            np.sin(dlat)**2 + np.cos(lat1) * np.cos(lat2) * np.sin(dlon)**2,
-            0.0, 1.0
-        )
+        a = np.clip(np.sin(dlat) ** 2 + np.cos(lat1) * np.cos(lat2) * np.sin(dlon) ** 2, 0.0, 1.0)
         return 2.0 * np.arcsin(np.sqrt(a))
 
     def _build_smooth_matrix(self) -> torch.Tensor:
@@ -595,9 +602,9 @@ class HealPixDown(_SparseOperatorMixin, nn.Module):
         Vectorised, with one batched ``cone_coverage`` call for all output
         cells.
         """
-        cell_ids_out = self._cell_ids_out   # (N_out,) int64
-        cell_ids_in  = self._cell_ids_in    # (N_in,)  int64 | None
-        N_out  = len(cell_ids_out)
+        cell_ids_out = self._cell_ids_out  # (N_out,) int64
+        cell_ids_in = self._cell_ids_in  # (N_in,)  int64 | None
+        N_out = len(cell_ids_out)
         ilevel = int(np.log2(self.nside_in))
         olevel = int(np.log2(self.nside_out))
 
@@ -612,11 +619,13 @@ class HealPixDown(_SparseOperatorMixin, nn.Module):
 
             def _col_vec(pix_arr: np.ndarray):
                 """Map pixel ids → (column_index, availability_mask) — vectorised."""
-                idx  = np.searchsorted(ids_in_sorted, pix_arr)
-                idx  = np.clip(idx, 0, len(ids_in_sorted) - 1)
+                idx = np.searchsorted(ids_in_sorted, pix_arr)
+                idx = np.clip(idx, 0, len(ids_in_sorted) - 1)
                 mask = ids_in_sorted[idx] == pix_arr
                 return order[idx], mask
+
         else:
+
             def _col_vec(pix_arr: np.ndarray):
                 return pix_arr.astype(np.int64), np.ones(len(pix_arr), dtype=bool)
 
@@ -627,8 +636,8 @@ class HealPixDown(_SparseOperatorMixin, nn.Module):
         lons0_deg, lats0_deg = healpix_geo.nested.healpix_to_lonlat(
             cell_ids_out.tolist(), olevel, ellipsoid=self.ellipsoid
         )
-        lons0_deg = np.asarray(lons0_deg, dtype=np.float64)   # (N_out,)
-        lats0_deg = np.asarray(lats0_deg, dtype=np.float64)   # (N_out,)
+        lons0_deg = np.asarray(lons0_deg, dtype=np.float64)  # (N_out,)
+        lats0_deg = np.asarray(lats0_deg, dtype=np.float64)  # (N_out,)
         lons0_rad = np.deg2rad(lons0_deg)
         lats0_rad = np.deg2rad(lats0_deg)
 
@@ -639,31 +648,33 @@ class HealPixDown(_SparseOperatorMixin, nn.Module):
         radius_deg = np.rad2deg(self.radius_rad)
         cones, _, _ = healpix_geo.nested.cone_coverage(
             np.column_stack((lons0_deg, lats0_deg)),
-            radius_deg, ilevel, ellipsoid=self.ellipsoid,
+            radius_deg,
+            ilevel,
+            ellipsoid=self.ellipsoid,
         )
         cone_offsets = np.asarray(cones.offsets, dtype=np.int64)
-        cone_cells   = np.asarray(cones.data, dtype=np.int64)
+        cone_cells = np.asarray(cones.data, dtype=np.int64)
 
         all_cands = []
         for i_out in range(N_out):
-            cand = cone_cells[cone_offsets[i_out]:cone_offsets[i_out + 1]]
-            if cand.size == 0:                                   # fallback: 4 children
+            cand = cone_cells[cone_offsets[i_out] : cone_offsets[i_out + 1]]
+            if cand.size == 0:  # fallback: 4 children
                 p_out = int(cell_ids_out[i_out])
-                cand  = (4 * p_out + np.arange(4, dtype=np.int64))
+                cand = 4 * p_out + np.arange(4, dtype=np.int64)
             all_cands.append(cand)
         # all_cands[i] : array of fine NESTED pixel ids for coarse pixel i
 
-        sizes   = np.array([len(c) for c in all_cands], dtype=np.int64)   # (N_out,)
-        offsets = np.concatenate([[0], sizes.cumsum()])                    # (N_out+1,)
+        sizes = np.array([len(c) for c in all_cands], dtype=np.int64)  # (N_out,)
+        offsets = np.concatenate([[0], sizes.cumsum()])  # (N_out+1,)
 
         # ------------------------------------------------------------------
         # 3. Batch lon/lat for ALL unique fine candidates — ONE vectorised call
         #    (was: N_out batch calls with overlapping candidates)
         # ------------------------------------------------------------------
-        flat_cands = np.concatenate(all_cands)                   # (total_cands,)
+        flat_cands = np.concatenate(all_cands)  # (total_cands,)
         unique_cands, inverse_idx = np.unique(
             flat_cands, return_inverse=True
-        )                                                        # (U,), (total_cands,)
+        )  # (U,), (total_cands,)
 
         lon_u_deg, lat_u_deg = healpix_geo.nested.healpix_to_lonlat(
             unique_cands.tolist(), ilevel, ellipsoid=self.ellipsoid
@@ -679,17 +690,17 @@ class HealPixDown(_SparseOperatorMixin, nn.Module):
         max_K = int(sizes.max()) if N_out > 0 else 0
 
         # Padded candidate ids and their inverse indices into unique_cands
-        cands_padded = np.zeros((N_out, max_K), dtype=np.int64)    # (N_out, max_K)
-        inv_padded   = np.zeros((N_out, max_K), dtype=np.int64)    # (N_out, max_K)
-        valid_mask   = np.zeros((N_out, max_K), dtype=bool)        # True = real pixel
+        cands_padded = np.zeros((N_out, max_K), dtype=np.int64)  # (N_out, max_K)
+        inv_padded = np.zeros((N_out, max_K), dtype=np.int64)  # (N_out, max_K)
+        valid_mask = np.zeros((N_out, max_K), dtype=bool)  # True = real pixel
 
         for i_out in range(N_out):
             s = int(sizes[i_out])
             if s == 0:
                 continue
             cands_padded[i_out, :s] = all_cands[i_out]
-            inv_padded  [i_out, :s] = inverse_idx[offsets[i_out]:offsets[i_out + 1]]
-            valid_mask  [i_out, :s] = True
+            inv_padded[i_out, :s] = inverse_idx[offsets[i_out] : offsets[i_out + 1]]
+            valid_mask[i_out, :s] = True
 
         # ------------------------------------------------------------------
         # 4a. Regional-domain availability mask — vectorised over ALL rows at once
@@ -697,37 +708,39 @@ class HealPixDown(_SparseOperatorMixin, nn.Module):
         if self.partial:
             safe_cands_flat = np.where(valid_mask.ravel(), cands_padded.ravel(), 0)
             col_flat, avail_flat = _col_vec(safe_cands_flat)
-            col_2d   = col_flat.reshape(N_out, max_K)
+            col_2d = col_flat.reshape(N_out, max_K)
             avail_2d = avail_flat.reshape(N_out, max_K) & valid_mask
         else:
-            col_2d   = cands_padded.copy()                       # col index == pixel id
+            col_2d = cands_padded.copy()  # col index == pixel id
             avail_2d = valid_mask.copy()
 
         # ------------------------------------------------------------------
         # 4b. lon/lat lookup for padded matrix — pure index operation (no API call)
         # ------------------------------------------------------------------
-        safe_inv   = np.where(valid_mask, inv_padded, 0)         # 0 = safe dummy
-        lon_padded = lon_u[safe_inv]                             # (N_out, max_K)
-        lat_padded = lat_u[safe_inv]                             # (N_out, max_K)
+        safe_inv = np.where(valid_mask, inv_padded, 0)  # 0 = safe dummy
+        lon_padded = lon_u[safe_inv]  # (N_out, max_K)
+        lat_padded = lat_u[safe_inv]  # (N_out, max_K)
 
         # ------------------------------------------------------------------
         # 4c. Haversine + Gaussian — fully vectorised (N_out, max_K) operations
         # ------------------------------------------------------------------
         gamma = self._haversine(
-            lats0_rad[:, None], lons0_rad[:, None],              # (N_out, 1)
-            lat_padded, lon_padded,                              # (N_out, max_K)
-        )                                                        # (N_out, max_K)
+            lats0_rad[:, None],
+            lons0_rad[:, None],  # (N_out, 1)
+            lat_padded,
+            lon_padded,  # (N_out, max_K)
+        )  # (N_out, max_K)
 
         w = np.exp(-0.5 * (gamma / self.sigma_rad) ** 2)
         w[gamma > self.radius_rad] = 0.0
-        w[~avail_2d]               = 0.0                        # unavailable / padding
+        w[~avail_2d] = 0.0  # unavailable / padding
 
         # ------------------------------------------------------------------
         # 4d. Fallback: rows where every candidate is masked out
         # ------------------------------------------------------------------
-        row_sums    = w.sum(axis=1)                              # (N_out,)
-        empty_rows  = row_sums <= 0.0
-        n_avail     = avail_2d.sum(axis=1)                      # (N_out,)
+        row_sums = w.sum(axis=1)  # (N_out,)
+        empty_rows = row_sums <= 0.0
+        n_avail = avail_2d.sum(axis=1)  # (N_out,)
         recoverable = empty_rows & (n_avail > 0)
 
         if recoverable.any():
@@ -745,14 +758,15 @@ class HealPixDown(_SparseOperatorMixin, nn.Module):
                 warnings.warn(
                     f"Coarse pixel {cell_ids_out[i_out]} has no available input "
                     "pixels in cell_ids; it will produce zero output.",
-                    UserWarning, stacklevel=3,
+                    UserWarning,
+                    stacklevel=3,
                 )
 
         # ------------------------------------------------------------------
         # 4e. Normalisation — vectorised
         # ------------------------------------------------------------------
         if self.weight_norm == "l1":
-            row_sums = w.sum(axis=1, keepdims=True)              # (N_out, 1)
+            row_sums = w.sum(axis=1, keepdims=True)  # (N_out, 1)
             w = np.where(row_sums > 0, w / row_sums, w)
 
         elif self.weight_norm == "l2":
@@ -765,7 +779,7 @@ class HealPixDown(_SparseOperatorMixin, nn.Module):
         # 5. Extract non-zero COO entries — pre-allocated arrays, no list.append
         #    (was: Python `for j, (col, wv) in enumerate(zip(col_idx, w))`)
         # ------------------------------------------------------------------
-        nz_i, nz_k = np.where(w != 0.0)                         # row and slot indices
+        nz_i, nz_k = np.where(w != 0.0)  # row and slot indices
         rows_arr = nz_i.astype(np.int64)
         cols_arr = col_2d[nz_i, nz_k].astype(np.int64)
         vals_arr = w[nz_i, nz_k].astype(np.float64)
@@ -773,10 +787,10 @@ class HealPixDown(_SparseOperatorMixin, nn.Module):
         # ------------------------------------------------------------------
         # 6. Assemble sparse tensor
         # ------------------------------------------------------------------
-        rows_t = torch.as_tensor(rows_arr, dtype=torch.long,  device=self.device)
-        cols_t = torch.as_tensor(cols_arr, dtype=torch.long,  device=self.device)
+        rows_t = torch.as_tensor(rows_arr, dtype=torch.long, device=self.device)
+        cols_t = torch.as_tensor(cols_arr, dtype=torch.long, device=self.device)
         vdtype = _storage_dtype(self.dtype)
-        vals_t = torch.as_tensor(vals_arr, dtype=vdtype,  device=self.device)
+        vals_t = torch.as_tensor(vals_arr, dtype=vdtype, device=self.device)
 
         M = torch.sparse_coo_tensor(
             torch.stack([rows_t, cols_t]),
@@ -786,7 +800,6 @@ class HealPixDown(_SparseOperatorMixin, nn.Module):
             dtype=vdtype,
         ).coalesce()
         return M
-
 
     def _build_maxpool_children(self) -> None:
         """
@@ -803,20 +816,21 @@ class HealPixDown(_SparseOperatorMixin, nn.Module):
             children = 4 * cell_ids_out[:, None] + np.arange(4, dtype=np.int64)
             order = np.argsort(self._cell_ids_in, kind="stable")
             ids_sorted = self._cell_ids_in[order]
-            pos = np.clip(
-                np.searchsorted(ids_sorted, children), 0, len(ids_sorted) - 1
-            )
-            valid = ids_sorted[pos] == children                 # [N_out, 4]
+            pos = np.clip(np.searchsorted(ids_sorted, children), 0, len(ids_sorted) - 1)
+            valid = ids_sorted[pos] == children  # [N_out, 4]
             col = order[pos]
             first = col[np.arange(len(col)), valid.argmax(axis=1)]
             children_idx = np.where(valid, col, first[:, None])
         else:
-            children_idx = np.stack([
-                4 * cell_ids_out,
-                4 * cell_ids_out + 1,
-                4 * cell_ids_out + 2,
-                4 * cell_ids_out + 3,
-            ], axis=1).astype(np.int64)
+            children_idx = np.stack(
+                [
+                    4 * cell_ids_out,
+                    4 * cell_ids_out + 1,
+                    4 * cell_ids_out + 2,
+                    4 * cell_ids_out + 3,
+                ],
+                axis=1,
+            ).astype(np.int64)
 
         self.register_buffer(
             "_children_idx",
@@ -840,9 +854,7 @@ class HealPixDown(_SparseOperatorMixin, nn.Module):
             # be sorted
             order = np.argsort(self._cell_ids_in, kind="stable")
             ids_sorted = self._cell_ids_in[order]
-            pos = np.clip(
-                np.searchsorted(ids_sorted, children), 0, len(ids_sorted) - 1
-            )
+            pos = np.clip(np.searchsorted(ids_sorted, children), 0, len(ids_sorted) - 1)
             valid = ids_sorted[pos] == children
             children_idx = np.where(valid, order[pos], 0)
         else:
@@ -896,14 +908,13 @@ class HealPixDown(_SparseOperatorMixin, nn.Module):
             idx = torch.arange(self.N_in, device=self.device).view(self.N_out, 4)
             return idx, torch.ones(idx.shape, dtype=torch.bool, device=self.device)
         valid = getattr(self, "_children_valid", None)
-        if valid is None:   # maxpool: absent children were replaced
-            valid = torch.ones(self._children_idx.shape, dtype=torch.bool,
-                               device=self._children_idx.device)
+        if valid is None:  # maxpool: absent children were replaced
+            valid = torch.ones(
+                self._children_idx.shape, dtype=torch.bool, device=self._children_idx.device
+            )
         return self._children_idx, valid
 
-    def _gather_children(
-        self, t: torch.Tensor
-    ) -> tuple[torch.Tensor, torch.Tensor | None]:
+    def _gather_children(self, t: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor | None]:
         """
         Gather the 4 NESTED children of every output cell (``mode="mean"``).
 
@@ -915,17 +926,16 @@ class HealPixDown(_SparseOperatorMixin, nn.Module):
         if self._blocks:
             # contiguous NESTED blocks: a view, the same values in the same
             # layout as the gather below (so the same result, bit for bit)
-            gathered = t.reshape(t.shape[0], self.N_out, 4)       # [B, N_out, 4]
+            gathered = t.reshape(t.shape[0], self.N_out, 4)  # [B, N_out, 4]
             valid = None
             if self.partial:
-                valid = torch.ones((), dtype=torch.bool,
-                                   device=t.device).expand_as(gathered)
+                valid = torch.ones((), dtype=torch.bool, device=t.device).expand_as(gathered)
             if self.skipna:
                 finite = torch.isfinite(gathered)
                 valid = finite if valid is None else valid & finite
             return gathered, valid
-        idx = self._children_idx.to(device=t.device)            # [N_out, 4]
-        gathered = t[:, idx]                                     # [B, N_out, 4]
+        idx = self._children_idx.to(device=t.device)  # [N_out, 4]
+        gathered = t[:, idx]  # [B, N_out, 4]
         valid = None
         if self.partial:
             valid = self._children_valid.to(device=t.device).expand_as(gathered)
@@ -959,9 +969,7 @@ class HealPixDown(_SparseOperatorMixin, nn.Module):
             raise ValueError("valid_fraction is only defined for mode='mean'.")
         t, is_numpy, lead = _prepare_input(x, self.device, self.dtype)
         if t.shape[1] != self.N_in:
-            raise ValueError(
-                f"Expected input with {self.N_in} pixels, got {t.shape[1]}."
-            )
+            raise ValueError(f"Expected input with {self.N_in} pixels, got {t.shape[1]}.")
         idx, present = self._children()
         if self._blocks:
             gathered = t.reshape(t.shape[0], self.N_out, 4)
@@ -996,7 +1004,8 @@ class HealPixDown(_SparseOperatorMixin, nn.Module):
             torch.stack([rows[valid], idx[valid]]),
             1.0 / n[valid],
             size=(self.N_out, self.N_in),
-            device=idx.device, dtype=vdtype,
+            device=idx.device,
+            dtype=vdtype,
         ).coalesce()
 
     @property
@@ -1015,8 +1024,7 @@ class HealPixDown(_SparseOperatorMixin, nn.Module):
             return self._coverage.cpu().numpy()
         if self.mode != "mean":
             raise ValueError(
-                "coverage is only defined for mode='mean' or "
-                "'smooth_conservative'."
+                "coverage is only defined for mode='mean' or " "'smooth_conservative'."
             )
         return self._children()[1].sum(dim=-1).cpu().numpy() / 4.0
 
@@ -1025,9 +1033,7 @@ class HealPixDown(_SparseOperatorMixin, nn.Module):
         """Output cell ids (coarse-resolution NESTED indices)."""
         return self._cell_ids_out
 
-    def forward(
-        self, x: ArrayLike
-    ) -> tuple[ArrayLike, np.ndarray]:
+    def forward(self, x: ArrayLike) -> tuple[ArrayLike, np.ndarray]:
         """
         Apply the downsampling operator.
 
@@ -1059,13 +1065,11 @@ class HealPixDown(_SparseOperatorMixin, nn.Module):
         B, N = t.shape
 
         if N != self.N_in:
-            raise ValueError(
-                f"Expected input with {self.N_in} pixels, got {N}."
-            )
+            raise ValueError(f"Expected input with {self.N_in} pixels, got {N}.")
 
         if use_csr:
             # M: [N_out, N_in] CSR, built once;  t: [B, N_in]
-            y = self._apply_sparse(t, csr=True)       # [B, N_out]
+            y = self._apply_sparse(t, csr=True)  # [B, N_out]
             if self.mode == "smooth_conservative":
                 y = self._conserve_mean(t, y)
             y = y.to(self.dtype)
@@ -1077,17 +1081,18 @@ class HealPixDown(_SparseOperatorMixin, nn.Module):
             # fused on CUDA (ELL kernel, Triton row sums, add-and-cast; the
             # backward is one ELL gather), _conserve_mean's PyTorch form elsewhere
             fwd, bwd = self._ell_ops()
-            y = _ub.conservative_matmul(t, fwd, bwd, self._coverage, self.dtype,
-                                        self._compute_dtype(), backend=self.backend)
+            y = _ub.conservative_matmul(
+                t, fwd, bwd, self._coverage, self.dtype, self._compute_dtype(), backend=self.backend
+            )
 
         elif self.mode == "mean" and self._blocks and not self.skipna:
             # contiguous NESTED blocks: fused kernel on CUDA, a view elsewhere
             y = _ub.mean4(t, self.backend, partial=self.partial)  # [B, N_out]
 
         elif self.mode == "mean":
-            gathered, valid = self._gather_children(t)          # [B, N_out, 4]
+            gathered, valid = self._gather_children(t)  # [B, N_out, 4]
             if valid is None:
-                y = gathered.mean(dim=-1)                       # [B, N_out]
+                y = gathered.mean(dim=-1)  # [B, N_out]
             else:
                 gathered = torch.where(
                     valid, gathered, torch.zeros((), dtype=t.dtype, device=t.device)
@@ -1095,11 +1100,11 @@ class HealPixDown(_SparseOperatorMixin, nn.Module):
                 y = gathered.sum(dim=-1) / valid.sum(dim=-1).to(t.dtype)
 
         elif self._blocks:  # maxpool on contiguous NESTED blocks: blocks of 4
-            y = _ub.max4(t, self.backend)                        # [B, N_out]
+            y = _ub.max4(t, self.backend)  # [B, N_out]
 
         else:  # maxpool
-            idx = self._children_idx.to(device=t.device)   # [N_out, 4]
-            gathered = t[:, idx]                            # [B, N_out, 4]
-            y = gathered.max(dim=-1).values                 # [B, N_out]
+            idx = self._children_idx.to(device=t.device)  # [N_out, 4]
+            gathered = t[:, idx]  # [B, N_out, 4]
+            y = gathered.max(dim=-1).values  # [B, N_out]
 
         return _restore_output(y, is_numpy, lead), self._cell_ids_out

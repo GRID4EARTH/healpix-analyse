@@ -93,22 +93,16 @@ def _validate_cell_ids(
     raw = np.asarray(cell_ids)
 
     if raw.ndim != 1:
-        raise ValueError(
-            f"'{name}' must be a one-dimensional array."
-        )
+        raise ValueError(f"'{name}' must be a one-dimensional array.")
 
     if raw.dtype == np.bool_ or not np.issubdtype(
         raw.dtype,
         np.integer,
     ):
-        raise TypeError(
-            f"'{name}' must contain integer HEALPix cell IDs."
-        )
+        raise TypeError(f"'{name}' must contain integer HEALPix cell IDs.")
 
     if np.any(raw < 0):
-        raise ValueError(
-            f"'{name}' must contain non-negative HEALPix cell IDs."
-        )
+        raise ValueError(f"'{name}' must contain non-negative HEALPix cell IDs.")
 
     cells = raw.astype(
         np.uint64,
@@ -116,9 +110,7 @@ def _validate_cell_ids(
     )
 
     if np.unique(cells).size != cells.size:
-        raise ValueError(
-            f"'{name}' must not contain duplicate HEALPix cell IDs."
-        )
+        raise ValueError(f"'{name}' must not contain duplicate HEALPix cell IDs.")
 
     return cells
 
@@ -131,26 +123,18 @@ def _validate_max_distance(
         max_distance_m,
         (bool, np.bool_),
     ):
-        raise TypeError(
-            "'max_distance_m' must be a finite non-negative number."
-        )
+        raise TypeError("'max_distance_m' must be a finite non-negative number.")
 
     try:
         distance = float(max_distance_m)
     except (TypeError, ValueError) as exc:
-        raise TypeError(
-            "'max_distance_m' must be a finite non-negative number."
-        ) from exc
+        raise TypeError("'max_distance_m' must be a finite non-negative number.") from exc
 
     if not np.isfinite(distance):
-        raise ValueError(
-            "'max_distance_m' must be finite."
-        )
+        raise ValueError("'max_distance_m' must be finite.")
 
     if distance < 0.0:
-        raise ValueError(
-            "'max_distance_m' must be greater than or equal to zero."
-        )
+        raise ValueError("'max_distance_m' must be greater than or equal to zero.")
 
     return distance
 
@@ -163,21 +147,15 @@ def _validate_azimuth(
         azimuth_rad,
         (bool, np.bool_),
     ):
-        raise TypeError(
-            "'azimuth_rad' must be a finite scalar angle in radians."
-        )
+        raise TypeError("'azimuth_rad' must be a finite scalar angle in radians.")
 
     try:
         azimuth = float(azimuth_rad)
     except (TypeError, ValueError) as exc:
-        raise TypeError(
-            "'azimuth_rad' must be a finite scalar angle in radians."
-        ) from exc
+        raise TypeError("'azimuth_rad' must be a finite scalar angle in radians.") from exc
 
     if not np.isfinite(azimuth):
-        raise ValueError(
-            "'azimuth_rad' must be finite."
-        )
+        raise ValueError("'azimuth_rad' must be finite.")
 
     return azimuth % (2.0 * np.pi)
 
@@ -207,21 +185,12 @@ def _validate_domain(
     if domain_ids.size == 0:
         return domain_ids
 
-    available = set(
-        int(cell)
-        for cell in cell_ids
-    )
+    available = set(int(cell) for cell in cell_ids)
 
-    missing = [
-        int(cell)
-        for cell in domain_ids
-        if int(cell) not in available
-    ]
+    missing = [int(cell) for cell in domain_ids if int(cell) not in available]
 
     if missing:
-        raise ValueError(
-            "'domain' must be a subset of 'cell_ids'."
-        )
+        raise ValueError("'domain' must be a subset of 'cell_ids'.")
 
     return domain_ids
 
@@ -253,19 +222,14 @@ def _validate_values(
         values,
         (np.ndarray, torch.Tensor),
     ):
-        raise TypeError(
-            "'values' must be a NumPy array or PyTorch tensor."
-        )
+        raise TypeError("'values' must be a NumPy array or PyTorch tensor.")
 
     if values.ndim < 1:
-        raise ValueError(
-            "'values' must have at least one dimension."
-        )
+        raise ValueError("'values' must have at least one dimension.")
 
     if values.shape[-1] != number_of_cells:
         raise ValueError(
-            "The last dimension of 'values' must match the number "
-            "of entries in 'cell_ids'."
+            "The last dimension of 'values' must match the number " "of entries in 'cell_ids'."
         )
 
 
@@ -291,26 +255,17 @@ def _restrict_neighbourhoods_to_domain(
     if domain.size == 0:
         return []
 
-    domain_set = {
-        int(cell)
-        for cell in domain
-    }
+    domain_set = {int(cell) for cell in domain}
 
     restricted: list[np.ndarray] = []
 
     for neighbourhood in neighbourhoods:
         kept = np.asarray(
-            [
-                cell
-                for cell in neighbourhood
-                if int(cell) in domain_set
-            ],
+            [cell for cell in neighbourhood if int(cell) in domain_set],
             dtype=np.uint64,
         )
 
-        restricted.append(
-            kept
-        )
+        restricted.append(kept)
 
     return restricted
 
@@ -352,35 +307,20 @@ def _wrap_relative_bearing(
     if not np.any(valid_mask):
         return relative
 
-    valid_bearing = bearing_rad[
-        valid_mask
-    ]
+    valid_bearing = bearing_rad[valid_mask]
 
-    wrapped = (
-        valid_bearing
-        - azimuth_rad
-        + np.pi
-    ) % (
-        2.0 * np.pi
-    ) - np.pi
+    wrapped = (valid_bearing - azimuth_rad + np.pi) % (2.0 * np.pi) - np.pi
 
-    relative[
-        valid_mask
-    ] = wrapped
+    relative[valid_mask] = wrapped
 
-    self_mask = (
-        valid_mask
-        & np.isclose(
-            distance_m,
-            0.0,
-            rtol=0.0,
-            atol=0.0,
-        )
+    self_mask = valid_mask & np.isclose(
+        distance_m,
+        0.0,
+        rtol=0.0,
+        atol=0.0,
     )
 
-    relative[
-        self_mask
-    ] = 0.0
+    relative[self_mask] = 0.0
 
     return relative
 
@@ -413,9 +353,7 @@ def _evaluate_kernel(
     WGS84 geometry.
     """
     if not callable(kernel):
-        raise TypeError(
-            "'kernel' must be callable."
-        )
+        raise TypeError("'kernel' must be callable.")
 
     weights = np.zeros(
         geometry.distance_m.shape,
@@ -427,13 +365,9 @@ def _evaluate_kernel(
     if not np.any(valid):
         return weights
 
-    distance = geometry.distance_m[
-        valid
-    ]
+    distance = geometry.distance_m[valid]
 
-    relative_bearing = relative_bearing_rad[
-        valid
-    ]
+    relative_bearing = relative_bearing_rad[valid]
 
     raw_weights = kernel(
         distance,
@@ -444,16 +378,9 @@ def _evaluate_kernel(
         raw_weights,
         torch.Tensor,
     ):
-        raw_weights = (
-            raw_weights
-            .detach()
-            .cpu()
-            .numpy()
-        )
+        raw_weights = raw_weights.detach().cpu().numpy()
 
-    raw_weights = np.asarray(
-        raw_weights
-    )
+    raw_weights = np.asarray(raw_weights)
 
     if raw_weights.ndim == 0:
         valid_weights = np.full(
@@ -476,16 +403,10 @@ def _evaluate_kernel(
                 "broadcastable to the number of valid neighbour pairs."
             ) from exc
 
-    if not np.all(
-        np.isfinite(valid_weights)
-    ):
-        raise ValueError(
-            "'kernel' returned non-finite weights for valid neighbour pairs."
-        )
+    if not np.all(np.isfinite(valid_weights)):
+        raise ValueError("'kernel' returned non-finite weights for valid neighbour pairs.")
 
-    weights[
-        valid
-    ] = valid_weights
+    weights[valid] = valid_weights
 
     return weights
 
@@ -758,30 +679,21 @@ def directional_filter(
         domain,
     )
 
-    distance = _validate_max_distance(
-        max_distance_m
-    )
+    distance = _validate_max_distance(max_distance_m)
 
-    azimuth = _validate_azimuth(
-        azimuth_rad
-    )
+    azimuth = _validate_azimuth(azimuth_rad)
 
     if not isinstance(
         normalize,
         (bool, np.bool_),
     ):
-        raise TypeError(
-            "'normalize' must be a boolean."
-        )
+        raise TypeError("'normalize' must be a boolean.")
 
-    normalize = bool(
-        normalize
-    )
+    normalize = bool(normalize)
 
     if ellipsoid != "WGS84":
         raise NotImplementedError(
-            "Directional filtering currently supports "
-            "ellipsoid='WGS84' only."
+            "Directional filtering currently supports " "ellipsoid='WGS84' only."
         )
 
     if output_domain.size == 0:
@@ -861,14 +773,13 @@ def directional_filter(
         relative_bearing,
     )
     return weighted_neighbourhood_reduce(
-    values,
-    cells,
-    geometry.neighbour_ids,
-    geometry.valid_mask,
-    weights,
-    normalize=normalize,
+        values,
+        cells,
+        geometry.neighbour_ids,
+        geometry.valid_mask,
+        weights,
+        normalize=normalize,
     )
-
 
 
 __all__ = [

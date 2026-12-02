@@ -39,6 +39,7 @@ def _sync_notebooks(app):
 def setup(app):
     app.connect("builder-inited", _sync_notebooks)
 
+
 # ---------------------------------------------------------------------------
 # Project information
 # ---------------------------------------------------------------------------

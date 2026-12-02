@@ -135,18 +135,12 @@ def _circular_power_spectrum_tensor(
         device=spectrum.device,
         dtype=real_dtype,
     )
-    frequency_y, frequency_x = torch.meshgrid(
-        frequency_1d, frequency_1d, indexing="ij"
-    )
-    radial_frequency = torch.sqrt(
-        frequency_x.square() + frequency_y.square()
-    ).reshape(-1)
+    frequency_y, frequency_x = torch.meshgrid(frequency_1d, frequency_1d, indexing="ij")
+    radial_frequency = torch.sqrt(frequency_x.square() + frequency_y.square()).reshape(-1)
 
     nyquist = 0.5 / pixel_size
     max_axis_frequency = (grid_size // 2) / (grid_size * pixel_size)
-    max_frequency = (
-        math.sqrt(2.0) * max_axis_frequency if include_corners else nyquist
-    )
+    max_frequency = math.sqrt(2.0) * max_axis_frequency if include_corners else nyquist
     scaled_radius = radial_frequency * (n_bins / max_frequency)
     bin_indices = torch.floor(scaled_radius).to(torch.long)
     tolerance = 4.0 * torch.finfo(real_dtype).eps * max_frequency
@@ -156,9 +150,7 @@ def _circular_power_spectrum_tensor(
     leading_shape = spectrum.shape[:-2]
     power_2d = spectrum.abs().square().reshape(-1, grid_size * grid_size)
     selected_power = power_2d[:, valid]
-    selected_bins = bin_indices[valid].reshape(1, -1).expand(
-        selected_power.shape[0], -1
-    )
+    selected_bins = bin_indices[valid].reshape(1, -1).expand(selected_power.shape[0], -1)
     power_sum = torch.zeros(
         (selected_power.shape[0], n_bins),
         dtype=real_dtype,
@@ -181,9 +173,7 @@ def _circular_power_spectrum_tensor(
     radial_power = radial_power.reshape(*leading_shape, n_bins)
 
     bin_width = max_frequency / n_bins
-    bin_centres = (
-        torch.arange(n_bins, device=spectrum.device, dtype=real_dtype) + 0.5
-    ) * bin_width
+    bin_centres = (torch.arange(n_bins, device=spectrum.device, dtype=real_dtype) + 0.5) * bin_width
     return bin_centres, radial_power
 
 
@@ -312,9 +302,7 @@ class LocalFFT(nn.Module):
         lon = np.deg2rad(lon_deg)
         lat = np.deg2rad(lat_deg)
         cos_lat = np.cos(lat)
-        vectors = np.column_stack(
-            (cos_lat * np.cos(lon), cos_lat * np.sin(lon), np.sin(lat))
-        )
+        vectors = np.column_stack((cos_lat * np.cos(lon), cos_lat * np.sin(lon), np.sin(lat)))
 
         centre = vectors.mean(axis=0)
         centre_norm = float(np.linalg.norm(centre))
@@ -359,9 +347,7 @@ class LocalFFT(nn.Module):
         if grid_size is None:
             grid_size = _next_power_of_two(required_size)
         elif int(grid_size) != grid_size or int(grid_size) < required_size:
-            raise ValueError(
-                f"grid_size must be an integer >= {required_size} for this patch"
-            )
+            raise ValueError(f"grid_size must be an integer >= {required_size} for this patch")
         self.grid_size = int(grid_size)
         self.grid_shape = (self.grid_size, self.grid_size)
 
@@ -409,9 +395,7 @@ class LocalFFT(nn.Module):
         )
         density.scatter_add_(0, indices_t.reshape(-1), weights_t.reshape(-1))
         self.register_buffer("_grid_density", density)
-        inverse_density = torch.where(
-            density > 0, density.reciprocal(), torch.zeros_like(density)
-        )
+        inverse_density = torch.where(density > 0, density.reciprocal(), torch.zeros_like(density))
         self.register_buffer("_grid_inverse_density", inverse_density)
 
         self.centre_lon_deg = float(np.rad2deg(math.atan2(centre[1], centre[0])) % 360.0)
@@ -493,9 +477,7 @@ class LocalFFT(nn.Module):
             flat_grid = flat_grid * self._grid_inverse_density
         batch_size = flat_grid.shape[0]
         indices = self._grid_indices.reshape(1, -1).expand(batch_size, -1)
-        samples = torch.gather(flat_grid, 1, indices).reshape(
-            batch_size, self.n_cells, 4
-        )
+        samples = torch.gather(flat_grid, 1, indices).reshape(batch_size, self.n_cells, 4)
         samples = (samples * self._grid_weights).sum(dim=-1)
         return samples.reshape(*leading_shape, self.n_cells)
 
@@ -523,9 +505,7 @@ class LocalFFT(nn.Module):
         is_numpy = isinstance(spectrum, np.ndarray)
         if not is_numpy and not torch.is_tensor(spectrum):
             raise TypeError("spectrum must be a numpy.ndarray or torch.Tensor")
-        tensor = torch.as_tensor(spectrum, device=self.cell_ids.device).to(
-            dtype=self.cdtype
-        )
+        tensor = torch.as_tensor(spectrum, device=self.cell_ids.device).to(dtype=self.cdtype)
         if tensor.ndim < 2 or tuple(tensor.shape[-2:]) != self.grid_shape:
             raise ValueError(
                 f"The last two spectrum dimensions must be {self.grid_shape}, "
@@ -622,8 +602,8 @@ class LocalFFT(nn.Module):
         numpy.ndarray, shape [N] or [N, 2]
         """
         g2 = self.grid_size * self.grid_size
-        indices = self._grid_indices.cpu().numpy()                      # [N, 4]
-        weights = self._grid_weights.cpu().numpy().astype(np.float64)   # [N, 4]
+        indices = self._grid_indices.cpu().numpy()  # [N, 4]
+        weights = self._grid_weights.cpu().numpy().astype(np.float64)  # [N, 4]
         inverse = self._grid_inverse_density.cpu().numpy().astype(np.float64)
         x = self.projected_x.cpu().numpy().astype(np.float64) / self.pixel_size_rad
         y = self.projected_y.cpu().numpy().astype(np.float64) / self.pixel_size_rad
@@ -635,9 +615,9 @@ class LocalFFT(nn.Module):
         # O(N): the N x N matrix R is never formed.
         flat = indices.reshape(-1)
         w_flat = weights.reshape(-1)
-        s0 = np.bincount(flat, weights=w_flat, minlength=g2)          # sum_i G[i, g]
-        outer = weights * inverse[indices]                             # G[j, g] inverse[g]
-        mass = (outer * s0[indices]).sum(axis=1)                       # sum_i R[i, j]
+        s0 = np.bincount(flat, weights=w_flat, minlength=g2)  # sum_i G[i, g]
+        outer = weights * inverse[indices]  # G[j, g] inverse[g]
+        mass = (outer * s0[indices]).sum(axis=1)  # sum_i R[i, j]
         m2 = []
         for axis in (x, y):
             a = np.repeat(axis, indices.shape[1])
@@ -653,9 +633,7 @@ class LocalFFT(nn.Module):
             return np.sqrt(m2)
         return np.sqrt(0.5 * m2.sum(axis=-1))
 
-    def check_width(
-        self, sigma_px: float, *, on_below: str = "warn", stacklevel: int = 2
-    ) -> bool:
+    def check_width(self, sigma_px: float, *, on_below: str = "warn", stacklevel: int = 2) -> bool:
         """Check a Gaussian width (grid pixels) against this patch's blur floor.
 
         The floor used is the median over the cells of :meth:`blur_floor_px`,

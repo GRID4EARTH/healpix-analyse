@@ -148,9 +148,7 @@ def benchmark(args: argparse.Namespace) -> dict[str, object]:
         for connectivity in ("edge", "edge_or_vertex"):
             # GEO calls the full neighbourhood "all" and starts it at S; the
             # adapter rotates it to start at SW.
-            backend_connectivity = (
-                "all" if connectivity == "edge_or_vertex" else connectivity
-            )
+            backend_connectivity = "all" if connectivity == "edge_or_vertex" else connectivity
             backend_shift = -1 if connectivity == "edge_or_vertex" else 0
 
             functions = {

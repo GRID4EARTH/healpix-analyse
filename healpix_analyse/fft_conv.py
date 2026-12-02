@@ -47,13 +47,10 @@ def _prepare_input(
         tensor = tensor.unsqueeze(1)
     elif tensor.ndim != 3:
         raise ValueError(
-            "Input must have shape [N], [B, N] or [B, C, N], "
-            f"got {tuple(tensor.shape)}"
+            "Input must have shape [N], [B, N] or [B, C, N], " f"got {tuple(tensor.shape)}"
         )
     if tensor.shape[1] != in_channels:
-        raise ValueError(
-            f"Expected in_channels={in_channels}, got {tensor.shape[1]}"
-        )
+        raise ValueError(f"Expected in_channels={in_channels}, got {tensor.shape[1]}")
     if tensor.shape[2] != n_cells:
         raise ValueError(f"Expected {n_cells} HEALPix values, got {tensor.shape[2]}")
     return tensor, is_numpy, was_1d
@@ -267,13 +264,9 @@ class HealPixFFTConv(nn.Module):
             if bias is None:
                 self.bias.zero_()
             else:
-                bias_tensor = torch.as_tensor(
-                    bias, dtype=self.dtype, device=self.device
-                ).ravel()
+                bias_tensor = torch.as_tensor(bias, dtype=self.dtype, device=self.device).ravel()
                 if bias_tensor.numel() != self.out_channels:
-                    raise ValueError(
-                        f"bias must contain {self.out_channels} values"
-                    )
+                    raise ValueError(f"bias must contain {self.out_channels} values")
                 self.bias.copy_(bias_tensor)
         self.weight.requires_grad_(requires_grad)
         self.bias.requires_grad_(requires_grad)
@@ -329,9 +322,7 @@ class HealPixFFTConv(nn.Module):
             raise ValueError("on_truncated must be 'warn', 'error' or 'ignore'")
         if unit not in ("pixel", "rad"):
             raise ValueError("unit must be 'pixel' or 'rad'")
-        sigma_px = float(sigma) / (
-            self.transform.pixel_size_rad if unit == "rad" else 1.0
-        )
+        sigma_px = float(sigma) / (self.transform.pixel_size_rad if unit == "rad" else 1.0)
         self.transform.check_width(sigma_px, on_below=on_below, stacklevel=3)
         half = self.kernel_sz // 2
         if half < 3.0 * sigma_px and on_truncated != "ignore":
@@ -364,11 +355,7 @@ class HealPixFFTConv(nn.Module):
 
     def _kernel_fft(self) -> torch.Tensor:
         """Return flipped-kernel spectra as ``[C_out,C_in,FH,FW//2+1]``."""
-        may_cache = (
-            self.cache_kernel_fft
-            and not self.training
-            and not torch.is_grad_enabled()
-        )
+        may_cache = self.cache_kernel_fft and not self.training and not torch.is_grad_enabled()
         version = self.weight._version
         if (
             may_cache
@@ -397,9 +384,7 @@ class HealPixFFTConv(nn.Module):
             n_cells=self.n_cells,
         )
         projected = self.transform._project_tensor(tensor)
-        input_fft = torch.fft.rfft2(
-            projected, s=self.fft_shape, norm="backward"
-        )
+        input_fft = torch.fft.rfft2(projected, s=self.fft_shape, norm="backward")
         kernel_fft = self._kernel_fft()
         batch_size = input_fft.shape[0]
         freq_h, freq_w = input_fft.shape[-2:]
@@ -422,9 +407,7 @@ class HealPixFFTConv(nn.Module):
             .permute(2, 3, 0, 1)
             .contiguous()
         )
-        full = torch.fft.irfft2(
-            output_fft, s=self.fft_shape, norm="backward"
-        )
+        full = torch.fft.irfft2(output_fft, s=self.fft_shape, norm="backward")
         start = self._same_start
         stop = start + self.grid_size
         same_grid = full[..., start:stop, start:stop]

@@ -51,9 +51,7 @@ from healpix_analyse.neighbour_reduce import (
 
 ArrayLike = np.ndarray | torch.Tensor
 
-GradientMethod = Literal[
-    "least_squares",
-]
+GradientMethod = Literal["least_squares",]
 
 
 def _validate_method(
@@ -65,16 +63,12 @@ def _validate_method(
         method,
         str,
     ):
-        raise TypeError(
-            "'method' must be a string."
-        )
+        raise TypeError("'method' must be a string.")
 
     method = method.strip().lower()
 
     if method != "least_squares":
-        raise ValueError(
-            "'method' must be 'least_squares'."
-        )
+        raise ValueError("'method' must be 'least_squares'.")
 
     return method
 
@@ -88,43 +82,29 @@ def _validate_values(
 
     if torch.is_tensor(values):
         if values.ndim != 1:
-            raise ValueError(
-                "'values' must be a one-dimensional array."
-            )
+            raise ValueError("'values' must be a one-dimensional array.")
 
         if values.numel() != number_of_cells:
-            raise ValueError(
-                "'values' and 'cell_ids' must have the same length."
-            )
+            raise ValueError("'values' and 'cell_ids' must have the same length.")
 
         if values.dtype == torch.bool:
-            raise TypeError(
-                "'values' must contain numerical scalar values, not bool."
-            )
+            raise TypeError("'values' must contain numerical scalar values, not bool.")
 
         return
 
-    array = np.asarray(
-        values
-    )
+    array = np.asarray(values)
 
     if array.ndim != 1:
-        raise ValueError(
-            "'values' must be a one-dimensional array."
-        )
+        raise ValueError("'values' must be a one-dimensional array.")
 
     if array.size != number_of_cells:
-        raise ValueError(
-            "'values' and 'cell_ids' must have the same length."
-        )
+        raise ValueError("'values' and 'cell_ids' must have the same length.")
 
     if array.dtype == np.bool_ or not np.issubdtype(
         array.dtype,
         np.number,
     ):
-        raise TypeError(
-            "'values' must contain numerical scalar values."
-        )
+        raise TypeError("'values' must contain numerical scalar values.")
 
 
 def _lookup_positions(
@@ -139,9 +119,7 @@ def _lookup_positions(
     dictionary lookup for every centre-neighbour pair.
     """
 
-    query = np.asarray(
-        query_ids
-    )
+    query = np.asarray(query_ids)
 
     reference = np.asarray(
         reference_ids,
@@ -157,60 +135,34 @@ def _lookup_positions(
     if query.size == 0 or reference.size == 0:
         return result
 
-    valid_query = (
-        query >= 0
-    )
+    valid_query = query >= 0
 
-    if not np.any(
-        valid_query
-    ):
+    if not np.any(valid_query):
         return result
 
-    query_valid = query[
-        valid_query
-    ].astype(
+    query_valid = query[valid_query].astype(
         np.uint64,
         copy=False,
     )
 
-    order = np.argsort(
-        reference
-    )
+    order = np.argsort(reference)
 
-    sorted_reference = reference[
-        order
-    ]
+    sorted_reference = reference[order]
 
     insertion = np.searchsorted(
         sorted_reference,
         query_valid,
     )
 
-    inside = (
-        insertion
-        < sorted_reference.size
-    )
+    inside = insertion < sorted_reference.size
 
     found = np.zeros(
         query_valid.shape,
         dtype=bool,
     )
 
-    if np.any(
-        inside
-    ):
-        found[
-            inside
-        ] = (
-            sorted_reference[
-                insertion[
-                    inside
-                ]
-            ]
-            == query_valid[
-                inside
-            ]
-        )
+    if np.any(inside):
+        found[inside] = sorted_reference[insertion[inside]] == query_valid[inside]
 
     valid_result = np.full(
         query_valid.shape,
@@ -218,17 +170,9 @@ def _lookup_positions(
         dtype=np.int64,
     )
 
-    valid_result[
-        found
-    ] = order[
-        insertion[
-            found
-        ]
-    ]
+    valid_result[found] = order[insertion[found]]
 
-    result[
-        valid_query
-    ] = valid_result
+    result[valid_query] = valid_result
 
     return result
 
@@ -263,12 +207,8 @@ def _prepare_gradient_geometry(
         cell_ids,
     )
 
-    if np.any(
-        center_positions < 0
-    ):
-        raise ValueError(
-            "'domain' must be a subset of 'cell_ids'."
-        )
+    if np.any(center_positions < 0):
+        raise ValueError("'domain' must be a subset of 'cell_ids'.")
 
     geometry = build_relative_geometry(
         domain,
@@ -289,19 +229,11 @@ def _prepare_gradient_geometry(
         dtype=np.int64,
     )
 
-    valid = (
-        domain_positions >= 0
-    )
+    valid = domain_positions >= 0
 
     # Convert domain-relative positions to positions in the original
     # ``values`` / ``cell_ids`` arrays.
-    neighbour_positions[
-        valid
-    ] = center_positions[
-        domain_positions[
-            valid
-        ]
-    ]
+    neighbour_positions[valid] = center_positions[domain_positions[valid]]
 
     return (
         geometry,
@@ -321,9 +253,7 @@ def _numpy_output_dtype(
     ):
         return dtype
 
-    return np.dtype(
-        np.float64
-    )
+    return np.dtype(np.float64)
 
 
 def _torch_output_dtype(
@@ -347,9 +277,7 @@ def _numpy_gradient_from_geometry(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Evaluate least-squares gradients using NumPy."""
 
-    dtype = _numpy_output_dtype(
-        values.dtype
-    )
+    dtype = _numpy_output_dtype(values.dtype)
 
     work = values.astype(
         dtype,
@@ -371,27 +299,16 @@ def _numpy_gradient_from_geometry(
         0,
     )
 
-    gathered = work[
-        safe_positions
-    ]
+    gathered = work[safe_positions]
 
-    center_values = work[
-        center_positions
-    ]
+    center_values = work[center_positions]
 
-    finite_center = np.isfinite(
-        center_values
-    )
+    finite_center = np.isfinite(center_values)
 
-    finite_neighbour = np.isfinite(
-        gathered
-    )
+    finite_neighbour = np.isfinite(gathered)
 
     valid = (
-        geometry.valid_mask
-        & (neighbour_positions >= 0)
-        & finite_neighbour
-        & finite_center[:, None]
+        geometry.valid_mask & (neighbour_positions >= 0) & finite_neighbour & finite_center[:, None]
     )
 
     # Remove NaN / inf values before arithmetic.  Invalid entries receive
@@ -408,10 +325,7 @@ def _numpy_gradient_from_geometry(
         0.0,
     )
 
-    delta = (
-        safe_gathered
-        - safe_center[:, None]
-    )
+    delta = safe_gathered - safe_center[:, None]
 
     valid_float = valid.astype(
         dtype,
@@ -430,10 +344,7 @@ def _numpy_gradient_from_geometry(
         0.0,
     )
 
-    delta = (
-        delta
-        * valid_float
-    )
+    delta = delta * valid_float
 
     # Normal equations for
     #
@@ -444,71 +355,47 @@ def _numpy_gradient_from_geometry(
     # every HEALPix cell and is equivalent to the unweighted 2-D fit when
     # the local geometry has rank two.
     s_ee = np.sum(
-        east_safe
-        * east_safe,
+        east_safe * east_safe,
         axis=1,
     )
 
     s_en = np.sum(
-        east_safe
-        * north_safe,
+        east_safe * north_safe,
         axis=1,
     )
 
     s_nn = np.sum(
-        north_safe
-        * north_safe,
+        north_safe * north_safe,
         axis=1,
     )
 
     rhs_e = np.sum(
-        east_safe
-        * delta,
+        east_safe * delta,
         axis=1,
     )
 
     rhs_n = np.sum(
-        north_safe
-        * delta,
+        north_safe * delta,
         axis=1,
     )
 
-    determinant = (
-        s_ee
-        * s_nn
-        - s_en
-        * s_en
-    )
+    determinant = s_ee * s_nn - s_en * s_en
 
     number_of_valid_neighbours = np.sum(
         valid,
         axis=1,
     )
 
-    epsilon = np.finfo(
-        dtype
-    ).eps
+    epsilon = np.finfo(dtype).eps
 
     rank_scale = np.maximum(
-        s_ee
-        * s_nn,
+        s_ee * s_nn,
         1.0,
     )
 
-    full_rank = (
-        determinant
-        > (
-            100.0
-            * epsilon
-            * rank_scale
-        )
-    )
+    full_rank = determinant > (100.0 * epsilon * rank_scale)
 
-    solvable = (
-        finite_center
-        & (number_of_valid_neighbours >= 2)
-        & full_rank
-    )
+    solvable = finite_center & (number_of_valid_neighbours >= 2) & full_rank
 
     safe_determinant = np.where(
         solvable,
@@ -516,19 +403,9 @@ def _numpy_gradient_from_geometry(
         1.0,
     )
 
-    grad_east = (
-        rhs_e
-        * s_nn
-        - rhs_n
-        * s_en
-    ) / safe_determinant
+    grad_east = (rhs_e * s_nn - rhs_n * s_en) / safe_determinant
 
-    grad_north = (
-        rhs_n
-        * s_ee
-        - rhs_e
-        * s_en
-    ) / safe_determinant
+    grad_north = (rhs_n * s_ee - rhs_e * s_en) / safe_determinant
 
     grad_east = np.where(
         solvable,
@@ -564,13 +441,9 @@ def _torch_gradient_from_geometry(
     :func:`healpix_analyse._stencil_backend.lsq_gradient`.
     """
 
-    dtype = _torch_output_dtype(
-        values
-    )
+    dtype = _torch_output_dtype(values)
 
-    work = values.to(
-        dtype=dtype
-    )
+    work = values.to(dtype=dtype)
 
     device = work.device
 
@@ -604,9 +477,7 @@ def _torch_gradient_from_geometry(
         device=device,
     )
 
-    safe_positions = positions.clamp_min(
-        0
-    )
+    safe_positions = positions.clamp_min(0)
 
     gathered = torch.index_select(
         work,
@@ -623,45 +494,27 @@ def _torch_gradient_from_geometry(
         centers,
     )
 
-    finite_center = torch.isfinite(
-        center_values
-    )
+    finite_center = torch.isfinite(center_values)
 
-    finite_neighbour = torch.isfinite(
-        gathered
-    )
+    finite_neighbour = torch.isfinite(gathered)
 
-    valid = (
-        geometry_valid
-        & (positions >= 0)
-        & finite_neighbour
-        & finite_center[..., None]
-    )
+    valid = geometry_valid & (positions >= 0) & finite_neighbour & finite_center[..., None]
 
     safe_gathered = torch.where(
         finite_neighbour,
         gathered,
-        torch.zeros_like(
-            gathered
-        ),
+        torch.zeros_like(gathered),
     )
 
     safe_center = torch.where(
         finite_center,
         center_values,
-        torch.zeros_like(
-            center_values
-        ),
+        torch.zeros_like(center_values),
     )
 
-    delta = (
-        safe_gathered
-        - safe_center[..., None]
-    )
+    delta = safe_gathered - safe_center[..., None]
 
-    zeros = torch.zeros_like(
-        east
-    )
+    zeros = torch.zeros_like(east)
 
     east_safe = torch.where(
         valid,
@@ -678,101 +531,61 @@ def _torch_gradient_from_geometry(
     delta = torch.where(
         valid,
         delta,
-        torch.zeros_like(
-            delta
-        ),
+        torch.zeros_like(delta),
     )
 
     s_ee = torch.sum(
-        east_safe
-        * east_safe,
+        east_safe * east_safe,
         dim=-1,
     )
 
     s_en = torch.sum(
-        east_safe
-        * north_safe,
+        east_safe * north_safe,
         dim=-1,
     )
 
     s_nn = torch.sum(
-        north_safe
-        * north_safe,
+        north_safe * north_safe,
         dim=-1,
     )
 
     rhs_e = torch.sum(
-        east_safe
-        * delta,
+        east_safe * delta,
         dim=-1,
     )
 
     rhs_n = torch.sum(
-        north_safe
-        * delta,
+        north_safe * delta,
         dim=-1,
     )
 
-    determinant = (
-        s_ee
-        * s_nn
-        - s_en
-        * s_en
-    )
+    determinant = s_ee * s_nn - s_en * s_en
 
     number_of_valid_neighbours = torch.sum(
         valid,
         dim=-1,
     )
 
-    epsilon = torch.finfo(
-        dtype
-    ).eps
+    epsilon = torch.finfo(dtype).eps
 
     rank_scale = torch.maximum(
-        s_ee
-        * s_nn,
-        torch.ones_like(
-            determinant
-        ),
+        s_ee * s_nn,
+        torch.ones_like(determinant),
     )
 
-    full_rank = (
-        determinant
-        > (
-            100.0
-            * epsilon
-            * rank_scale
-        )
-    )
+    full_rank = determinant > (100.0 * epsilon * rank_scale)
 
-    solvable = (
-        finite_center
-        & (number_of_valid_neighbours >= 2)
-        & full_rank
-    )
+    solvable = finite_center & (number_of_valid_neighbours >= 2) & full_rank
 
     safe_determinant = torch.where(
         solvable,
         determinant,
-        torch.ones_like(
-            determinant
-        ),
+        torch.ones_like(determinant),
     )
 
-    grad_east = (
-        rhs_e
-        * s_nn
-        - rhs_n
-        * s_en
-    ) / safe_determinant
+    grad_east = (rhs_e * s_nn - rhs_n * s_en) / safe_determinant
 
-    grad_north = (
-        rhs_n
-        * s_ee
-        - rhs_e
-        * s_en
-    ) / safe_determinant
+    grad_north = (rhs_n * s_ee - rhs_e * s_en) / safe_determinant
 
     nan = torch.full_like(
         grad_east,
@@ -841,12 +654,8 @@ class HealPixGradient:
         domain=None,
         method: GradientMethod = "least_squares",
     ) -> None:
-        self.refinement_level = _validate_refinement_level(
-            refinement_level
-        )
-        self.method = _validate_method(
-            method
-        )
+        self.refinement_level = _validate_refinement_level(refinement_level)
+        self.method = _validate_method(method)
         self.cell_ids = _normalise_ids(
             cell_ids,
             name="cell_ids",
@@ -915,29 +724,25 @@ class HealPixGradient:
         """
 
         if backend not in BACKENDS:
-            raise ValueError(
-                f"'backend' must be one of {BACKENDS}, got {backend!r}."
-            )
+            raise ValueError(f"'backend' must be one of {BACKENDS}, got {backend!r}.")
 
         n_cells = self.cell_ids.size
 
         if torch.is_tensor(values):
             if values.ndim < 1 or values.shape[-1] != n_cells:
                 raise ValueError(
-                    "The last dimension of 'values' must match "
-                    "the number of 'cell_ids'."
+                    "The last dimension of 'values' must match " "the number of 'cell_ids'."
                 )
 
             if values.dtype == torch.bool:
-                raise TypeError(
-                    "'values' must contain numerical scalar values, not bool."
-                )
+                raise TypeError("'values' must contain numerical scalar values, not bool.")
 
             # The fused kernels run on CUDA with Triton (float16 / bfloat16
             # with fp32 accumulation).  Elsewhere the materialised reference
             # is used: on CPU it is faster than a loop over the neighbours.
             fused = (
-                values.dtype in (
+                values.dtype
+                in (
                     torch.float16,
                     torch.bfloat16,
                     torch.float32,
@@ -969,23 +774,18 @@ class HealPixGradient:
                 grad_north.reshape(*leading, self.domain.size),
             )
 
-        array = np.asarray(
-            values
-        )
+        array = np.asarray(values)
 
         if array.ndim < 1 or array.shape[-1] != n_cells:
             raise ValueError(
-                "The last dimension of 'values' must match "
-                "the number of 'cell_ids'."
+                "The last dimension of 'values' must match " "the number of 'cell_ids'."
             )
 
         if array.dtype == np.bool_ or not np.issubdtype(
             array.dtype,
             np.number,
         ):
-            raise TypeError(
-                "'values' must contain numerical scalar values."
-            )
+            raise TypeError("'values' must contain numerical scalar values.")
 
         if array.ndim == 1:
             return _numpy_gradient_from_geometry(
@@ -1053,9 +853,7 @@ def _hypot(
     grad_east,
     grad_north,
 ):
-    if torch.is_tensor(
-        grad_east
-    ):
+    if torch.is_tensor(grad_east):
         return torch.hypot(
             grad_east,
             grad_north,
@@ -1072,41 +870,21 @@ def _directional(
     grad_north,
     azimuth_rad,
 ):
-    if torch.is_tensor(
-        grad_east
-    ):
+    if torch.is_tensor(grad_east):
         azimuth = torch.as_tensor(
             azimuth_rad,
             dtype=grad_east.dtype,
             device=grad_east.device,
         )
 
-        return (
-            grad_east
-            * torch.sin(
-                azimuth
-            )
-            + grad_north
-            * torch.cos(
-                azimuth
-            )
-        )
+        return grad_east * torch.sin(azimuth) + grad_north * torch.cos(azimuth)
 
     azimuth = np.asarray(
         azimuth_rad,
         dtype=grad_east.dtype,
     )
 
-    return (
-        grad_east
-        * np.sin(
-            azimuth
-        )
-        + grad_north
-        * np.cos(
-            azimuth
-        )
-    )
+    return grad_east * np.sin(azimuth) + grad_north * np.cos(azimuth)
 
 
 def gradient(
@@ -1169,13 +947,9 @@ def gradient(
     East/North are derived from WGS84 centre-to-centre geodesic geometry.
     """
 
-    refinement_level = _validate_refinement_level(
-        refinement_level
-    )
+    refinement_level = _validate_refinement_level(refinement_level)
 
-    _validate_method(
-        method
-    )
+    _validate_method(method)
 
     cells = _normalise_ids(
         cell_ids,
@@ -1195,9 +969,7 @@ def gradient(
         method=method,
     )
 
-    return operator(
-        values
-    )
+    return operator(values)
 
 
 def gradient_magnitude(

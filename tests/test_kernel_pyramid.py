@@ -53,12 +53,18 @@ def test_single_band_fidelity_vs_direct_oracle_smooth_field(kernel_factory, kern
 
     y_conv = np.asarray(kp.convs[0](x)).reshape(-1)
     y_ref = direct_spherical_convolution(
-        x, decomp.cell_ids_per_scale[0], decomp.levels[0], kernel,
-        kernel_sz=kernel_sz, ellipsoid="sphere", restore_mask=False, normalize=False,
+        x,
+        decomp.cell_ids_per_scale[0],
+        decomp.levels[0],
+        kernel,
+        kernel_sz=kernel_sz,
+        ellipsoid="sphere",
+        restore_mask=False,
+        normalize=False,
     )
 
     err = np.abs(y_conv - y_ref)
-    rel_rms = np.sqrt(np.mean(err ** 2)) / np.sqrt(np.mean(y_ref ** 2))
+    rel_rms = np.sqrt(np.mean(err**2)) / np.sqrt(np.mean(y_ref**2))
     # HealPixConv's bilinear stencil binding closely approximates the
     # continuous kernel for spatially-smooth fields; measured at ~4-5% RMS
     # for these profiles at level=5 -- a generous margin is kept here.
@@ -84,16 +90,24 @@ def test_single_band_white_noise_sensitivity_is_characterized(capsys):
         decomp, kernel, compact_kernel_sz=5, gauge_type="phi", dtype=torch.float64
     )
     rng = np.random.default_rng(0)
-    npix = 12 * 4 ** level
+    npix = 12 * 4**level
     x = rng.standard_normal(npix)
 
     y_conv = np.asarray(kp.convs[0](x)).reshape(-1)
     y_ref = direct_spherical_convolution(
-        x, decomp.cell_ids_per_scale[0], decomp.levels[0], kernel,
-        kernel_sz=5, ellipsoid="sphere", restore_mask=False, normalize=False,
+        x,
+        decomp.cell_ids_per_scale[0],
+        decomp.levels[0],
+        kernel,
+        kernel_sz=5,
+        ellipsoid="sphere",
+        restore_mask=False,
+        normalize=False,
     )
-    rel_rms = np.sqrt(np.mean((y_conv - y_ref) ** 2)) / np.sqrt(np.mean(y_ref ** 2))
-    print(f"[measured] white-noise rel RMS error, Gaussian sigma=1.2pix, kernel_sz=5: {rel_rms:.4f}")
+    rel_rms = np.sqrt(np.mean((y_conv - y_ref) ** 2)) / np.sqrt(np.mean(y_ref**2))
+    print(
+        f"[measured] white-noise rel RMS error, Gaussian sigma=1.2pix, kernel_sz=5: {rel_rms:.4f}"
+    )
     assert 0.0 < rel_rms < 0.6
 
 
@@ -117,12 +131,20 @@ def test_larger_kernel_is_not_worse_than_smaller_kernel(capsys):
         )
         y_conv = np.asarray(kp.convs[0](x)).reshape(-1)
         y_ref = direct_spherical_convolution(
-            x, decomp.cell_ids_per_scale[0], decomp.levels[0], kernel,
-            kernel_sz=ksz, ellipsoid="sphere", restore_mask=False, normalize=False,
+            x,
+            decomp.cell_ids_per_scale[0],
+            decomp.levels[0],
+            kernel,
+            kernel_sz=ksz,
+            ellipsoid="sphere",
+            restore_mask=False,
+            normalize=False,
         )
-        errs[ksz] = np.sqrt(np.mean((y_conv - y_ref) ** 2)) / np.sqrt(np.mean(y_ref ** 2))
+        errs[ksz] = np.sqrt(np.mean((y_conv - y_ref) ** 2)) / np.sqrt(np.mean(y_ref**2))
 
-    print(f"[measured] Lorentzian(scale=2.0pix) smooth-field rel RMS: 5x5={errs[5]:.4f} 7x7={errs[7]:.4f}")
+    print(
+        f"[measured] Lorentzian(scale=2.0pix) smooth-field rel RMS: 5x5={errs[5]:.4f} 7x7={errs[7]:.4f}"
+    )
     assert errs[7] <= errs[5] * 1.5  # generous margin; the point is no blow-up
 
 
@@ -138,7 +160,10 @@ def test_weights_from_finest_band_are_shared_identically_across_bands():
     level = 5
     decomp = HealPixDecomp(level=level, ellipsoid="sphere", dtype=torch.float64, Jmax=3)
     kp = HealPixKernelPyramid.from_kernel(
-        decomp, kernel_gaussian(1.2), compact_kernel_sz=5, dtype=torch.float64,
+        decomp,
+        kernel_gaussian(1.2),
+        compact_kernel_sz=5,
+        dtype=torch.float64,
     )
     # Compare via the taps actually bound into each band's HealPixConv.
     taps = [conv.weight.detach().cpu().numpy() for conv in kp.convs]
@@ -158,7 +183,10 @@ def test_weights_from_finest_band_false_restores_per_band_resampling():
     level = 5
     decomp = HealPixDecomp(level=level, ellipsoid="sphere", dtype=torch.float64, Jmax=3)
     kp = HealPixKernelPyramid.from_kernel(
-        decomp, kernel_gaussian(1.2), compact_kernel_sz=5, dtype=torch.float64,
+        decomp,
+        kernel_gaussian(1.2),
+        compact_kernel_sz=5,
+        dtype=torch.float64,
         weights_from_finest_band=False,
     )
     taps = [conv.weight.detach().cpu().numpy() for conv in kp.convs]
@@ -187,7 +215,7 @@ def test_apply_runs_on_a_full_pyramid():
         decomp, kernel_gaussian(1.0), compact_kernel_sz=5, dtype=torch.float64
     )
     rng = np.random.default_rng(2)
-    npix = 12 * 4 ** level
+    npix = 12 * 4**level
     x = rng.standard_normal(npix)
     pyr = decomp.compute(x)
     conv_bands = kp.apply(pyr.bands)
@@ -222,15 +250,23 @@ def test_calibrate_recovers_a_representable_target(capsys):
 
     x = smooth_test_field(decomp.cell_ids_per_scale[0], decomp.levels[0])
     y_ref = direct_spherical_convolution(
-        x, decomp.cell_ids_per_scale[0], decomp.levels[0], target_kernel,
-        kernel_sz=5, ellipsoid="sphere", restore_mask=False, normalize=False,
+        x,
+        decomp.cell_ids_per_scale[0],
+        decomp.levels[0],
+        target_kernel,
+        kernel_sz=5,
+        ellipsoid="sphere",
+        restore_mask=False,
+        normalize=False,
     )
     y_cal = np.asarray(kp_cal.convs[0](x)).reshape(-1)
     y_ana = np.asarray(kp_analytic.convs[0](x)).reshape(-1)
 
-    err_cal = np.sqrt(np.mean((y_cal - y_ref) ** 2)) / np.sqrt(np.mean(y_ref ** 2))
-    err_ana = np.sqrt(np.mean((y_ana - y_ref) ** 2)) / np.sqrt(np.mean(y_ref ** 2))
-    print(f"[measured] calibrated vs analytic rel RMS on representable target: {err_cal:.4f} vs {err_ana:.4f}")
+    err_cal = np.sqrt(np.mean((y_cal - y_ref) ** 2)) / np.sqrt(np.mean(y_ref**2))
+    err_ana = np.sqrt(np.mean((y_ana - y_ref) ** 2)) / np.sqrt(np.mean(y_ref**2))
+    print(
+        f"[measured] calibrated vs analytic rel RMS on representable target: {err_cal:.4f} vs {err_ana:.4f}"
+    )
     assert err_cal < 0.15
     assert err_cal < err_ana * 3  # calibration must be in the same ballpark, not degenerate
 
@@ -254,12 +290,20 @@ def test_calibrate_on_a_much_wider_target_does_not_silently_claim_success(capsys
     )
     x = smooth_test_field(decomp.cell_ids_per_scale[0], decomp.levels[0])
     y_ref = direct_spherical_convolution(
-        x, decomp.cell_ids_per_scale[0], decomp.levels[0], wide_kernel,
-        kernel_sz=13, ellipsoid="sphere", restore_mask=False, normalize=False,
+        x,
+        decomp.cell_ids_per_scale[0],
+        decomp.levels[0],
+        wide_kernel,
+        kernel_sz=13,
+        ellipsoid="sphere",
+        restore_mask=False,
+        normalize=False,
     )
     y_cal = np.asarray(kp_cal.convs[0](x)).reshape(-1)
-    err_cal = np.sqrt(np.mean((y_cal - y_ref) ** 2)) / np.sqrt(np.mean(y_ref ** 2))
-    print(f"[measured] single-band 5x5 calibrated against a much wider (sigma=6pix) target: rel RMS {err_cal:.4f}")
+    err_cal = np.sqrt(np.mean((y_cal - y_ref) ** 2)) / np.sqrt(np.mean(y_ref**2))
+    print(
+        f"[measured] single-band 5x5 calibrated against a much wider (sigma=6pix) target: rel RMS {err_cal:.4f}"
+    )
     # Only asserts it runs and stays finite -- the large residual error is expected and documented.
     assert np.isfinite(err_cal)
 
@@ -274,14 +318,16 @@ def test_anisotropic_kernel_runs_and_is_direction_sensitive():
     """
     level = 5
     decomp = HealPixDecomp(level=level, ellipsoid="sphere", dtype=torch.float64, Jmax=0)
-    kernel = kernel_anisotropic_gaussian(sigma_major_pix=2.5, sigma_minor_pix=0.6, orientation_rad=0.0)
+    kernel = kernel_anisotropic_gaussian(
+        sigma_major_pix=2.5, sigma_minor_pix=0.6, orientation_rad=0.0
+    )
     kp = HealPixKernelPyramid.from_kernel(
         decomp, kernel, compact_kernel_sz=7, gauge_type="phi", dtype=torch.float64
     )
     conv = kp.convs[0]
 
     rng = np.random.default_rng(3)
-    npix = 12 * 4 ** level
+    npix = 12 * 4**level
     x = rng.standard_normal(npix)
     y = np.asarray(conv(x)).reshape(-1)
     assert np.isfinite(y).all()
@@ -295,6 +341,7 @@ def test_anisotropic_kernel_runs_and_is_direction_sensitive():
 # Multi-channel (block-diagonal-across-channels) kernels
 # ---------------------------------------------------------------------------
 
+
 def test_channels_output_shape_matches_input_no_spurious_axis():
     """Regression test for a real shape bug: applying a channels=1 kernel
     pyramid to a [C, N] band via HealPixConv's ambiguous 2-D "batch"
@@ -303,16 +350,18 @@ def test_channels_output_shape_matches_input_no_spurious_axis():
     the output must come back exactly [C, N], matching the input.
     """
     level = 4
-    npix = 12 * 4 ** level
+    npix = 12 * 4**level
     cell_ids = np.arange(npix)[:400]
     decomp = HealPixDecomp(level=level, cell_ids=cell_ids, Jmax=1, ellipsoid="sphere")
     kp = HealPixKernelPyramid.from_kernel(
-        decomp, kernel_gaussian(1.2), compact_kernel_sz=5, channels=3, ellipsoid="sphere",
+        decomp,
+        kernel_gaussian(1.2),
+        compact_kernel_sz=5,
+        channels=3,
+        ellipsoid="sphere",
     )
     band0 = np.random.default_rng(0).standard_normal((3, decomp.sizes[0])).astype(np.float32)
-    out = kp.apply([band0] + [
-        np.zeros((3, s), dtype=np.float32) for s in decomp.sizes[1:]
-    ])
+    out = kp.apply([band0] + [np.zeros((3, s), dtype=np.float32) for s in decomp.sizes[1:]])
     assert out[0].shape == band0.shape
 
 
@@ -321,11 +370,15 @@ def test_channels_are_independent_no_cross_channel_mixing():
     signal placed in one channel must not leak into another.
     """
     level = 4
-    npix = 12 * 4 ** level
+    npix = 12 * 4**level
     cell_ids = np.arange(npix)[:400]
     decomp = HealPixDecomp(level=level, cell_ids=cell_ids, Jmax=1, ellipsoid="sphere")
     kp = HealPixKernelPyramid.from_kernel(
-        decomp, kernel_gaussian(1.2), compact_kernel_sz=5, channels=3, ellipsoid="sphere",
+        decomp,
+        kernel_gaussian(1.2),
+        compact_kernel_sz=5,
+        channels=3,
+        ellipsoid="sphere",
     )
     x = np.zeros((3, decomp.sizes[0]), dtype=np.float32)
     x[0, 5] = 1.0
@@ -341,21 +394,27 @@ def test_channels_matches_three_independent_single_channel_kernels():
     channels=1 kernel pyramids independently on each channel.
     """
     level = 4
-    npix = 12 * 4 ** level
+    npix = 12 * 4**level
     cell_ids = np.arange(npix)[:400]
     decomp = HealPixDecomp(level=level, cell_ids=cell_ids, Jmax=1, ellipsoid="sphere")
     kp_multi = HealPixKernelPyramid.from_kernel(
-        decomp, kernel_gaussian(1.2), compact_kernel_sz=5, channels=3, ellipsoid="sphere",
+        decomp,
+        kernel_gaussian(1.2),
+        compact_kernel_sz=5,
+        channels=3,
+        ellipsoid="sphere",
     )
     kp_single = HealPixKernelPyramid.from_kernel(
-        decomp, kernel_gaussian(1.2), compact_kernel_sz=5, channels=1, ellipsoid="sphere",
+        decomp,
+        kernel_gaussian(1.2),
+        compact_kernel_sz=5,
+        channels=1,
+        ellipsoid="sphere",
     )
     rng = np.random.default_rng(1)
     x = rng.standard_normal((3, decomp.sizes[0])).astype(np.float32)
     y_multi = np.asarray(kp_multi.convs[0](x[None]))[0]  # explicit [1, C, N]
-    y_ref = np.stack([
-        np.asarray(kp_single.convs[0](x[c])).reshape(-1) for c in range(3)
-    ], axis=0)
+    y_ref = np.stack([np.asarray(kp_single.convs[0](x[c])).reshape(-1) for c in range(3)], axis=0)
     assert np.allclose(y_multi, y_ref, atol=1e-5)
 
 
@@ -372,6 +431,7 @@ def test_channels_requires_positive_odd_and_single_gauge():
 # Ellipsoid case-insensitivity
 # ---------------------------------------------------------------------------
 
+
 def test_ellipsoid_name_is_case_insensitive():
     """healpix_geo's own ellipsoid registry is case-sensitive ('WGS84',
     'sphere' -- not 'wgs84', 'SPHERE'), but real data sources do not all
@@ -380,15 +440,21 @@ def test_ellipsoid_name_is_case_insensitive():
     resolve to the same geometry as the canonical spelling.
     """
     level = 4
-    npix = 12 * 4 ** level
+    npix = 12 * 4**level
     cell_ids = np.arange(npix)[:200]
     decomp = HealPixDecomp(level=level, cell_ids=cell_ids, Jmax=0, ellipsoid="wgs84")
     assert decomp.ellipsoid == "WGS84"
     kp_lower = HealPixKernelPyramid.from_kernel(
-        decomp, kernel_gaussian(1.2), compact_kernel_sz=5, ellipsoid="wgs84",
+        decomp,
+        kernel_gaussian(1.2),
+        compact_kernel_sz=5,
+        ellipsoid="wgs84",
     )
     kp_upper = HealPixKernelPyramid.from_kernel(
-        decomp, kernel_gaussian(1.2), compact_kernel_sz=5, ellipsoid="WGS84",
+        decomp,
+        kernel_gaussian(1.2),
+        compact_kernel_sz=5,
+        ellipsoid="WGS84",
     )
     x = np.random.default_rng(2).standard_normal(decomp.sizes[0]).astype(np.float32)
     y_lower = np.asarray(kp_lower.convs[0](x))

@@ -170,12 +170,9 @@ class HealPixUp(_SparseOperatorMixin, nn.Module):
         self.device = torch.device(device)
         self.dtype = dtype
         self.ellipsoid = (
-            paired_down.ellipsoid if paired_down is not None
-            else canonicalize_ellipsoid(ellipsoid)
+            paired_down.ellipsoid if paired_down is not None else canonicalize_ellipsoid(ellipsoid)
         )
-        self.weight_norm = (
-            paired_down.weight_norm if paired_down is not None else weight_norm
-        )
+        self.weight_norm = paired_down.weight_norm if paired_down is not None else weight_norm
 
         # ---- Grid4Earth level -> internal HEALPix nside ----
         if isinstance(level, bool) or int(level) != level or int(level) < 0:
@@ -183,9 +180,9 @@ class HealPixUp(_SparseOperatorMixin, nn.Module):
         self.level_in = int(level)
         self.level_out = self.level_in + 1
         self.level = self.level_in
-        self.nside_in = 2 ** self.level_in
-        self.nside_out = self.nside_in * 2   # fine resolution
-        self.N_in_full  = 12 * self.nside_in  * self.nside_in
+        self.nside_in = 2**self.level_in
+        self.nside_out = self.nside_in * 2  # fine resolution
+        self.N_in_full = 12 * self.nside_in * self.nside_in
         self.N_out_full = 12 * self.nside_out * self.nside_out
 
         # ---- validate up_norm ----
@@ -197,13 +194,10 @@ class HealPixUp(_SparseOperatorMixin, nn.Module):
         # ---- regional domain / exact pairing ----
         if paired_down is not None:
             if cell_ids is not None:
-                raise ValueError(
-                    "cell_ids must be omitted when paired_down is given."
-                )
+                raise ValueError("cell_ids must be omitted when paired_down is given.")
             if paired_down.mode not in ("smooth", "smooth_conservative", "mean"):
                 raise ValueError(
-                    "paired_down must use mode='smooth', "
-                    "'smooth_conservative' or 'mean'."
+                    "paired_down must use mode='smooth', " "'smooth_conservative' or 'mean'."
                 )
             if paired_down.nside_out != self.nside_in:
                 raise ValueError(
@@ -212,12 +206,8 @@ class HealPixUp(_SparseOperatorMixin, nn.Module):
                 )
             self.partial = paired_down.partial
             if self.partial:
-                self._cell_ids_in = np.asarray(
-                    paired_down.cell_ids_out, dtype=np.int64
-                ).copy()
-                self._cell_ids_out = np.asarray(
-                    paired_down._cell_ids_in, dtype=np.int64
-                ).copy()
+                self._cell_ids_in = np.asarray(paired_down.cell_ids_out, dtype=np.int64).copy()
+                self._cell_ids_out = np.asarray(paired_down._cell_ids_in, dtype=np.int64).copy()
             else:
                 self._cell_ids_in = None
                 self._cell_ids_out = np.arange(self.N_out_full, dtype=np.int64)
@@ -234,21 +224,19 @@ class HealPixUp(_SparseOperatorMixin, nn.Module):
             if np.unique(cell_ids_in).size != cell_ids_in.size:
                 raise ValueError("cell_ids must contain unique identifiers.")
             if np.any(cell_ids_in < 0) or np.any(cell_ids_in >= self.N_in_full):
-                raise ValueError(
-                    f"cell_ids contain identifiers outside level={self.level_in}."
-                )
+                raise ValueError(f"cell_ids contain identifiers outside level={self.level_in}.")
             # Fine output pixels: 4 NESTED children of each coarse input pixel
             cell_ids_out = np.unique(
                 (cell_ids_in[:, None] * 4 + np.arange(4)[None, :]).ravel()
             ).astype(np.int64)
-            self._cell_ids_in  = cell_ids_in
+            self._cell_ids_in = cell_ids_in
             self._cell_ids_out = cell_ids_out
-            self.N_in  = len(cell_ids_in)
+            self.N_in = len(cell_ids_in)
             self.N_out = len(cell_ids_out)
         elif paired_down is None:
-            self._cell_ids_in  = None
+            self._cell_ids_in = None
             self._cell_ids_out = np.arange(self.N_out_full, dtype=np.int64)
-            self.N_in  = self.N_in_full
+            self.N_in = self.N_in_full
             self.N_out = self.N_out_full
 
         # ---- build M^T via HealPixDown at fine resolution ----
@@ -256,16 +244,16 @@ class HealPixUp(_SparseOperatorMixin, nn.Module):
         # We build it and immediately transpose it.
         if paired_down is None:
             down = HealPixDown(
-                level       = self.level_out,          # fine level
-                mode        = "smooth",
-                ellipsoid   = self.ellipsoid,
-                radius_deg  = radius_deg,
-                sigma_deg   = sigma_deg,
-                weight_norm = weight_norm,
-                cell_ids    = cell_ids_out if self.partial else None,
-                device      = self.device,
-                dtype       = self.dtype,
-                backend     = "csr",       # only its matrix is used
+                level=self.level_out,  # fine level
+                mode="smooth",
+                ellipsoid=self.ellipsoid,
+                radius_deg=radius_deg,
+                sigma_deg=sigma_deg,
+                weight_norm=weight_norm,
+                cell_ids=cell_ids_out if self.partial else None,
+                device=self.device,
+                dtype=self.dtype,
+                backend="csr",  # only its matrix is used
             )
         else:
             down = paired_down
@@ -277,27 +265,25 @@ class HealPixUp(_SparseOperatorMixin, nn.Module):
         # Diagonal normalisation vectors (computed from M_down once)
         denom = None
         if self.up_norm in ("col_l1", "diag_l2"):
-            idx  = M_down.indices()
+            idx = M_down.indices()
             vals = M_down.values()
-            cols = idx[1]   # fine-grid column indices
+            cols = idx[1]  # fine-grid column indices
 
             col_sum = torch.zeros(self.N_out, device=self.device, dtype=vdtype)
-            col_l2  = torch.zeros(self.N_out, device=self.device, dtype=vdtype)
+            col_l2 = torch.zeros(self.N_out, device=self.device, dtype=vdtype)
             col_sum.scatter_add_(0, cols, vals)
             col_l2.scatter_add_(0, cols, vals * vals)
 
             self.register_buffer("_col_sum", col_sum)
-            self.register_buffer("_col_l2",  col_l2)
+            self.register_buffer("_col_l2", col_l2)
             denom = col_sum if self.up_norm == "col_l1" else col_l2
         else:
             self._col_sum = None
-            self._col_l2  = None
+            self._col_l2 = None
 
         # Every fine cell takes (a multiple of) its parent's value, the same
         # for the 4 children: the forward is an expand, no matrix is stored.
-        self._expand = (
-            self.backend != "csr" and self._expand_scales(M_down, denom)
-        )
+        self._expand = self.backend != "csr" and self._expand_scales(M_down, denom)
         if not self._expand:
             # Transpose → M_up: [N_out_fine, N_in_coarse]; the normalisation
             # is folded into the stored transpose used by the backward
@@ -347,8 +333,11 @@ class HealPixUp(_SparseOperatorMixin, nn.Module):
         n_f, n_c = self._M_size
         j = torch.arange(n_f, device=self._fast_v.device)
         return torch.sparse_coo_tensor(
-            torch.stack([j, j // 4]), self._fast_v.repeat_interleave(4),
-            size=(n_f, n_c), device=j.device, dtype=self._fast_v.dtype,
+            torch.stack([j, j // 4]),
+            self._fast_v.repeat_interleave(4),
+            size=(n_f, n_c),
+            device=j.device,
+            dtype=self._fast_v.dtype,
         ).coalesce()
 
     @staticmethod
@@ -359,8 +348,7 @@ class HealPixUp(_SparseOperatorMixin, nn.Module):
         R, C = M.size()
         idx_T = torch.stack([idx[1], idx[0]], dim=0)
         return torch.sparse_coo_tensor(
-            idx_T, M.values(), size=(C, R),
-            device=M.device, dtype=M.dtype
+            idx_T, M.values(), size=(C, R), device=M.device, dtype=M.dtype
         ).coalesce()
 
     # ------------------------------------------------------------------
@@ -372,9 +360,7 @@ class HealPixUp(_SparseOperatorMixin, nn.Module):
         """Output cell ids (fine-resolution NESTED indices)."""
         return self._cell_ids_out
 
-    def forward(
-        self, x: ArrayLike
-    ) -> tuple[ArrayLike, np.ndarray]:
+    def forward(self, x: ArrayLike) -> tuple[ArrayLike, np.ndarray]:
         """
         Apply the upsampling operator.
 
@@ -404,9 +390,7 @@ class HealPixUp(_SparseOperatorMixin, nn.Module):
         B, N = t.shape
 
         if N != self.N_in:
-            raise ValueError(
-                f"Expected input with {self.N_in} pixels, got {N}."
-            )
+            raise ValueError(f"Expected input with {self.N_in} pixels, got {N}.")
 
         denom = None
         if self.up_norm == "col_l1" and self._col_sum is not None:
@@ -420,9 +404,14 @@ class HealPixUp(_SparseOperatorMixin, nn.Module):
             # the matrix entry, division by the normalisation), then a copy
             # to the 4 children: bit-identical to the CSR product.  One fused
             # Triton kernel on CUDA (16-bit data read as it is).
-            y = _ub.expand4(t, self._fast_v.to(device=t.device),
-                            None if self._fast_d is None else self._fast_d.to(device=t.device),
-                            self.eps, self.dtype, self.backend)
+            y = _ub.expand4(
+                t,
+                self._fast_v.to(device=t.device),
+                None if self._fast_d is None else self._fast_d.to(device=t.device),
+                self.eps,
+                self.dtype,
+                self.backend,
+            )
 
         elif not use_csr:
             div = None
@@ -432,7 +421,7 @@ class HealPixUp(_SparseOperatorMixin, nn.Module):
 
         else:
             # M^T: [N_out, N_in] CSR, built once;  t: [B, N_in]
-            y = self._apply_sparse(t, csr=True)         # [B, N_out]
+            y = self._apply_sparse(t, csr=True)  # [B, N_out]
             if denom is not None:
                 d = denom.to(device=t.device, dtype=t.dtype).clamp_min(self.eps)
                 y = y / d.unsqueeze(0)
