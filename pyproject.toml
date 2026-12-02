@@ -33,7 +33,7 @@ dependencies = [
 [project.optional-dependencies]
 test = [
   "pytest>=8",
-  "healpy>=1.16",           # reference values in tests/test_components.py, test_topology.py
+  "healpy>=1.16", # reference values in tests/test_components.py, test_topology.py
 ]
 
 # Spin != 0 transforms of HEALPixSHT (map2alm_spin, alm2map_spin, uv_to_curl_div)
@@ -69,7 +69,7 @@ triton = [
 # the SAT-493M weights are gated (see docs/other/dino.md).  What is listed below is
 # only what that code needs to import on this side.
 dino = [
-  "termcolor",              # imported by the facebookresearch/dinov3 hub code
+  "termcolor", # imported by the facebookresearch/dinov3 hub code
 ]
 
 # Alternative to the torch-hub route: load the weights from Hugging Face
@@ -87,7 +87,7 @@ examples = [
   "dask[array]",
   "fsspec",
   "aiohttp",
-  "obstore>=0.3",           # preferred HTTP opener, as in GRID4EARTH/egu26-demos
+  "obstore>=0.3",   # preferred HTTP opener, as in GRID4EARTH/egu26-demos
   # unsupervised classification and figures
   "umap-learn>=0.5",
   "scikit-learn>=1.3",
@@ -107,7 +107,7 @@ notebooks = [
 
 docs = [
   "sphinx>=7.0",
-  "pyyaml",               # read by docs/_ext/tool_catalogue.py
+  "pyyaml",                    # read by docs/_ext/tool_catalogue.py
   "pydata-sphinx-theme>=0.15",
   "myst-nb>=1.0",
   "sphinx-autoapi>=3.0",
@@ -121,8 +121,8 @@ Issues = "https://github.com/GRID4EARTH/healpix-analyse/issues"
 
 [tool.setuptools.packages.find]
 include = [
-    "healpix_analyse",
-    "healpix_analyse.*",
+  "healpix_analyse",
+  "healpix_analyse.*",
 ]
 
 [tool.setuptools_scm]
@@ -139,10 +139,10 @@ extend-exclude = ["Notebooks"]
 
 [tool.ruff.lint]
 ignore = [
-  "E402", # module level import not at top of file
-  "E501", # line too long: black handles it
-  "E731", # do not assign a lambda expression
-  "E741", # ambiguous variable name: l, I, O are math notation here
+  "E402",   # module level import not at top of file
+  "E501",   # line too long: black handles it
+  "E731",   # do not assign a lambda expression
+  "E741",   # ambiguous variable name: l, I, O are math notation here
   "FLY002", # str.join is not really replaced by f-strings
   "EXE001", # shebangs are required by certain tools
 ]

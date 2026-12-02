@@ -6,6 +6,7 @@ repos:
     rev: v6.0.0
     hooks:
       - id: trailing-whitespace
+        args: [--markdown-linebreak-ext=md]
       - id: end-of-file-fixer
   - repo: https://github.com/rbubley/mirrors-prettier
     rev: v3.9.10

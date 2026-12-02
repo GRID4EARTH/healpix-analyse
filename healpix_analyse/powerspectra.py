@@ -1,6 +1,5 @@
 import warnings
 from collections.abc import Sequence
-from typing import Union
 
 import numpy as np
 import torch
@@ -8,7 +7,7 @@ import torch
 from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 from healpix_analyse.alm import AlmTransform
 
-ArrayLike = Union[np.ndarray, torch.Tensor, Sequence[float], Sequence[int]]
+ArrayLike = np.ndarray | torch.Tensor | Sequence[float] | Sequence[int]
 
 
 def powerspectra(
