@@ -28,6 +28,7 @@ import torch.nn.functional as F
 
 from healpix_analyse._conv_backend import (
     BACKENDS,
+    build_csr_geometry,
     build_gather_map,
     build_transposed_map,
     gauge_conv,
@@ -860,6 +861,7 @@ class HealPixConv(nn.Module):
     _cell_ids_in = None
     _tmap = None
     _gmap = None
+    _csr = None
     _lm_stencil = None
 
     def __init__(
@@ -909,6 +911,7 @@ class HealPixConv(nn.Module):
         self.deterministic = bool(deterministic)
         self._tmap = None  # transposed stencil maps, built on demand
         self._gmap = None
+        self._csr = None  # CSR form of the geometry (CPU), built on demand
 
         if device is None:
             device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -1330,6 +1333,7 @@ class HealPixConv(nn.Module):
         self.dtype = self.weight.dtype
         self._tmap = None
         self._gmap = None
+        self._csr = None
         self._lm_stencil = None
         return result
 
@@ -1358,6 +1362,7 @@ class HealPixConv(nn.Module):
         state = self.__dict__.copy()
         state["_tmap"] = None  # derived caches, rebuilt on demand
         state["_gmap"] = None
+        state["_csr"] = None
         state["_lm_stencil"] = None
         return state
 
@@ -1409,12 +1414,20 @@ class HealPixConv(nn.Module):
             self._gmap = build_gather_map(self._tap_idx, self._tap_w, self.K)
         return self._gmap
 
+    def _csr_geometry(self):
+        """CSR form of the geometry, for the PyTorch backend on CPU (cached)."""
+        c = self._csr
+        if c is None or c.dtype != self._tap_w.dtype:
+            c = self._csr = build_csr_geometry(self._tap_idx, self._tap_w, self.K)
+        return c
+
     def _backend_kwargs(self):
         return dict(
             backend=self.backend,
             deterministic=self.deterministic,
             transposed=self._transposed_map,
             gather_map=self._gather_map,
+            csr=self._csr_geometry,
         )
 
     # ------------------------------------------------------------------
