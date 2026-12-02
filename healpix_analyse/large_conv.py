@@ -11,6 +11,7 @@ from __future__ import annotations
 import math
 import operator
 import warnings
+import weakref
 from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple, Optional, Union
@@ -186,10 +187,15 @@ class LargeConv(nn.Module):
         the mean of a field nor the total of a probability map.
         ``"source"``: every input cell is first divided by the total weight it
         gives away, ``s = A^T 1`` (the column sums of the linear part ``A``,
-        summed over the output channels), so that the weights leaving each
-        cell sum to exactly one: the total of the input is conserved (the
-        transition of a probability map), a constant field is then only
-        approximately kept.  ``s`` is computed with one adjoint (autograd)
+        summed over all the output channels and gauges), so that the weights
+        leaving each cell sum to exactly one: the total of the input is
+        conserved (the transition of a probability map), a constant field is
+        then only approximately kept.  The total is conserved over all the
+        outputs together, not per output channel (with ``n_gauges=G`` each
+        gauge carries about ``1/G`` of it): use one input and one output
+        channel, one gauge, for a transition.  ``use_norm=True`` and NaN
+        inputs break the conservation, and a cell that gives away less than
+        ``1e-6`` of the largest total keeps nothing.  ``s`` is computed with one adjoint (autograd)
         pass and cached while the kernel is unchanged; when the kernel is
         trained it is recomputed at every call and differentiated.  On a
         regional domain the weight that would leave the domain is given back
@@ -549,9 +555,14 @@ class LargeConv(nn.Module):
         """
         w = self.conv.weight
         train = torch.is_grad_enabled() and w.requires_grad
-        key = (id(w), w._version, w.device, w.dtype)
-        if not train and self._source_cache is not None and self._source_cache[0] == key:
-            return self._source_cache[1]
+        # the weight object (weakly held), its storage and its version: a
+        # change through .data keeps _version but the cache is then rebuilt
+        # whenever the storage or the object changes; in-place updates under
+        # no_grad, set_compact_kernel and load_state_dict bump _version
+        key = (w._version, w.data_ptr(), w.device, w.dtype)
+        cache = self._source_cache
+        if (not train and cache is not None and cache[0]() is w and cache[1] == key):
+            return cache[2]
         with torch.inference_mode(False), torch.enable_grad():
             probe = torch.zeros(1, self.in_channels, self.n_pixels, device=w.device,
                                 dtype=w.dtype, requires_grad=True)
@@ -560,7 +571,7 @@ class LargeConv(nn.Module):
         s = s[0]
         if not train:
             s = s.detach()
-            self._source_cache = (key, s)
+            self._source_cache = (weakref.ref(w), key, s)
         return s
 
     def _linear(self, tensor: torch.Tensor) -> torch.Tensor:

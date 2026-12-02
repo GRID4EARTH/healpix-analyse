@@ -44,10 +44,13 @@ def test_source_columns_sum_to_one(n_levels):
     if n_levels:
         # the target operator does not conserve the total (the #65 report)
         assert float((col_t - 1).abs().max()) > 1e-3
-    # the target operator keeps a constant field
+    # the target operator keeps a constant field away from the domain edge
     one = torch.ones(1, 1, IDS.size, dtype=torch.float64)
-    inner = tgt(one)[0, 0]
-    assert float(inner.max()) <= 1 + 1e-9
+    out = tgt(one)[0, 0]
+    x = np.array([sum(((i >> (2 * b)) & 1) << b for b in range(4)) for i in range(IDS.size)])
+    y = np.array([sum(((i >> (2 * b + 1)) & 1) << b for b in range(4)) for i in range(IDS.size)])
+    inner = torch.as_tensor((x >= 6) & (x < 10) & (y >= 6) & (y < 10))
+    torch.testing.assert_close(out[inner], torch.ones_like(out[inner]), atol=1e-6, rtol=0)
 
 
 def test_source_conserves_the_total_of_any_field():
@@ -61,11 +64,11 @@ def test_source_cache_follows_the_kernel():
     f = _layer("source", 1)
     x = torch.rand(1, 1, IDS.size, dtype=torch.float64)
     f(x)
-    first = f._source_cache[1].clone()
+    first = f._source_cache[2].clone()
     k = f.compact_kernel_sz
     f.set_compact_kernel(_gauss(k, max(k // 2, 1) / 2))      # a wider kernel
     y = f(x)
-    assert not torch.allclose(f._source_cache[1], first)
+    assert not torch.allclose(f._source_cache[2], first)
     torch.testing.assert_close(y.sum(), x.sum(), atol=1e-10, rtol=0)
 
 
@@ -96,3 +99,15 @@ def test_normalization_errors_and_repr():
         LargeConv(level=LEVEL, in_channels=1, out_channels=1, kernel_sz=7, cell_ids=IDS,
                   normalization="column", device="cpu")
     assert "normalization='source'" in repr(_layer("source", 0))
+
+
+def test_source_cache_sees_a_new_weight_tensor():
+    f = _layer("source", 1)
+    x = torch.rand(1, 1, IDS.size, dtype=torch.float64)
+    f(x)
+    k = f.compact_kernel_sz
+    with torch.no_grad():
+        f.conv.weight.data = torch.as_tensor(_gauss(k, max(k // 2, 1) / 2)).reshape(
+            f.conv.weight.shape).to(f.conv.weight)
+    y = f(x)
+    torch.testing.assert_close(y.sum(), x.sum(), atol=1e-10, rtol=0)
