@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026.12.0 (2026-12-02)
 
 ### Added
 - `LargeConv(normalization="source")` (#65): every input cell is divided by
@@ -13,44 +13,6 @@
   `directional_filter(normalize=True)`, `radial_filter`, `gaussian_filter`,
   `HealPixPyramidConv`, `HealPixUp(up_norm="col_l1")`) state that they keep
   constants but not the mean (#65), and point to the conservative variants.
-
-### Fixed
-- **`HealPixConv` with an ellipsoid (the default `ellipsoid="WGS84"`) read
-  the wrong cells.** It took the stencil centres at the *geodetic* latitude
-  of each cell, then interpolated them as if they were latitudes of the
-  authalic sphere, where the HEALPix grid lives. The whole stencil was moved
-  towards the pole by `phi - beta`: 0 at the equator and the poles, up to
-  0.128° (about 14 km) near 45°. In cells, that is 0.13 cell at level 6,
-  0.56 at level 8, about 9 at level 12 and 2000 at level 20: at fine levels
-  the output had nothing to do with the field around the cell (on a 64 × 64
-  block at level 12 near 48° N, kernel 3, random input, the output
-  correlated with the input at −0.01, against 0.49 with
-  `ellipsoid="sphere"`). The stencil is now built on the authalic sphere,
-  centred on its cell, for every ellipsoid; the ellipsoid only sets its
-  metric, so that it is square in metres on the ground (its offsets are
-  scaled by `k` along the meridian and `1/k` along the parallel, `k` between
-  1 and 1.0011 on WGS84).
-
-  **Every output of a layer built with an ellipsoid other than `"sphere"`
-  changes, and models trained with the default `ellipsoid="WGS84"` are
-  affected:** their kernels were learned on shifted stencils, so they should
-  be retrained (or at least fine-tuned); at levels of 8 and above the old
-  weights do not carry over. Layers with `ellipsoid="sphere"` are unchanged.
-  The same applies to everything that builds its stencil with `HealPixConv`:
-  its strided and transposed forms (`stride=2`, `HealPixConvTranspose`),
-  `missing="local_mean"`, `HealPixNeighbourhoodAttention`,
-  `HealPixDivCurl`, `HealPixKernelPyramid`, `HealPixLargeConv` and
-  `HealPixWideConv`. `HealPixDivCurl` also takes its east/north frames on
-  the authalic sphere now, to match the stencil. The disk-cache format is
-  bumped (5), so geometry cached by earlier versions is rebuilt once.
-
-  With it, `down_up_blur` at zero levels is 0 (a point-like compact kernel
-  is now the identity; it was 0.74 cell) and 1.71 to 16.2 cells at 1 to 4
-  levels (level 10; it was 2.01 to 16.5), and a constant now stays 1 at the
-  edge of a regional domain in `LargeConv`. The other `LargeConv` accuracy
-  figures in the documentation predate the fix.
-
-### Added
 - `healpix_analyse.nufft`: two-dimensional non-uniform FFT of scattered
   samples, using the optional `nufft` extra (`finufft`). NumPy sign convention,
   output `(Ny, Nx)` or `(K, Ny, Nx)`, configurable periods and Tukey windows
@@ -85,94 +47,6 @@
   build the geometry by batches), `ellipsoid=` (the patch square in metres on
   the ellipsoid; same cells, below 0.34 % change on WGS84) and
   `centre_lonlat()`.
-
-### Changed
-- **`GetDINOV3SAT` defaults to `projection="gauge"`**, which returns one
-  vector per cell of `level - 4` in `embedding` / `cell_id` (the per-image
-  vector moves to `image_embedding`). Pass `projection="tangent"` for the
-  previous behaviour.
-- **`GetDINOV3SAT` maps its input to [0, 1] in every projection**
-  (`input_range="auto"`: the 1-99 percentiles of all bands together, then
-  clipped), so data already in [0, 1] are stretched and the embeddings of the
-  `tangent`, `nested` and `percell` projections change; pass
-  `input_range="unit"` for the previous behaviour. Near-constant data raise
-  ("empty input range"). Other choices: `"sat493m"`, `"reflectance"`,
-  `"uint8"` or an explicit `(lo, hi)`; `scale_input` and `input_range_of`
-  are public.
-- `GetDINOV3SAT(verbose=True)` is the default: it prints the input mapping
-  and the progress. Pass `verbose=False` to silence it.
-- `GetDINOV3SAT` validates `fill` (`"mean"` or `"zero"`) and accepts a dict
-  ellipsoid.
-- `tangent_grid_lonlat`: the sign of `shift[0]` is flipped, so that row `r`
-  of the shifted grid is row `r + shift[0]` of the unshifted one (it was
-  `r - shift[0]`, which mis-interleaved the `over_sample` grids).
-- Stencil binding (`HealPixConv`, its strided and transposed forms,
-  `missing="local_mean"`, `HealPixNeighbourhoodAttention`, and the gauge mode
-  of `HealPixPatches`): a bilinear neighbour inside the domain counts only if
-  its weight is at least 1e-6 of the full 4-neighbour weight of its point
-  (#109). A point left with no neighbour that counts falls back to the centre,
-  as when all its neighbours are outside the domain (for `HealPixPatches`, it
-  is 0, as before). Two kinds of points change:
-  - a neighbour inside the domain with a rounding-size weight, which the
-    renormalisation raised to 1, so the point read a far cell; it is dropped;
-  - a point whose only neighbours inside the domain have an exact 0 weight:
-    before, its weights summed to 0 and it contributed nothing; it now falls
-    back to the centre, like a point with no neighbour inside.
-
-  **Outputs change only at such degenerate points, mostly on regional
-  domains with the `"phi"` gauge**, and the size of the change depends on the
-  kernel and the data. Measured against the previous version (kernel 3, 2
-  channels, maximum over 5 random kernels and inputs, change relative to
-  max |y|):
-  - `"phi"` gauge, ragged regional domain of 226 cells at level 6: 3 cells
-    (G = 1 or 2), 20 cells (G = 4), by up to 43–73 %; ragged domain of 864
-    cells at level 7: 5 cells (G = 1 or 2), 50 cells (G = 4), by up to
-    31–53 %;
-  - `"projected_ref"` gauge, the same domains: no change above 1e-6;
-  - full sphere, levels 6 and 7, G = 4: 16 to 264 cells move by at most
-    6e-7 (by up to 3e-6 with `missing="local_mean"`, in other runs).
-
-  `HealPixPatches` now also builds its gauge grid in float64 for every dtype,
-  as `HealPixConv`. The disk-cache format is bumped (4), so geometry cached by
-  earlier versions is rebuilt once instead of being reused.
-- `HealPixConv` builds its stencil geometry in float64 for every layer
-  dtype and casts only the final weights (#109). **This changes the outputs
-  of existing float32 layers at a few degenerate points, mostly on regional
-  domains: float32 models trained on regional domains shift there.** A
-  float32 build let a stencil point whose bilinear neighbours lie outside the
-  domain keep a present neighbour with a rounding-size weight, which the
-  renormalisation raised to 1, so the choice depended on rounding (device,
-  float32 implementation, library version). Measured on float32 layers:
-  regional domain at level 6 (`"phi"` gauge), 5 of 226 cells change, by up to
-  43 % of max |y|; regional domain at level 7, 3 of 864 cells; full sphere at
-  level 6 with `"projected_ref"`, about 1e-4 on 2 cells. float64 layers are
-  unchanged. The build now runs by chunks of output cells, so its peak memory
-  is lower than before despite float64: 2.5 GB instead of 10.0 GB at level 8,
-  G = 4, kernel 3, full sphere (CPU, maximum resident set); float32 layers share the disk-cache entry of float64 layers,
-  and existing float32 entries are rebuilt once.
-- `HEALPixSHT.uv_to_curl_div` now returns the divergence and the relative
-  vorticity, in s⁻¹ for u, v in m/s (#94): the spin-1 E/B coefficients are
-  multiplied by −√(ℓ(ℓ+1))/R before the spin-0 synthesis, with the new
-  parameter `radius=` (default 6 371 008.8 m, the IUGG mean Earth radius).
-  Before, it returned the E/B potential maps in the units of u and v; they
-  are now `HEALPixSHT.uv_to_eb(u, v, nest=False)`. The docstring labels,
-  which were inverted, are fixed. The `-map2alm` sign of
-  `map2alm_spin(Q, U, spin=0)` is kept (it is the HEALPix spin convention
-  and matches `healpy.map2alm_spin`) and is now documented.
-- `build_healpix_adjacency` (HEALPix Minkowski functionals) no longer imports
-  `healpy`, which no dependency declared: the neighbours come from
-  `healpix_geo.nested.neighbours`, the backend of the connected components,
-  and the edges and triangles are built with vectorised NumPy instead of a
-  Python loop over the cells (#96, item 4). The output is unchanged; an input
-  without any edge now returns tensors of shape `[0, 2]` and `[0, 3]`
-  instead of `[0]`, and duplicated `cell_ids` raise `ValueError` (the loop
-  built an asymmetric graph from them and lost triangles).
-- Topology tests: hard-coded NESTED neighbours at levels 0 and 1 (base-cell
-  corners with 7 neighbours included); the comparisons with `healpy` run only
-  when it is installed (#41). The private topology adapter rotates the
-  `healpix-geo` direction order with one copy instead of two.
-
-### Added
 - Docs: a "Basic tools for AI" section (`docs/ai/`, #109): the AI building
   blocks in one table (role, shapes, gradient, GPU kernel, deterministic
   backward), an API card per block with signatures read from the source
@@ -404,6 +278,95 @@
   needs it.
 
 ### Changed
+- Development: pre-commit hooks (ruff, black, blackdoc, prettier, taplo,
+  typos, nbstripout, action-validator, zizmor) also run in CI (#118, #129).
+  The whole repository was formatted with black (line length 100) and ruff
+  fixed the imports and annotations; no behaviour change. The formatting
+  commit is listed in `.git-blame-ignore-revs`.
+- **`GetDINOV3SAT` defaults to `projection="gauge"`**, which returns one
+  vector per cell of `level - 4` in `embedding` / `cell_id` (the per-image
+  vector moves to `image_embedding`). Pass `projection="tangent"` for the
+  previous behaviour.
+- **`GetDINOV3SAT` maps its input to [0, 1] in every projection**
+  (`input_range="auto"`: the 1-99 percentiles of all bands together, then
+  clipped), so data already in [0, 1] are stretched and the embeddings of the
+  `tangent`, `nested` and `percell` projections change; pass
+  `input_range="unit"` for the previous behaviour. Near-constant data raise
+  ("empty input range"). Other choices: `"sat493m"`, `"reflectance"`,
+  `"uint8"` or an explicit `(lo, hi)`; `scale_input` and `input_range_of`
+  are public.
+- `GetDINOV3SAT(verbose=True)` is the default: it prints the input mapping
+  and the progress. Pass `verbose=False` to silence it.
+- `GetDINOV3SAT` validates `fill` (`"mean"` or `"zero"`) and accepts a dict
+  ellipsoid.
+- `tangent_grid_lonlat`: the sign of `shift[0]` is flipped, so that row `r`
+  of the shifted grid is row `r + shift[0]` of the unshifted one (it was
+  `r - shift[0]`, which mis-interleaved the `over_sample` grids).
+- Stencil binding (`HealPixConv`, its strided and transposed forms,
+  `missing="local_mean"`, `HealPixNeighbourhoodAttention`, and the gauge mode
+  of `HealPixPatches`): a bilinear neighbour inside the domain counts only if
+  its weight is at least 1e-6 of the full 4-neighbour weight of its point
+  (#109). A point left with no neighbour that counts falls back to the centre,
+  as when all its neighbours are outside the domain (for `HealPixPatches`, it
+  is 0, as before). Two kinds of points change:
+  - a neighbour inside the domain with a rounding-size weight, which the
+    renormalisation raised to 1, so the point read a far cell; it is dropped;
+  - a point whose only neighbours inside the domain have an exact 0 weight:
+    before, its weights summed to 0 and it contributed nothing; it now falls
+    back to the centre, like a point with no neighbour inside.
+
+  **Outputs change only at such degenerate points, mostly on regional
+  domains with the `"phi"` gauge**, and the size of the change depends on the
+  kernel and the data. Measured against the previous version (kernel 3, 2
+  channels, maximum over 5 random kernels and inputs, change relative to
+  max |y|):
+  - `"phi"` gauge, ragged regional domain of 226 cells at level 6: 3 cells
+    (G = 1 or 2), 20 cells (G = 4), by up to 43–73 %; ragged domain of 864
+    cells at level 7: 5 cells (G = 1 or 2), 50 cells (G = 4), by up to
+    31–53 %;
+  - `"projected_ref"` gauge, the same domains: no change above 1e-6;
+  - full sphere, levels 6 and 7, G = 4: 16 to 264 cells move by at most
+    6e-7 (by up to 3e-6 with `missing="local_mean"`, in other runs).
+
+  `HealPixPatches` now also builds its gauge grid in float64 for every dtype,
+  as `HealPixConv`. The disk-cache format is bumped (4), so geometry cached by
+  earlier versions is rebuilt once instead of being reused.
+- `HealPixConv` builds its stencil geometry in float64 for every layer
+  dtype and casts only the final weights (#109). **This changes the outputs
+  of existing float32 layers at a few degenerate points, mostly on regional
+  domains: float32 models trained on regional domains shift there.** A
+  float32 build let a stencil point whose bilinear neighbours lie outside the
+  domain keep a present neighbour with a rounding-size weight, which the
+  renormalisation raised to 1, so the choice depended on rounding (device,
+  float32 implementation, library version). Measured on float32 layers:
+  regional domain at level 6 (`"phi"` gauge), 5 of 226 cells change, by up to
+  43 % of max |y|; regional domain at level 7, 3 of 864 cells; full sphere at
+  level 6 with `"projected_ref"`, about 1e-4 on 2 cells. float64 layers are
+  unchanged. The build now runs by chunks of output cells, so its peak memory
+  is lower than before despite float64: 2.5 GB instead of 10.0 GB at level 8,
+  G = 4, kernel 3, full sphere (CPU, maximum resident set); float32 layers share the disk-cache entry of float64 layers,
+  and existing float32 entries are rebuilt once.
+- `HEALPixSHT.uv_to_curl_div` now returns the divergence and the relative
+  vorticity, in s⁻¹ for u, v in m/s (#94): the spin-1 E/B coefficients are
+  multiplied by −√(ℓ(ℓ+1))/R before the spin-0 synthesis, with the new
+  parameter `radius=` (default 6 371 008.8 m, the IUGG mean Earth radius).
+  Before, it returned the E/B potential maps in the units of u and v; they
+  are now `HEALPixSHT.uv_to_eb(u, v, nest=False)`. The docstring labels,
+  which were inverted, are fixed. The `-map2alm` sign of
+  `map2alm_spin(Q, U, spin=0)` is kept (it is the HEALPix spin convention
+  and matches `healpy.map2alm_spin`) and is now documented.
+- `build_healpix_adjacency` (HEALPix Minkowski functionals) no longer imports
+  `healpy`, which no dependency declared: the neighbours come from
+  `healpix_geo.nested.neighbours`, the backend of the connected components,
+  and the edges and triangles are built with vectorised NumPy instead of a
+  Python loop over the cells (#96, item 4). The output is unchanged; an input
+  without any edge now returns tensors of shape `[0, 2]` and `[0, 3]`
+  instead of `[0]`, and duplicated `cell_ids` raise `ValueError` (the loop
+  built an asymmetric graph from them and lost triangles).
+- Topology tests: hard-coded NESTED neighbours at levels 0 and 1 (base-cell
+  corners with 7 neighbours included); the comparisons with `healpy` run only
+  when it is installed (#41). The private topology adapter rotates the
+  `healpix-geo` direction order with one copy instead of two.
 - `HealPixConv` stores its stencil as int32 neighbour positions in the order
   of the input (the sort permutation of a regional domain is folded in), in a
   tap-major layout: no per-call copy of the input, and half the index memory.
@@ -465,6 +428,40 @@
   `anafast_latlon` (it was 24).
 
 ### Fixed
+- **`HealPixConv` with an ellipsoid (the default `ellipsoid="WGS84"`) read
+  the wrong cells.** It took the stencil centres at the *geodetic* latitude
+  of each cell, then interpolated them as if they were latitudes of the
+  authalic sphere, where the HEALPix grid lives. The whole stencil was moved
+  towards the pole by `phi - beta`: 0 at the equator and the poles, up to
+  0.128° (about 14 km) near 45°. In cells, that is 0.13 cell at level 6,
+  0.56 at level 8, about 9 at level 12 and 2000 at level 20: at fine levels
+  the output had nothing to do with the field around the cell (on a 64 × 64
+  block at level 12 near 48° N, kernel 3, random input, the output
+  correlated with the input at −0.01, against 0.49 with
+  `ellipsoid="sphere"`). The stencil is now built on the authalic sphere,
+  centred on its cell, for every ellipsoid; the ellipsoid only sets its
+  metric, so that it is square in metres on the ground (its offsets are
+  scaled by `k` along the meridian and `1/k` along the parallel, `k` between
+  1 and 1.0011 on WGS84).
+
+  **Every output of a layer built with an ellipsoid other than `"sphere"`
+  changes, and models trained with the default `ellipsoid="WGS84"` are
+  affected:** their kernels were learned on shifted stencils, so they should
+  be retrained (or at least fine-tuned); at levels of 8 and above the old
+  weights do not carry over. Layers with `ellipsoid="sphere"` are unchanged.
+  The same applies to everything that builds its stencil with `HealPixConv`:
+  its strided and transposed forms (`stride=2`, `HealPixConvTranspose`),
+  `missing="local_mean"`, `HealPixNeighbourhoodAttention`,
+  `HealPixDivCurl`, `HealPixKernelPyramid`, `HealPixLargeConv` and
+  `HealPixWideConv`. `HealPixDivCurl` also takes its east/north frames on
+  the authalic sphere now, to match the stencil. The disk-cache format is
+  bumped (5), so geometry cached by earlier versions is rebuilt once.
+
+  With it, `down_up_blur` at zero levels is 0 (a point-like compact kernel
+  is now the identity; it was 0.74 cell) and 1.71 to 16.2 cells at 1 to 4
+  levels (level 10; it was 2.01 to 16.5), and a constant now stays 1 at the
+  edge of a regional domain in `LargeConv`. The other `LargeConv` accuracy
+  figures in the documentation predate the fix.
 - `get_interp_weights` (sphere): a longitude a hair below 0 (e.g.
   `-6.28e-15` degrees) gave `phi = 2 pi` exactly after the modulo, which put
   the weight on a cell of the wrong position on the ring; `phi` is now folded
@@ -486,6 +483,26 @@
   read a single-centre `cone_coverage` result as one array; with
   healpix-geo 0.5 it is a tuple `(cell_ids, depths, fully_covered)`, and the
   old recipe gave repeated ids.
+- Ellipsoid names in any casing (`"wgs84"`, `"Wgs84"`, `"Sphere"`,
+  `"SPHERE"`, ...) are accepted by the public functions and constructors
+  that take `ellipsoid`, including `get_interp_val` / `get_interp_weights`,
+  which rejected `"wgs84"` and `"Sphere"`, and the WGS84-only filters
+  (`radial_filter`, `gaussian_filter`, `neighbour_reduce` and its
+  `*_filter` shortcuts, `directional_filter`), which raised
+  `NotImplementedError` for `"wgs84"`. `dino.set_ellipsoid` now also
+  accepts title case. `AlmTransform` is not covered yet (#96).
+- `HealPixWideConv` accepts `cell_ids` in any order: it sorts them
+  internally and returns the result in the order given (it used to give
+  wrong results silently on unsorted ids). A permutation of the same domain
+  reuses the cached fit (#96).
+- Doc paths in warnings and docstrings point to the reorganised pages
+  (`docs/conv/large_conv.md`, `docs/conv/radial_filter.md`,
+  `docs/conv/pyramid_conv_maths.md`, `docs/other/dino.md`); the
+  `radial_filter` docstrings name the helpers the code calls
+  (`build_metric_neighbourhood_geometry`,
+  `compact_weighted_neighbourhood_reduce`); `nested_to_tiles` documents
+  that repeated ids follow `duplicates`, and `GetDINOV3SAT` lists the
+  `"percell"` projection (#96).
 
 ### Performance
 - `HealPixDown` (`"smooth"`, `"smooth_conservative"`) and `HealPixUp` keep
@@ -526,28 +543,6 @@
   and `make_rectangle` (it imports `cdshealpix`; no module of the package used
   it). The notebooks `Test_rectangle`, `Test_resampling_powerspectra` and
   `Test_resampling_powerspectra-s2-l2a` still import `make_rectangle` and `ps`.
-
-### Fixed
-- Ellipsoid names in any casing (`"wgs84"`, `"Wgs84"`, `"Sphere"`,
-  `"SPHERE"`, ...) are accepted by the public functions and constructors
-  that take `ellipsoid`, including `get_interp_val` / `get_interp_weights`,
-  which rejected `"wgs84"` and `"Sphere"`, and the WGS84-only filters
-  (`radial_filter`, `gaussian_filter`, `neighbour_reduce` and its
-  `*_filter` shortcuts, `directional_filter`), which raised
-  `NotImplementedError` for `"wgs84"`. `dino.set_ellipsoid` now also
-  accepts title case. `AlmTransform` is not covered yet (#96).
-- `HealPixWideConv` accepts `cell_ids` in any order: it sorts them
-  internally and returns the result in the order given (it used to give
-  wrong results silently on unsorted ids). A permutation of the same domain
-  reuses the cached fit (#96).
-- Doc paths in warnings and docstrings point to the reorganised pages
-  (`docs/conv/large_conv.md`, `docs/conv/radial_filter.md`,
-  `docs/conv/pyramid_conv_maths.md`, `docs/other/dino.md`); the
-  `radial_filter` docstrings name the helpers the code calls
-  (`build_metric_neighbourhood_geometry`,
-  `compact_weighted_neighbourhood_reduce`); `nested_to_tiles` documents
-  that repeated ids follow `duplicates`, and `GetDINOV3SAT` lists the
-  `"percell"` projection (#96).
 
 ### Deprecated
 - `healpix_analyse.powerspectra.powerspectra` emits a `DeprecationWarning`
