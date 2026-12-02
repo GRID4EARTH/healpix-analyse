@@ -49,14 +49,11 @@ of ``x``, no atomics), plain PyTorch elsewhere; both are deterministic.
 
 from __future__ import annotations
 
-import math
 import os
-from typing import Optional, Sequence
 
 import numpy as np
 import torch
 import torch.nn as nn
-import torch.nn.functional as F
 
 try:  # Triton is an optional extra
     import triton
@@ -93,7 +90,8 @@ _TRITON_DTYPES = (torch.float32, torch.float16, torch.bfloat16)
 # Inputs, masks and weights
 # ===========================================================================
 
-def _check_x(x: torch.Tensor, C: Optional[int] = None) -> torch.Tensor:
+
+def _check_x(x: torch.Tensor, C: int | None = None) -> torch.Tensor:
     if not isinstance(x, torch.Tensor):
         raise TypeError("x must be a torch.Tensor of shape [B, C, N].")
     if x.dim() != 3:
@@ -109,7 +107,7 @@ def _check_fill(fill: str) -> str:
     return fill
 
 
-def _mask_3d(mask, x: torch.Tensor) -> Optional[torch.Tensor]:
+def _mask_3d(mask, x: torch.Tensor) -> torch.Tensor | None:
     """The mask as a 3-D tensor ``[B|1, C|1, N]`` on the device of ``x``.
 
     Accepts ``[N]`` (every sample and channel), ``[B, N]`` (one mask per
@@ -125,8 +123,7 @@ def _mask_3d(mask, x: torch.Tensor) -> Optional[torch.Tensor]:
         m = m.view(1, 1, -1)
     elif m.dim() == 2:
         m = m.unsqueeze(1)
-    if (m.dim() != 3 or m.shape[-1] != N or m.shape[0] not in (1, B)
-            or m.shape[1] not in (1, C)):
+    if m.dim() != 3 or m.shape[-1] != N or m.shape[0] not in (1, B) or m.shape[1] not in (1, C):
         raise ValueError(
             f"mask must have shape [N], [B, N] or [B, C, N] with N={N}, B={B} "
             f"(or 1), C={C} (or 1); got {shape}."
@@ -138,7 +135,7 @@ def _compute_dtype(dtype: torch.dtype) -> torch.dtype:
     return torch.float32 if dtype in (torch.float16, torch.bfloat16) else dtype
 
 
-def _weights(x: torch.Tensor, m: Optional[torch.Tensor]) -> torch.Tensor:
+def _weights(x: torch.Tensor, m: torch.Tensor | None) -> torch.Tensor:
     """Cell weights ``[B, C, N]`` in the compute dtype: the mask clamped to
     [0, 1] (non-finite mask values count as 0) times ``isfinite(x)``."""
     cdt = _compute_dtype(x.dtype)
@@ -150,7 +147,7 @@ def _weights(x: torch.Tensor, m: Optional[torch.Tensor]) -> torch.Tensor:
     return mw * finite.to(cdt)
 
 
-def _validity(x: torch.Tensor, m: Optional[torch.Tensor]):
+def _validity(x: torch.Tensor, m: torch.Tensor | None):
     """``(valid, cov)``: ``valid`` the bool ``[B, C, N]`` of the cells of
     weight > 0; ``cov`` None for a binary mask (None or bool: the weight is
     ``valid``), else the clamped coverage ``[B|1, C|1, N]`` in the compute
@@ -177,6 +174,7 @@ def _apply_fill(y, x, valid, fill):
 # PyTorch reference
 # ===========================================================================
 
+
 def _weighted_moments(xz, w, dims):
     """S0, mean and biased variance over ``dims`` (keepdim), two-pass."""
     s0 = w.sum(dim=dims, keepdim=True)
@@ -186,8 +184,9 @@ def _weighted_moments(xz, w, dims):
     return s0, mean, var
 
 
-def masked_norm_reference(x, mask, kind, num_groups=1, weight=None, bias=None,
-                          eps=1e-5, fill="zero", mean=None, var=None):
+def masked_norm_reference(
+    x, mask, kind, num_groups=1, weight=None, bias=None, eps=1e-5, fill="zero", mean=None, var=None
+):
     """PyTorch reference of the masked normalisations (differentiable).
 
     ``kind`` is ``"group"`` (statistics per sample and group of channels),
@@ -236,6 +235,7 @@ def masked_norm_reference(x, mask, kind, num_groups=1, weight=None, bias=None,
 # ===========================================================================
 # PyTorch backend: few passes, hand-written backward
 # ===========================================================================
+
 
 def _row_sum(t, kind, G):
     """Sums over the cells of each statistics row: ``[B, G]`` (group),
@@ -337,8 +337,14 @@ class _TorchNormFunction(torch.autograd.Function):
             y = torch.where(valid, y, torch.full((), float("nan"), dtype=cdt, device=x.device))
         else:
             y = torch.where(valid, y, x.to(cdt))
-        ctx.save_for_backward(x, m if m is not None else torch.empty(0),
-                              weight if affine else torch.empty(0), mu, rstd, s0)
+        ctx.save_for_backward(
+            x,
+            m if m is not None else torch.empty(0),
+            weight if affine else torch.empty(0),
+            mu,
+            rstd,
+            s0,
+        )
         ctx.meta = (kind, G, eps, fill, m is not None, affine)
         ctx.mark_non_differentiable(mu, var, s0)
         return y.to(x.dtype), mu, var, s0
@@ -349,8 +355,9 @@ class _TorchNormFunction(torch.autograd.Function):
         kind, G, eps, fill, has_m, affine = ctx.meta
         m = m if has_m else None
         if torch.is_grad_enabled():
-            return _reference_backward(ctx, x, m, weight if affine else None, dy,
-                                       kind, G, eps, fill)
+            return _reference_backward(
+                ctx, x, m, weight if affine else None, dy, kind, G, eps, fill
+            )
         B, C, N = x.shape
         cdt = _compute_dtype(x.dtype)
         zero = torch.zeros((), dtype=cdt, device=x.device)
@@ -369,8 +376,8 @@ class _TorchNormFunction(torch.autograd.Function):
             sgx = torch.einsum("bcn,c->bn", gx, gam)
             del gx
         else:
-            P1 = g.sum(-1)                                   # [B, C]
-            P2 = torch.linalg.vecdot(g, xh)                  # [B, C]
+            P1 = g.sum(-1)  # [B, C]
+            P2 = torch.linalg.vecdot(g, xh)  # [B, C]
             dw = P2.sum(0) if affine else None
             db = P1.sum(0) if affine else None
             g1, g2 = P1 * gam, P2 * gam
@@ -432,6 +439,7 @@ def _batch_norm_eval(x, m, rm, rv, weight, bias, eps, fill):
 # on the run: the outputs and gradients are bitwise reproducible, across
 # processes too.  Only the element-wise kernels (no reduction) autotune.
 
+
 def triton_available() -> bool:
     """True when Triton is installed and a CUDA device is visible."""
     return _HAS_TRITON and torch.cuda.is_available()
@@ -440,26 +448,29 @@ def triton_available() -> bool:
 _INTERPRET = os.environ.get("TRITON_INTERPRET") == "1"
 # HEALPIX_AUTOTUNE=full widens the autotune space (slower first call).
 _FULL_TUNE = os.environ.get("HEALPIX_AUTOTUNE") == "full"
-_RED_BLOCK = 1024           # tile of the reductions (fixed: sets the summation order)
-_LN_BWD_BLOCK = 64          # cells per program of the LayerNorm backward (fixed)
-_LN_TILE_MAX_C = 512        # widest C served by the one-tile LayerNorm kernels
+_RED_BLOCK = 1024  # tile of the reductions (fixed: sets the summation order)
+_LN_BWD_BLOCK = 64  # cells per program of the LayerNorm backward (fixed)
+_LN_TILE_MAX_C = 512  # widest C served by the one-tile LayerNorm kernels
 
 
 def _ew_configs():
     if _INTERPRET:
         return [triton.Config({"BLOCK": 1024}, num_warps=4)]
     if _FULL_TUNE:
-        return [triton.Config({"BLOCK": b}, num_warps=w)
-                for b in (1024, 2048, 4096) for w in (4, 8)]
-    return [triton.Config({"BLOCK": 1024}, num_warps=4),
-            triton.Config({"BLOCK": 4096}, num_warps=8)]
+        return [
+            triton.Config({"BLOCK": b}, num_warps=w) for b in (1024, 2048, 4096) for w in (4, 8)
+        ]
+    return [
+        triton.Config({"BLOCK": 1024}, num_warps=4),
+        triton.Config({"BLOCK": 4096}, num_warps=8),
+    ]
 
 
 # Kernels that reduce run with a fixed tile and a fixed num_warps: the order
 # of every sum, hence each bit of the result, is the same in every process.
 _RED_WARPS = 4
-_TILE_WARPS = 8             # [rows, cells] tiles of up to 16 K elements
-_LN_FWD_BLOCK_N = 32        # cells per program of the LayerNorm forward (fixed)
+_TILE_WARPS = 8  # [rows, cells] tiles of up to 16 K elements
+_LN_FWD_BLOCK_N = 32  # cells per program of the LayerNorm forward (fixed)
 
 
 if _HAS_TRITON:
@@ -490,9 +501,17 @@ if _HAS_TRITON:
 
     @triton.jit
     def _rows_stats_kernel(
-        x_ptr, m_ptr, part_ptr,
-        C, N, CHUNK, NCH, smb, smc,
-        HAS_M: tl.constexpr, BLOCK: tl.constexpr,
+        x_ptr,
+        m_ptr,
+        part_ptr,
+        C,
+        N,
+        CHUNK,
+        NCH,
+        smb,
+        smc,
+        HAS_M: tl.constexpr,
+        BLOCK: tl.constexpr,
     ):
         """Partial (S0, mean, M2) of a chunk of one (b, c) row, in ONE read:
         a weighted Welford update per lane, the lanes merged by Chan's rule."""
@@ -529,9 +548,22 @@ if _HAS_TRITON:
     @triton.autotune(configs=_ew_configs(), key=["N", "C"])
     @triton.jit
     def _rows_norm_fwd_kernel(
-        x_ptr, m_ptr, y_ptr, mean_ptr, rstd_ptr, g_ptr, b_ptr,
-        C, N, smb, smc, SB, CG,
-        HAS_M: tl.constexpr, AFFINE: tl.constexpr, FILL: tl.constexpr,
+        x_ptr,
+        m_ptr,
+        y_ptr,
+        mean_ptr,
+        rstd_ptr,
+        g_ptr,
+        b_ptr,
+        C,
+        N,
+        smb,
+        smc,
+        SB,
+        CG,
+        HAS_M: tl.constexpr,
+        AFFINE: tl.constexpr,
+        FILL: tl.constexpr,
         BLOCK: tl.constexpr,
     ):
         """y = (x - mean) * rstd * gamma + beta at the valid cells, fill
@@ -558,9 +590,22 @@ if _HAS_TRITON:
 
     @triton.jit
     def _rows_bwd_part_kernel(
-        x_ptr, m_ptr, dy_ptr, mean_ptr, rstd_ptr, part_ptr,
-        C, N, CHUNK, NCH, smb, smc, SB, CG,
-        HAS_M: tl.constexpr, BLOCK: tl.constexpr,
+        x_ptr,
+        m_ptr,
+        dy_ptr,
+        mean_ptr,
+        rstd_ptr,
+        part_ptr,
+        C,
+        N,
+        CHUNK,
+        NCH,
+        smb,
+        smc,
+        SB,
+        CG,
+        HAS_M: tl.constexpr,
+        BLOCK: tl.constexpr,
     ):
         """Partial sums of dy and dy * xhat over the valid cells of a chunk."""
         bc = tl.program_id(0).to(tl.int64)
@@ -591,9 +636,24 @@ if _HAS_TRITON:
     @triton.autotune(configs=_ew_configs(), key=["N", "C"])
     @triton.jit
     def _rows_bwd_dx_kernel(
-        x_ptr, m_ptr, dy_ptr, dx_ptr, mean_ptr, rstd_ptr, a_ptr, bb_ptr, g_ptr,
-        C, N, smb, smc, SB, CG,
-        HAS_M: tl.constexpr, AFFINE: tl.constexpr, FILL: tl.constexpr,
+        x_ptr,
+        m_ptr,
+        dy_ptr,
+        dx_ptr,
+        mean_ptr,
+        rstd_ptr,
+        a_ptr,
+        bb_ptr,
+        g_ptr,
+        C,
+        N,
+        smb,
+        smc,
+        SB,
+        CG,
+        HAS_M: tl.constexpr,
+        AFFINE: tl.constexpr,
+        FILL: tl.constexpr,
         BLOCK: tl.constexpr,
     ):
         """dx = rstd * (gamma * dy - w * (A + xhat * B)) at the valid cells."""
@@ -628,10 +688,23 @@ if _HAS_TRITON:
 
     @triton.jit
     def _ln_tile_fwd_kernel(
-        x_ptr, m_ptr, y_ptr, g_ptr, b_ptr, mean_ptr, rstd_ptr,
-        C, N, smb, smc, eps,
-        HAS_M: tl.constexpr, AFFINE: tl.constexpr, FILL: tl.constexpr,
-        BLOCK_C: tl.constexpr, BLOCK_N: tl.constexpr,
+        x_ptr,
+        m_ptr,
+        y_ptr,
+        g_ptr,
+        b_ptr,
+        mean_ptr,
+        rstd_ptr,
+        C,
+        N,
+        smb,
+        smc,
+        eps,
+        HAS_M: tl.constexpr,
+        AFFINE: tl.constexpr,
+        FILL: tl.constexpr,
+        BLOCK_C: tl.constexpr,
+        BLOCK_N: tl.constexpr,
     ):
         """LayerNorm of BLOCK_N cells: the [C, BLOCK_N] tile is read once,
         reduced over C in registers, and written once."""
@@ -664,10 +737,25 @@ if _HAS_TRITON:
 
     @triton.jit
     def _ln_tile_bwd_kernel(
-        x_ptr, m_ptr, dy_ptr, dx_ptr, g_ptr, mean_ptr, rstd_ptr, pg_ptr, pb_ptr,
-        C, N, NBLK, smb, smc,
-        HAS_M: tl.constexpr, AFFINE: tl.constexpr, FILL: tl.constexpr,
-        BLOCK_C: tl.constexpr, BLOCK_N: tl.constexpr,
+        x_ptr,
+        m_ptr,
+        dy_ptr,
+        dx_ptr,
+        g_ptr,
+        mean_ptr,
+        rstd_ptr,
+        pg_ptr,
+        pb_ptr,
+        C,
+        N,
+        NBLK,
+        smb,
+        smc,
+        HAS_M: tl.constexpr,
+        AFFINE: tl.constexpr,
+        FILL: tl.constexpr,
+        BLOCK_C: tl.constexpr,
+        BLOCK_N: tl.constexpr,
     ):
         """dx of BLOCK_N cells from one read of the x and dy tiles; partial
         dgamma / dbeta of the program (fixed BLOCK_N: deterministic)."""
@@ -710,9 +798,21 @@ if _HAS_TRITON:
 
     @triton.jit
     def _ln_fwd_kernel(
-        x_ptr, m_ptr, y_ptr, g_ptr, b_ptr, mean_ptr, rstd_ptr,
-        C, N, smb, smc, eps,
-        HAS_M: tl.constexpr, AFFINE: tl.constexpr, FILL: tl.constexpr,
+        x_ptr,
+        m_ptr,
+        y_ptr,
+        g_ptr,
+        b_ptr,
+        mean_ptr,
+        rstd_ptr,
+        C,
+        N,
+        smb,
+        smc,
+        eps,
+        HAS_M: tl.constexpr,
+        AFFINE: tl.constexpr,
+        FILL: tl.constexpr,
         BLOCK: tl.constexpr,
     ):
         """LayerNorm for wide C: loops over the channels (3 reads of x)."""
@@ -750,9 +850,23 @@ if _HAS_TRITON:
 
     @triton.jit
     def _ln_bwd_kernel(
-        x_ptr, m_ptr, dy_ptr, dx_ptr, g_ptr, mean_ptr, rstd_ptr, pg_ptr, pb_ptr,
-        C, N, NBLK, smb, smc,
-        HAS_M: tl.constexpr, AFFINE: tl.constexpr, FILL: tl.constexpr,
+        x_ptr,
+        m_ptr,
+        dy_ptr,
+        dx_ptr,
+        g_ptr,
+        mean_ptr,
+        rstd_ptr,
+        pg_ptr,
+        pb_ptr,
+        C,
+        N,
+        NBLK,
+        smb,
+        smc,
+        HAS_M: tl.constexpr,
+        AFFINE: tl.constexpr,
+        FILL: tl.constexpr,
         BLOCK: tl.constexpr,
     ):
         pid = tl.program_id(0).to(tl.int64)
@@ -803,9 +917,19 @@ if _HAS_TRITON:
 
     @triton.jit
     def _pool_part_kernel(
-        x_ptr, m_ptr, part_ptr, arg_ptr,
-        C, N, CHUNK, NCH, smb, smc,
-        HAS_M: tl.constexpr, IS_MAX: tl.constexpr, BLOCK: tl.constexpr,
+        x_ptr,
+        m_ptr,
+        part_ptr,
+        arg_ptr,
+        C,
+        N,
+        CHUNK,
+        NCH,
+        smb,
+        smc,
+        HAS_M: tl.constexpr,
+        IS_MAX: tl.constexpr,
+        BLOCK: tl.constexpr,
     ):
         """Partial (S0, sum w x) or (S0, max, first argmax) of a chunk."""
         bc = tl.program_id(0).to(tl.int64)
@@ -845,9 +969,19 @@ if _HAS_TRITON:
     @triton.autotune(configs=_ew_configs(), key=["N", "C"])
     @triton.jit
     def _pool_bwd_kernel(
-        x_ptr, m_ptr, lab_ptr, g_ptr, dx_ptr,
-        C, N, R, smb, smc,
-        HAS_M: tl.constexpr, HAS_LAB: tl.constexpr, BLOCK: tl.constexpr,
+        x_ptr,
+        m_ptr,
+        lab_ptr,
+        g_ptr,
+        dx_ptr,
+        C,
+        N,
+        R,
+        smb,
+        smc,
+        HAS_M: tl.constexpr,
+        HAS_LAB: tl.constexpr,
+        BLOCK: tl.constexpr,
     ):
         """dx = w * G[bc, region(n)] at the valid cells (G = dy / S0 for a
         mean, dy for a sum): a gather from the [B*C, R] gradient, no atomics."""
@@ -872,10 +1006,21 @@ if _HAS_TRITON:
 
     @triton.jit
     def _region_ident_kernel(
-        x_ptr, m_ptr, s0_ptr, y_ptr, arg_ptr,
-        C, N, R, L, smb, smc,
-        HAS_M: tl.constexpr, IS_MAX: tl.constexpr,
-        BLOCK_G: tl.constexpr, BLOCK_L: tl.constexpr,
+        x_ptr,
+        m_ptr,
+        s0_ptr,
+        y_ptr,
+        arg_ptr,
+        C,
+        N,
+        R,
+        L,
+        smb,
+        smc,
+        HAS_M: tl.constexpr,
+        IS_MAX: tl.constexpr,
+        BLOCK_G: tl.constexpr,
+        BLOCK_L: tl.constexpr,
     ):
         """Sorted, contiguous regions of L cells: region r of row bc is the
         slice x[bc, r*L:(r+1)*L].  One program reads a contiguous
@@ -906,10 +1051,23 @@ if _HAS_TRITON:
 
     @triton.jit
     def _region_part_kernel(
-        x_ptr, m_ptr, perm_ptr, offs_ptr, s0_ptr, y_ptr, arg_ptr,
-        C, N, R, BC, smb, smc,
-        HAS_M: tl.constexpr, IS_MAX: tl.constexpr,
-        BLOCK_R: tl.constexpr, BLOCK_K: tl.constexpr,
+        x_ptr,
+        m_ptr,
+        perm_ptr,
+        offs_ptr,
+        s0_ptr,
+        y_ptr,
+        arg_ptr,
+        C,
+        N,
+        R,
+        BC,
+        smb,
+        smc,
+        HAS_M: tl.constexpr,
+        IS_MAX: tl.constexpr,
+        BLOCK_R: tl.constexpr,
+        BLOCK_K: tl.constexpr,
     ):
         """One region, BLOCK_R (b, c) rows: gather the region's cells (CSR,
         int32) and reduce them in a fixed order."""
@@ -930,8 +1088,9 @@ if _HAS_TRITON:
             km = (k + ar) < k1
             cell = tl.load(perm_ptr + k + ar, mask=km, other=0)
             inb = rm[:, None] & km[None, :]
-            x = tl.load(x_ptr + rows64[:, None] * N + cell[None, :], mask=inb,
-                        other=0.0).to(tl.float32)
+            x = tl.load(x_ptr + rows64[:, None] * N + cell[None, :], mask=inb, other=0.0).to(
+                tl.float32
+            )
             w = _load_w(x, m_ptr, b[:, None], c[:, None], cell[None, :], inb, smb, smc, HAS_M)
             s0 += w
             if IS_MAX:
@@ -1008,8 +1167,9 @@ def _combine_parts(parts, kind, B, C, G):
     return s0, mu, m2 / s0c
 
 
-def _rows_backward_kernels(x, mt, smb, smc, has_m, dy, mu, rstd, s0, weight, affine,
-                           kind, G, fill, with_stats):
+def _rows_backward_kernels(
+    x, mt, smb, smc, has_m, dy, mu, rstd, s0, weight, affine, kind, G, fill, with_stats
+):
     """dx (and the per-channel sums of dy, dy * xhat) of the group / batch
     normalisation; ``with_stats=False`` for given statistics (evaluation)."""
     B, C, N = x.shape
@@ -1019,8 +1179,24 @@ def _rows_backward_kernels(x, mt, smb, smc, has_m, dy, mu, rstd, s0, weight, aff
         chunk, nch = _chunks(B * C, N, x.device)
         parts = torch.empty(B * C, nch, 2, device=x.device, dtype=torch.float32)
         _rows_bwd_part_kernel[(B * C, nch)](
-            x, mt, dy, mu, rstd, parts, C, N, chunk, nch, smb, smc, SB, CG,
-            HAS_M=has_m, BLOCK=_RED_BLOCK, num_warps=_RED_WARPS)
+            x,
+            mt,
+            dy,
+            mu,
+            rstd,
+            parts,
+            C,
+            N,
+            chunk,
+            nch,
+            smb,
+            smc,
+            SB,
+            CG,
+            HAS_M=has_m,
+            BLOCK=_RED_BLOCK,
+            num_warps=_RED_WARPS,
+        )
         P = parts.sum(1).view(B, C, 2)
         P1, P2 = P[..., 0], P[..., 1]
     if with_stats:
@@ -1038,9 +1214,25 @@ def _rows_backward_kernels(x, mt, smb, smc, has_m, dy, mu, rstd, s0, weight, aff
         A = Bv = torch.zeros_like(mu)
     dx = torch.empty_like(x)
     _rows_bwd_dx_kernel[_ew_grid(B * C, N)](
-        x, mt, dy, dx, mu, rstd, A, Bv, weight if affine else x,
-        C, N, smb, smc, SB, CG,
-        HAS_M=has_m, AFFINE=affine, FILL=_FILL_CODE[fill])
+        x,
+        mt,
+        dy,
+        dx,
+        mu,
+        rstd,
+        A,
+        Bv,
+        weight if affine else x,
+        C,
+        N,
+        smb,
+        smc,
+        SB,
+        CG,
+        HAS_M=has_m,
+        AFFINE=affine,
+        FILL=_FILL_CODE[fill],
+    )
     return dx, P1, P2
 
 
@@ -1059,8 +1251,19 @@ class _RowsNormFunction(torch.autograd.Function):
             chunk, nch = _chunks(B * C, N, x.device)
             parts = torch.empty(B * C, nch, 3, device=x.device, dtype=torch.float32)
             _rows_stats_kernel[(B * C, nch)](
-                x, mt, parts, C, N, chunk, nch, smb, smc,
-                HAS_M=has_m, BLOCK=_RED_BLOCK, num_warps=_RED_WARPS)
+                x,
+                mt,
+                parts,
+                C,
+                N,
+                chunk,
+                nch,
+                smb,
+                smc,
+                HAS_M=has_m,
+                BLOCK=_RED_BLOCK,
+                num_warps=_RED_WARPS,
+            )
             s0, mu, var = _combine_parts(parts, kind, B, C, G)
         else:
             mu = stats[0].float().contiguous()
@@ -1070,12 +1273,31 @@ class _RowsNormFunction(torch.autograd.Function):
         affine = weight is not None
         y = torch.empty_like(x)
         _rows_norm_fwd_kernel[_ew_grid(B * C, N)](
-            x, mt, y, mu, rstd,
-            weight if affine else x, bias if affine else x,
-            C, N, smb, smc, SB, CG,
-            HAS_M=has_m, AFFINE=affine, FILL=_FILL_CODE[fill])
-        ctx.save_for_backward(x_in, m if m is not None else torch.empty(0),
-                              weight if affine else torch.empty(0), mu, rstd, s0)
+            x,
+            mt,
+            y,
+            mu,
+            rstd,
+            weight if affine else x,
+            bias if affine else x,
+            C,
+            N,
+            smb,
+            smc,
+            SB,
+            CG,
+            HAS_M=has_m,
+            AFFINE=affine,
+            FILL=_FILL_CODE[fill],
+        )
+        ctx.save_for_backward(
+            x_in,
+            m if m is not None else torch.empty(0),
+            weight if affine else torch.empty(0),
+            mu,
+            rstd,
+            s0,
+        )
         ctx.meta = (kind, G, eps, fill, has_m, affine, stats is None)
         ctx.mark_non_differentiable(mu, var, s0)
         return y, mu, var, s0
@@ -1094,8 +1316,8 @@ class _RowsNormFunction(torch.autograd.Function):
         dy = dy.contiguous()
         mt, smb, smc, _ = _mask_args(m, x)
         dx, P1, P2 = _rows_backward_kernels(
-            x, mt, smb, smc, has_m, dy, mu, rstd, s0, weight, affine, kind, G, fill,
-            with_stats)
+            x, mt, smb, smc, has_m, dy, mu, rstd, s0, weight, affine, kind, G, fill, with_stats
+        )
         dw = P2.sum(0).to(weight.dtype) if affine and ctx.needs_input_grad[2] else None
         db = P1.sum(0).to(weight.dtype) if affine and ctx.needs_input_grad[3] else None
         return dx, None, dw, db, None, None, None, None, None
@@ -1118,10 +1340,14 @@ def _eval_reference_backward(ctx, x, m, weight, mu, rstd, dy, fill):
             shift = shift + br.to(cdt)
         y = torch.addcmul(shift.view(1, C, 1), x.to(cdt), scale.view(1, C, 1))
         y = _apply_fill(y, x, valid, fill).to(x.dtype)
-        ins = [(i, t) for i, t in ((0, x), (2, weight), (3, br))
-               if t is not None and ctx.needs_input_grad[i] and t.requires_grad]
-        grads = torch.autograd.grad(y, [t for _, t in ins], dy,
-                                    create_graph=True, allow_unused=True)
+        ins = [
+            (i, t)
+            for i, t in ((0, x), (2, weight), (3, br))
+            if t is not None and ctx.needs_input_grad[i] and t.requires_grad
+        ]
+        grads = torch.autograd.grad(
+            y, [t for _, t in ins], dy, create_graph=True, allow_unused=True
+        )
     out = [None] * 9
     for (i, _), g in zip(ins, grads):
         out[i] = g
@@ -1141,20 +1367,43 @@ class _LayerNormFunction(torch.autograd.Function):
         y = torch.empty_like(x)
         mu = torch.empty(B, N, device=x.device, dtype=torch.float32)
         rstd = torch.empty_like(mu)
-        args = (x, mt, y, weight if affine else x, bias if affine else x, mu, rstd,
-                C, N, smb, smc, eps)
+        args = (
+            x,
+            mt,
+            y,
+            weight if affine else x,
+            bias if affine else x,
+            mu,
+            rstd,
+            C,
+            N,
+            smb,
+            smc,
+            eps,
+        )
         if C <= _LN_TILE_MAX_C:
             bc = max(16, triton.next_power_of_2(C))
             bn = max(8, min(_LN_FWD_BLOCK_N, 16384 // bc))
             _ln_tile_fwd_kernel[(B * triton.cdiv(N, bn),)](
-                *args, HAS_M=has_m, AFFINE=affine, FILL=_FILL_CODE[fill], BLOCK_C=bc,
-                BLOCK_N=bn, num_warps=_TILE_WARPS if bc * bn > 2048 else _RED_WARPS)
+                *args,
+                HAS_M=has_m,
+                AFFINE=affine,
+                FILL=_FILL_CODE[fill],
+                BLOCK_C=bc,
+                BLOCK_N=bn,
+                num_warps=_TILE_WARPS if bc * bn > 2048 else _RED_WARPS,
+            )
         else:
             _ln_fwd_kernel[(B * triton.cdiv(N, 128),)](
-                *args, HAS_M=has_m, AFFINE=affine, FILL=_FILL_CODE[fill],
-                BLOCK=128, num_warps=4)
-        ctx.save_for_backward(x_in, m if m is not None else torch.empty(0),
-                              weight if affine else torch.empty(0), mu, rstd)
+                *args, HAS_M=has_m, AFFINE=affine, FILL=_FILL_CODE[fill], BLOCK=128, num_warps=4
+            )
+        ctx.save_for_backward(
+            x_in,
+            m if m is not None else torch.empty(0),
+            weight if affine else torch.empty(0),
+            mu,
+            rstd,
+        )
         ctx.meta = (eps, fill, has_m, affine)
         return y
 
@@ -1187,12 +1436,18 @@ class _LayerNormFunction(torch.autograd.Function):
         args = (x, mt, dy, dx, weight if affine else x, mu, rstd, pg, pb, C, N, nblk, smb, smc)
         if tile:
             _ln_tile_bwd_kernel[(B * nblk,)](
-                *args, HAS_M=has_m, AFFINE=affine, FILL=_FILL_CODE[fill],
-                BLOCK_C=bc, BLOCK_N=bn, num_warps=_TILE_WARPS)
+                *args,
+                HAS_M=has_m,
+                AFFINE=affine,
+                FILL=_FILL_CODE[fill],
+                BLOCK_C=bc,
+                BLOCK_N=bn,
+                num_warps=_TILE_WARPS,
+            )
         else:
             _ln_bwd_kernel[(B * nblk,)](
-                *args, HAS_M=has_m, AFFINE=affine, FILL=_FILL_CODE[fill],
-                BLOCK=bn, num_warps=4)
+                *args, HAS_M=has_m, AFFINE=affine, FILL=_FILL_CODE[fill], BLOCK=bn, num_warps=4
+            )
         dw = pg.sum(0).to(weight.dtype) if affine and ctx.needs_input_grad[2] else None
         db = pb.sum(0).to(weight.dtype) if affine and ctx.needs_input_grad[3] else None
         return dx, None, dw, db, None, None
@@ -1201,6 +1456,7 @@ class _LayerNormFunction(torch.autograd.Function):
 # ---------------------------------------------------------------------------
 # Pooling on Triton
 # ---------------------------------------------------------------------------
+
 
 class _GlobalPoolFunction(torch.autograd.Function):
     """Masked global pooling: one read of x (partial sums per chunk, fixed
@@ -1218,8 +1474,21 @@ class _GlobalPoolFunction(torch.autograd.Function):
         is_max = mode == "max"
         arg = torch.empty(B * C, nch, device=x.device, dtype=torch.int32) if is_max else parts
         _pool_part_kernel[(B * C, nch)](
-            x, mt, parts, arg, C, N, chunk, nch, smb, smc,
-            HAS_M=has_m, IS_MAX=is_max, BLOCK=_RED_BLOCK, num_warps=_RED_WARPS)
+            x,
+            mt,
+            parts,
+            arg,
+            C,
+            N,
+            chunk,
+            nch,
+            smb,
+            smc,
+            HAS_M=has_m,
+            IS_MAX=is_max,
+            BLOCK=_RED_BLOCK,
+            num_warps=_RED_WARPS,
+        )
         s0 = parts[..., 0].sum(1)
         if is_max:
             y, j = parts[..., 1].max(1)
@@ -1227,8 +1496,12 @@ class _GlobalPoolFunction(torch.autograd.Function):
         else:
             y = parts[..., 1].sum(1)
             idx = None
-        ctx.save_for_backward(x_in, m if m is not None else torch.empty(0), s0,
-                              idx if idx is not None else torch.empty(0))
+        ctx.save_for_backward(
+            x_in,
+            m if m is not None else torch.empty(0),
+            s0,
+            idx if idx is not None else torch.empty(0),
+        )
         ctx.meta = (mode, has_m)
         ctx.mark_non_differentiable(s0)
         return y.view(B, C), s0.view(B, C)
@@ -1256,7 +1529,8 @@ class _GlobalPoolFunction(torch.autograd.Function):
         mt, smb, smc, _ = _mask_args(m, x)
         dx = torch.empty_like(x)
         _pool_bwd_kernel[_ew_grid(B * C, N)](
-            x, mt, x, g, dx, C, N, 1, smb, smc, HAS_M=has_m, HAS_LAB=False)
+            x, mt, x, g, dx, C, N, 1, smb, smc, HAS_M=has_m, HAS_LAB=False
+        )
         return dx, None, None
 
 
@@ -1298,19 +1572,54 @@ class _RegionPoolFunction(torch.autograd.Function):
             block_l = max(1, triton.next_power_of_2(L))
             block_g = max(1, min(256, 4096 // block_l))
             _region_ident_kernel[(BC * triton.cdiv(R, block_g),)](
-                x, mt, s0, y, arg, C, N, R, L, smb, smc,
-                HAS_M=has_m, IS_MAX=is_max, BLOCK_G=block_g, BLOCK_L=block_l,
-                num_warps=_TILE_WARPS)
+                x,
+                mt,
+                s0,
+                y,
+                arg,
+                C,
+                N,
+                R,
+                L,
+                smb,
+                smc,
+                HAS_M=has_m,
+                IS_MAX=is_max,
+                BLOCK_G=block_g,
+                BLOCK_L=block_l,
+                num_warps=_TILE_WARPS,
+            )
         else:
             lmax = _max_region(offs)
             block_k = min(128, max(16, triton.next_power_of_2(lmax)))
             block_r = min(max(1, triton.next_power_of_2(BC)), max(1, 4096 // block_k))
             _region_part_kernel[(R, triton.cdiv(BC, block_r))](
-                x, mt, perm, offs, s0, y, arg, C, N, R, BC, smb, smc,
-                HAS_M=has_m, IS_MAX=is_max, BLOCK_R=block_r, BLOCK_K=block_k,
-                num_warps=_TILE_WARPS)
-        ctx.save_for_backward(x_in, m if m is not None else torch.empty(0), s0, labels,
-                              arg if is_max else torch.empty(0))
+                x,
+                mt,
+                perm,
+                offs,
+                s0,
+                y,
+                arg,
+                C,
+                N,
+                R,
+                BC,
+                smb,
+                smc,
+                HAS_M=has_m,
+                IS_MAX=is_max,
+                BLOCK_R=block_r,
+                BLOCK_K=block_k,
+                num_warps=_TILE_WARPS,
+            )
+        ctx.save_for_backward(
+            x_in,
+            m if m is not None else torch.empty(0),
+            s0,
+            labels,
+            arg if is_max else torch.empty(0),
+        )
         ctx.meta = (mode, has_m, R)
         ctx.mark_non_differentiable(s0)
         return y.view(B, C, R), s0.view(B, C, R)
@@ -1338,7 +1647,8 @@ class _RegionPoolFunction(torch.autograd.Function):
         mt, smb, smc, _ = _mask_args(m, x)
         dx = torch.empty_like(x)
         _pool_bwd_kernel[_ew_grid(B * C, N)](
-            x, mt, labels, g, dx, C, N, R, smb, smc, HAS_M=has_m, HAS_LAB=True)
+            x, mt, labels, g, dx, C, N, R, smb, smc, HAS_M=has_m, HAS_LAB=True
+        )
         return dx, None, None, None, None, None, None
 
 
@@ -1352,10 +1662,14 @@ def _reference_backward(ctx, x, m, weight, dy, kind, G, eps, fill):
         if weight is not None and ctx.needs_input_grad[3]:
             br = torch.zeros_like(weight).requires_grad_(True)
         y, *_ = masked_norm_reference(x, m, kind, G, weight, br, eps, fill)
-        ins = [(i, t) for i, t in ((0, x), (2, weight), (3, br))
-               if t is not None and ctx.needs_input_grad[i] and t.requires_grad]
-        grads = torch.autograd.grad(y, [t for _, t in ins], dy,
-                                    create_graph=True, allow_unused=True)
+        ins = [
+            (i, t)
+            for i, t in ((0, x), (2, weight), (3, br))
+            if t is not None and ctx.needs_input_grad[i] and t.requires_grad
+        ]
+        grads = torch.autograd.grad(
+            y, [t for _, t in ins], dy, create_graph=True, allow_unused=True
+        )
     out = [None] * 8
     for (i, _), g in zip(ins, grads):
         out[i] = g
@@ -1365,8 +1679,11 @@ def _reference_backward(ctx, x, m, weight, dy, kind, G, eps, fill):
 def _use_triton(x: torch.Tensor, backend: str) -> bool:
     if backend not in BACKENDS:
         raise ValueError(f"backend must be one of {BACKENDS}; got {backend!r}.")
-    ok = (_HAS_TRITON and (x.is_cuda or (_INTERPRET and backend == "triton"))
-          and x.dtype in _TRITON_DTYPES)
+    ok = (
+        _HAS_TRITON
+        and (x.is_cuda or (_INTERPRET and backend == "triton"))
+        and x.dtype in _TRITON_DTYPES
+    )
     if backend == "triton" and not ok:
         raise RuntimeError(
             "backend='triton' needs the triton package, a CUDA tensor and a "
@@ -1378,6 +1695,7 @@ def _use_triton(x: torch.Tensor, backend: str) -> bool:
 # ===========================================================================
 # Layers
 # ===========================================================================
+
 
 class _MaskedNormMixin:
     """Shared ``fill`` / ``backend`` handling."""
@@ -1422,9 +1740,17 @@ class HealPixGroupNorm(_MaskedNormMixin, nn.GroupNorm):
     inputs are reduced in float32.
     """
 
-    def __init__(self, num_groups: int, num_channels: int, eps: float = 1e-5,
-                 affine: bool = True, fill: str = "zero", backend: str = "auto",
-                 device=None, dtype=None):
+    def __init__(
+        self,
+        num_groups: int,
+        num_channels: int,
+        eps: float = 1e-5,
+        affine: bool = True,
+        fill: str = "zero",
+        backend: str = "auto",
+        device=None,
+        dtype=None,
+    ):
         super().__init__(num_groups, num_channels, eps, affine, device=device, dtype=dtype)
         self._init_masked(fill, backend)
 
@@ -1433,11 +1759,12 @@ class HealPixGroupNorm(_MaskedNormMixin, nn.GroupNorm):
         m = _mask_3d(mask, x)
         if _use_triton(x, self.backend):
             y, *_ = _RowsNormFunction.apply(
-                x, m, self.weight, self.bias, "group", self.num_groups,
-                self.eps, self.fill)
+                x, m, self.weight, self.bias, "group", self.num_groups, self.eps, self.fill
+            )
             return y
         y, *_ = _TorchNormFunction.apply(
-            x, m, self.weight, self.bias, "group", self.num_groups, self.eps, self.fill)
+            x, m, self.weight, self.bias, "group", self.num_groups, self.eps, self.fill
+        )
         return y
 
 
@@ -1465,9 +1792,16 @@ class HealPixLayerNorm(_MaskedNormMixin, nn.Module):
         As :class:`HealPixGroupNorm`.
     """
 
-    def __init__(self, num_channels: int, eps: float = 1e-5,
-                 elementwise_affine: bool = True, fill: str = "zero",
-                 backend: str = "auto", device=None, dtype=None):
+    def __init__(
+        self,
+        num_channels: int,
+        eps: float = 1e-5,
+        elementwise_affine: bool = True,
+        fill: str = "zero",
+        backend: str = "auto",
+        device=None,
+        dtype=None,
+    ):
         super().__init__()
         self.num_channels = int(num_channels)
         self.eps = float(eps)
@@ -1482,8 +1816,10 @@ class HealPixLayerNorm(_MaskedNormMixin, nn.Module):
         self._init_masked(fill, backend)
 
     def extra_repr(self) -> str:  # pragma: no cover - cosmetic
-        return (f"{self.num_channels}, eps={self.eps}, elementwise_affine="
-                f"{self.elementwise_affine}, fill={self.fill!r}, backend={self.backend!r}")
+        return (
+            f"{self.num_channels}, eps={self.eps}, elementwise_affine="
+            f"{self.elementwise_affine}, fill={self.fill!r}, backend={self.backend!r}"
+        )
 
     def forward(self, x, mask=None):
         _check_x(x, self.num_channels)
@@ -1491,7 +1827,8 @@ class HealPixLayerNorm(_MaskedNormMixin, nn.Module):
         if _use_triton(x, self.backend):
             return _LayerNormFunction.apply(x, m, self.weight, self.bias, self.eps, self.fill)
         y, *_ = _TorchNormFunction.apply(
-            x, m, self.weight, self.bias, "layer", 1, self.eps, self.fill)
+            x, m, self.weight, self.bias, "layer", 1, self.eps, self.fill
+        )
         return y
 
 
@@ -1525,47 +1862,79 @@ class HealPixBatchNorm(_MaskedNormMixin, nn.BatchNorm1d):
         element-wise kernel (forward) and the matching backward.
     """
 
-    def __init__(self, num_features: int, eps: float = 1e-5, momentum: Optional[float] = 0.1,
-                 affine: bool = True, track_running_stats: bool = True,
-                 fill: str = "zero", backend: str = "auto", device=None, dtype=None):
-        super().__init__(num_features, eps, momentum, affine, track_running_stats,
-                         device=device, dtype=dtype)
+    def __init__(
+        self,
+        num_features: int,
+        eps: float = 1e-5,
+        momentum: float | None = 0.1,
+        affine: bool = True,
+        track_running_stats: bool = True,
+        fill: str = "zero",
+        backend: str = "auto",
+        device=None,
+        dtype=None,
+    ):
+        super().__init__(
+            num_features, eps, momentum, affine, track_running_stats, device=device, dtype=dtype
+        )
         self._init_masked(fill, backend)
         if self.track_running_stats:
             self.register_buffer(
                 "num_batches_tracked_per_channel",
-                torch.zeros(num_features, dtype=torch.long, device=device), persistent=False)
+                torch.zeros(num_features, dtype=torch.long, device=device),
+                persistent=False,
+            )
         else:
             self.num_batches_tracked_per_channel = None
 
     def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
         super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
-        if self.num_batches_tracked_per_channel is not None and self.num_batches_tracked is not None:
+        if (
+            self.num_batches_tracked_per_channel is not None
+            and self.num_batches_tracked is not None
+        ):
             self.num_batches_tracked_per_channel.fill_(int(self.num_batches_tracked))
 
     def forward(self, x, mask=None):
         _check_x(x, self.num_features)
         m = _mask_3d(mask, x)
         C = self.num_features
-        track = (self.training and self.track_running_stats
-                 and self.num_batches_tracked is not None)
+        track = self.training and self.track_running_stats and self.num_batches_tracked is not None
         use_batch = self.training or (self.running_mean is None and self.running_var is None)
 
         if not use_batch:
             if _use_triton(x, self.backend):
                 y, *_ = _RowsNormFunction.apply(
-                    x, m, self.weight, self.bias, "batch", 1, self.eps, self.fill,
-                    (self.running_mean, self.running_var))
+                    x,
+                    m,
+                    self.weight,
+                    self.bias,
+                    "batch",
+                    1,
+                    self.eps,
+                    self.fill,
+                    (self.running_mean, self.running_var),
+                )
                 return y
-            return _batch_norm_eval(x, m, self.running_mean, self.running_var,
-                                    self.weight, self.bias, self.eps, self.fill)
+            return _batch_norm_eval(
+                x,
+                m,
+                self.running_mean,
+                self.running_var,
+                self.weight,
+                self.bias,
+                self.eps,
+                self.fill,
+            )
 
         if _use_triton(x, self.backend):
             y, mu, var, s0 = _RowsNormFunction.apply(
-                x, m, self.weight, self.bias, "batch", 1, self.eps, self.fill)
+                x, m, self.weight, self.bias, "batch", 1, self.eps, self.fill
+            )
         else:
             y, mu, var, s0 = _TorchNormFunction.apply(
-                x, m, self.weight, self.bias, "batch", 1, self.eps, self.fill)
+                x, m, self.weight, self.bias, "batch", 1, self.eps, self.fill
+            )
 
         if self.training and self.running_mean is not None:
             with torch.no_grad():
@@ -1612,8 +1981,14 @@ def _empty_value(fill: str) -> float:
     raise ValueError(f"fill must be 'zero' or 'nan' for pooling; got {fill!r}.")
 
 
-def global_pool(x, mask=None, mode: str = "mean", fill: str = "zero",
-                return_weight: bool = False, backend: str = "auto"):
+def global_pool(
+    x,
+    mask=None,
+    mode: str = "mean",
+    fill: str = "zero",
+    return_weight: bool = False,
+    backend: str = "auto",
+):
     """Masked global pooling of ``[B, C, N]`` HEALPix data over the cells.
 
     Parameters
@@ -1694,10 +2069,14 @@ def _pool_sources(x, m, mode):
     if mode == "max":
         src = torch.where(valid, xc, torch.full((), -float("inf"), dtype=cdt, device=x.device))
     else:
-        src = torch.where(valid, xc if cov is None else xc * cov,
-                          torch.zeros((), dtype=cdt, device=x.device))
-    wt = valid if cov is None else torch.where(valid, cov, torch.zeros((), dtype=cdt,
-                                                                      device=x.device))
+        src = torch.where(
+            valid, xc if cov is None else xc * cov, torch.zeros((), dtype=cdt, device=x.device)
+        )
+    wt = (
+        valid
+        if cov is None
+        else torch.where(valid, cov, torch.zeros((), dtype=cdt, device=x.device))
+    )
     return src, wt
 
 
@@ -1764,15 +2143,24 @@ def _region_layout(regions, n_regions=None):
     offs = torch.zeros(R + 1, dtype=torch.int32)
     offs[1:] = torch.cumsum(counts, 0).to(torch.int32)
     labels = torch.where(keep, r, torch.full_like(r, -1)).to(torch.int32)
-    return dict(idx=idx, pad=pad, counts=counts, n=n, ident=ident, full=full,
-                perm=pos.to(torch.int32), offs=offs, labels=labels)
+    return dict(
+        idx=idx,
+        pad=pad,
+        counts=counts,
+        n=n,
+        ident=ident,
+        full=full,
+        perm=pos.to(torch.int32),
+        offs=offs,
+        labels=labels,
+    )
 
 
 def _region_reduce(t, idx, pad, ident, full, op, dtype):
     """Reduce ``t [B', C', N]`` over the cells of each region -> ``[B', C', R]``."""
     R, L = idx.shape
     lead = t.shape[:-1]
-    if ident:                       # sorted, equal regions: a view
+    if ident:  # sorted, equal regions: a view
         g = t.reshape(*lead, R, L)
     else:
         g = t.index_select(-1, idx.reshape(-1)).view(*lead, R, L)
@@ -1794,15 +2182,30 @@ def _region_pool_run(x, lay, mask, mode, fill, return_weight, backend):
     R = lay["idx"].shape[0]
     if _use_triton(x, backend) and R > 0:
         ident_len = lay["idx"].shape[1] if (lay["ident"] and lay["idx"].shape[1] <= 4096) else 0
-        y, s0 = _RegionPoolFunction.apply(x, m, "max" if mode == "max" else "sum",
-                                          lay["perm"], lay["offs"], lay["labels"], ident_len)
+        y, s0 = _RegionPoolFunction.apply(
+            x,
+            m,
+            "max" if mode == "max" else "sum",
+            lay["perm"],
+            lay["offs"],
+            lay["labels"],
+            ident_len,
+        )
     else:
         src, wt = _pool_sources(x, m, mode)
         cdt = src.dtype
-        y = _region_reduce(src, lay["idx"], lay["pad"], lay["ident"], lay["full"],
-                           "max" if mode == "max" else "sum", cdt)
-        s0 = _region_reduce(wt, lay["idx"], lay["pad"], lay["ident"], lay["full"],
-                            "sum", cdt).expand(B, C, R)
+        y = _region_reduce(
+            src,
+            lay["idx"],
+            lay["pad"],
+            lay["ident"],
+            lay["full"],
+            "max" if mode == "max" else "sum",
+            cdt,
+        )
+        s0 = _region_reduce(
+            wt, lay["idx"], lay["pad"], lay["ident"], lay["full"], "sum", cdt
+        ).expand(B, C, R)
     return _pool_finish(y, s0, mode, empty, x.dtype, return_weight)
 
 
@@ -1810,9 +2213,16 @@ def _layout_to(lay, device):
     return {k: (v.to(device) if isinstance(v, torch.Tensor) else v) for k, v in lay.items()}
 
 
-def region_pool(x, regions, mask=None, mode: str = "mean", fill: str = "zero",
-                n_regions: Optional[int] = None, return_weight: bool = False,
-                backend: str = "auto"):
+def region_pool(
+    x,
+    regions,
+    mask=None,
+    mode: str = "mean",
+    fill: str = "zero",
+    n_regions: int | None = None,
+    return_weight: bool = False,
+    backend: str = "auto",
+):
     """Masked pooling of ``[B, C, N]`` HEALPix data over labelled regions.
 
     Parameters
@@ -1847,8 +2257,7 @@ def region_pool(x, regions, mask=None, mode: str = "mean", fill: str = "zero",
     lay = _region_layout(regions, n_regions)
     if lay["n"] != x.shape[-1]:
         raise ValueError(f"regions has {lay['n']} labels for {x.shape[-1]} cells.")
-    return _region_pool_run(x, _layout_to(lay, x.device), mask, mode, fill,
-                            return_weight, backend)
+    return _region_pool_run(x, _layout_to(lay, x.device), mask, mode, fill, return_weight, backend)
 
 
 class HealPixRegionPool(nn.Module):
@@ -1877,8 +2286,14 @@ class HealPixRegionPool(nn.Module):
 
     _LAYOUT_TENSORS = ("idx", "pad", "perm", "offs", "labels")
 
-    def __init__(self, regions, mode: str = "mean", fill: str = "zero",
-                 n_regions: Optional[int] = None, backend: str = "auto"):
+    def __init__(
+        self,
+        regions,
+        mode: str = "mean",
+        fill: str = "zero",
+        n_regions: int | None = None,
+        backend: str = "auto",
+    ):
         super().__init__()
         if mode not in POOL_MODES:
             raise ValueError(f"mode must be one of {POOL_MODES}; got {mode!r}.")
@@ -1919,5 +2334,4 @@ class HealPixRegionPool(nn.Module):
             raise ValueError(f"Expected {self.n_cells} cells, got {x.shape[-1]}.")
         lay = {k: getattr(self, "_" + k) for k in self._LAYOUT_TENSORS}
         lay.update(ident=self._ident, full=self._full)
-        return _region_pool_run(x, lay, mask, self.mode, self.fill, return_weight,
-                                self.backend)
+        return _region_pool_run(x, lay, mask, self.mode, self.fill, return_weight, self.backend)

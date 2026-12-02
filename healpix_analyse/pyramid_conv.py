@@ -9,8 +9,6 @@ the mandatory validation step against :mod:`healpix_analyse.validation`.
 
 from __future__ import annotations
 
-from typing import Optional, Union
-
 import numpy as np
 import torch
 import torch.nn as nn
@@ -18,7 +16,7 @@ import torch.nn as nn
 from healpix_analyse.decomp import HealPixDecomp, HealPixPyramid, HealPixWeightedPyramid
 from healpix_analyse.kernel_pyramid import HealPixKernelPyramid
 
-ArrayLike = Union[np.ndarray, torch.Tensor]
+ArrayLike = np.ndarray | torch.Tensor
 
 
 class HealPixPyramidConv(nn.Module):
@@ -78,8 +76,8 @@ class HealPixPyramidConv(nn.Module):
         self.mode = mode
 
     def apply_pyramid(
-        self, pyramid: Union[HealPixPyramid, HealPixWeightedPyramid]
-    ) -> Union[HealPixPyramid, HealPixWeightedPyramid]:
+        self, pyramid: HealPixPyramid | HealPixWeightedPyramid
+    ) -> HealPixPyramid | HealPixWeightedPyramid:
         """Apply the per-band kernels to an already-computed pyramid.
 
         Does **not** synthesize or divide -- use :meth:`forward` (or
@@ -106,7 +104,7 @@ class HealPixPyramidConv(nn.Module):
     def forward(
         self,
         x: ArrayLike,
-        weights: Optional[ArrayLike] = None,
+        weights: ArrayLike | None = None,
         *,
         return_support: bool = False,
         restore_mask: bool = True,

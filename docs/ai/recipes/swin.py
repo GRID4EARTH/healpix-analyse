@@ -39,39 +39,54 @@ class WindowBlock(nn.Module):
 
     def __init__(self, level, cell_ids, dim, heads, window_level, mlp_ratio=2):
         super().__init__()
-        self.norm1 = HealPixLayerNorm(dim)            # over the channels of each cell
-        self.attn = HealPixWindowAttention(level, dim, heads, window_level,
-                                           cell_ids=cell_ids, device=DEVICE)
+        self.norm1 = HealPixLayerNorm(dim)  # over the channels of each cell
+        self.attn = HealPixWindowAttention(
+            level, dim, heads, window_level, cell_ids=cell_ids, device=DEVICE
+        )
         self.norm2 = HealPixLayerNorm(dim)
-        self.mlp = nn.Sequential(nn.Conv1d(dim, mlp_ratio * dim, 1), nn.GELU(),
-                                 nn.Conv1d(mlp_ratio * dim, dim, 1))   # per-cell MLP
+        self.mlp = nn.Sequential(
+            nn.Conv1d(dim, mlp_ratio * dim, 1), nn.GELU(), nn.Conv1d(mlp_ratio * dim, dim, 1)
+        )  # per-cell MLP
 
-    def forward(self, x, mask):                       # x [B, C, N], mask [B, N]
+    def forward(self, x, mask):  # x [B, C, N], mask [B, N]
         x = x + self.attn(self.norm1(x, mask))
         return x + self.mlp(self.norm2(x, mask))
 
 
 class SwinLike(nn.Module):
-    def __init__(self, level, cell_ids, in_channels, n_out,
-                 dims=(32, 64), depths=(2, 2), heads=(2, 4), window_level=2):
+    def __init__(
+        self,
+        level,
+        cell_ids,
+        in_channels,
+        n_out,
+        dims=(32, 64),
+        depths=(2, 2),
+        heads=(2, 4),
+        window_level=2,
+    ):
         super().__init__()
         ids = np.asarray(cell_ids)
         # embedding: a 3x3 HealPixConv (the "patch embedding" of a cell)
-        self.embed = HealPixConv(level, in_channels + 1, dims[0], kernel_sz=3,
-                                 cell_ids=ids, device=DEVICE)
+        self.embed = HealPixConv(
+            level, in_channels + 1, dims[0], kernel_sz=3, cell_ids=ids, device=DEVICE
+        )
         self.stages = nn.ModuleList()
         self.merges = nn.ModuleList()
         for s, (dim, depth, nh) in enumerate(zip(dims, depths, heads)):
-            self.stages.append(nn.ModuleList(
-                WindowBlock(level - s, ids, dim, nh, window_level) for _ in range(depth)))
+            self.stages.append(
+                nn.ModuleList(
+                    WindowBlock(level - s, ids, dim, nh, window_level) for _ in range(depth)
+                )
+            )
             if s + 1 < len(dims):
                 down = HealPixDown(level - s, mode="mean", cell_ids=ids, device=DEVICE)
                 self.merges.append(nn.ModuleList([down, nn.Conv1d(dim, dims[s + 1], 1)]))
-                ids = np.unique(ids // 4)             # cells of the next stage
+                ids = np.unique(ids // 4)  # cells of the next stage
         self.norm = HealPixLayerNorm(dims[-1])
         self.head = nn.Linear(dims[-1], n_out)
 
-    def forward(self, x):                             # x [B, C, N], NaN = missing
+    def forward(self, x):  # x [B, C, N], NaN = missing
         mask = torch.isfinite(x).all(dim=1)
         h = self.embed(torch.cat([torch.nan_to_num(x), mask[:, None].to(x.dtype)], 1))
         for s, blocks in enumerate(self.stages):
@@ -79,7 +94,7 @@ class SwinLike(nn.Module):
                 h = block(h, mask)
             if s < len(self.merges):
                 down, widen = self.merges[s]
-                h = widen(down(h)[0])                 # one level coarser, wider
+                h = widen(down(h)[0])  # one level coarser, wider
                 mask = down(mask.to(h.dtype))[0] > 0
         return self.head(global_pool(self.norm(h, mask), mask))
 

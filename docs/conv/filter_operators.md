@@ -22,9 +22,9 @@ op = gaussian_filter_operator(
     sigma_m=6000.0,
     normalization="full_disc",
 )
-row_offsets, column_indices, weights, n_columns = op   # three arrays and N
+row_offsets, column_indices, weights, n_columns = op  # three arrays and N
 
-out = apply_filter_operator(values, *op)         # values: (time, N) or (N,)
+out = apply_filter_operator(values, *op)  # values: (time, N) or (N,)
 ```
 
 `radial_filter_operator` does the same for a kernel. The result is a
@@ -48,7 +48,7 @@ import scipy.sparse as sp
 
 matrix = sp.csr_matrix(
     (op.weights, op.column_indices, op.row_offsets),
-    shape=(len(op.row_offsets) - 1, op.n_columns),   # (len(domain), len(cell_ids))
+    shape=(len(op.row_offsets) - 1, op.n_columns),  # (len(domain), len(cell_ids))
 )
 out = matrix @ values
 ```
@@ -91,8 +91,11 @@ coast made of absent cells does not stop weight that jumps over it. Ids in
 
 ```python
 op = gaussian_filter_operator(
-    cell_ids, level, sigma_m=2 * cell, width_rule="matched",
-    normalization="source",            # or "full_disc", see below
+    cell_ids,
+    level,
+    sigma_m=2 * cell,
+    width_rule="matched",
+    normalization="source",  # or "full_disc", see below
     blocked_cells=cell_ids[land_mask],
 )
 state = apply_filter_operator(state, *op)

@@ -54,7 +54,7 @@ G4E_PRODUCTS = (
     "S2C_MSIL2A_20250527T105641_N0511_R094_20250527T165313",
 )
 
-RGB = ("b04", "b03", "b02")          # Sentinel-2 red, green, blue at 10 m
+RGB = ("b04", "b03", "b02")  # Sentinel-2 red, green, blue at 10 m
 
 # How raw band values are turned into something a ViT can eat.
 #
@@ -83,6 +83,7 @@ G4E_LEVELS = (17, 19, 20)
 # opening
 # ---------------------------------------------------------------------------
 
+
 def open_zarr_group(url: str, group: Optional[str] = None) -> xr.Dataset:
     """
     Open a zarr store, with or without a group, over HTTP or from disk.
@@ -101,12 +102,12 @@ def open_zarr_group(url: str, group: Optional[str] = None) -> xr.Dataset:
 
             return xr.open_dataset(ObjectStore(HTTPStore(url)), **kw)
         except Exception:
-            pass          # obstore not installed, or not an HTTP store
+            pass  # obstore not installed, or not an HTTP store
 
     try:
         return xr.open_dataset(url, **kw)
     except Exception:
-        return xr.open_dataset(url, zarr_format=2, **kw)   # older stores are v2
+        return xr.open_dataset(url, zarr_format=2, **kw)  # older stores are v2
 
 
 def cell_dim(ds: xr.Dataset) -> str:
@@ -135,8 +136,14 @@ def ellipsoid_of(ds: xr.Dataset, default: str = "sphere") -> str:
     every cell centre by up to ~0.2 degrees of latitude, so this is worth
     reading rather than guessing.
     """
-    for attrs in (ds.attrs, *(ds[n].attrs for n in ("cell_ids", "cells", "cell_id")
-                              if n in ds.coords or n in ds.variables)):
+    for attrs in (
+        ds.attrs,
+        *(
+            ds[n].attrs
+            for n in ("cell_ids", "cells", "cell_id")
+            if n in ds.coords or n in ds.variables
+        ),
+    ):
         dggs = attrs.get("dggs")
         if isinstance(dggs, dict):
             ell = dggs.get("ellipsoid")
@@ -150,10 +157,16 @@ def ellipsoid_of(ds: xr.Dataset, default: str = "sphere") -> str:
 def level_of(ds: xr.Dataset, fallback: Optional[int] = None) -> int:
     """HEALPix level, from the cell-id attributes or from the dataset attributes."""
     sources = []
-    for attrs in (ds.attrs, *(ds[n].attrs for n in ("cell_ids", "cells", "cell_id")
-                              if n in ds.coords or n in ds.variables)):
+    for attrs in (
+        ds.attrs,
+        *(
+            ds[n].attrs
+            for n in ("cell_ids", "cells", "cell_id")
+            if n in ds.coords or n in ds.variables
+        ),
+    ):
         sources.append(dict(attrs))
-        dggs = attrs.get("dggs")                # the EOPF `dggs` convention nests it
+        dggs = attrs.get("dggs")  # the EOPF `dggs` convention nests it
         if isinstance(dggs, dict):
             sources.append(dggs)
 
@@ -182,8 +195,7 @@ def band_names(ds: xr.Dataset) -> list:
     coordinate, so it has to be excluded explicitly or it is reported as a band.
     """
     d = cell_dim(ds)
-    return [str(v) for v in ds.data_vars
-            if ds[v].dims == (d,) and str(v) not in _NOT_A_BAND]
+    return [str(v) for v in ds.data_vars if ds[v].dims == (d,) and str(v) not in _NOT_A_BAND]
 
 
 def band_stats(x: np.ndarray, lo_p: float = 2.0, hi_p: float = 98.0):
@@ -195,9 +207,12 @@ def band_stats(x: np.ndarray, lo_p: float = 2.0, hi_p: float = 98.0):
     for c in range(x.shape[1]):
         good = x[:, c][np.isfinite(x[:, c])]
         if good.size == 0:
-            off.append(0.0); sca.append(1.0); continue
+            off.append(0.0)
+            sca.append(1.0)
+            continue
         lo, hi = np.percentile(good, [lo_p, hi_p])
-        off.append(float(lo)); sca.append(max(float(hi - lo), 1e-6))
+        off.append(float(lo))
+        sca.append(max(float(hi - lo), 1e-6))
     return np.array(off, np.float32), np.array(sca, np.float32)
 
 
@@ -231,6 +246,7 @@ def normalise(x: np.ndarray, how: str = SCALING, *, stats=None) -> np.ndarray:
 # sources
 # ---------------------------------------------------------------------------
 
+
 class _Source:
     """Common part: retries, on-disk cache, scaling to reflectance."""
 
@@ -238,7 +254,7 @@ class _Source:
     level: int
     cell_id: np.ndarray
 
-    def _read(self, i: int) -> np.ndarray:              # pragma: no cover
+    def _read(self, i: int) -> np.ndarray:  # pragma: no cover
         raise NotImplementedError
 
     def cache_name(self, i: int) -> str:
@@ -260,19 +276,24 @@ class _Source:
             x = np.load(fname).astype(np.float32)
             if x.shape[0] == self.cell_id.size:
                 return x
-            print(f"  [cache] {fname} a {x.shape[0]} lignes pour {self.cell_id.size} "
-                  "cellules : ignore et relu depuis le store")
+            print(
+                f"  [cache] {fname} a {x.shape[0]} lignes pour {self.cell_id.size} "
+                "cellules : ignore et relu depuis le store"
+            )
 
         delay = 2.0
         for attempt in range(1, retries + 1):
             try:
                 x = self._read(i)
                 break
-            except Exception as exc:                    # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
                 if attempt == retries:
                     raise
-                print(f"  [retry {attempt}/{retries - 1}] {i}: "
-                      f"{type(exc).__name__}: {exc}; waiting {delay:.0f}s", flush=True)
+                print(
+                    f"  [retry {attempt}/{retries - 1}] {i}: "
+                    f"{type(exc).__name__}: {exc}; waiting {delay:.0f}s",
+                    flush=True,
+                )
                 time.sleep(delay)
                 delay *= 2
 
@@ -282,22 +303,28 @@ class _Source:
         # echelle fausse ne se voit pas sur un affichage (qui etire en
         # percentiles) mais aplatit l'image vue par le reseau, et les tokens ne
         # portent alors plus que leur position.
-        _raw = np.percentile(x[np.isfinite(x)], [2, 50, 98]) if np.isfinite(x).any() else [np.nan]*3
+        _raw = (
+            np.percentile(x[np.isfinite(x)], [2, 50, 98]) if np.isfinite(x).any() else [np.nan] * 3
+        )
         print(f"  valeurs brutes   p2 {_raw[0]:.4g}  mediane {_raw[1]:.4g}  p98 {_raw[2]:.4g}")
         if how == "percentile" and getattr(self, "_stats", None) is None:
             # computed once, on the first product read, then reused for all the
             # others: the embeddings of two dates have to live on the same scale
             self._stats = band_stats(x)
-            print(f"  [percentile] offset {np.round(self._stats[0], 1)} "
-                  f"echelle {np.round(self._stats[1], 1)} (fige pour toute la serie)")
+            print(
+                f"  [percentile] offset {np.round(self._stats[0], 1)} "
+                f"echelle {np.round(self._stats[1], 1)} (fige pour toute la serie)"
+            )
         x = normalise(x, how, stats=getattr(self, "_stats", None))
-        _n = np.percentile(x[np.isfinite(x)], [2, 50, 98]) if np.isfinite(x).any() else [np.nan]*3
+        _n = np.percentile(x[np.isfinite(x)], [2, 50, 98]) if np.isfinite(x).any() else [np.nan] * 3
         print(f"  apres '{how}'     p2 {_n[0]:.4g}  mediane {_n[1]:.4g}  p98 {_n[2]:.4g}")
         if np.isfinite(_n).all() and (_n[2] - _n[0]) < 0.02:
-            print("  /!\\ dynamique quasi nulle : l'image vue par DINOv3 est plate, "
-                  "ses tokens ne porteront que leur position.\n"
-                  "      SCALING est probablement inadapte aux unites du store "
-                  "(essaie 'percentile', ou 'none' si les donnees sont deja en reflectance).")
+            print(
+                "  /!\\ dynamique quasi nulle : l'image vue par DINOv3 est plate, "
+                "ses tokens ne porteront que leur position.\n"
+                "      SCALING est probablement inadapte aux unites du store "
+                "(essaie 'percentile', ou 'none' si les donnees sont deja en reflectance)."
+            )
         if fname is not None:
             os.makedirs(cache, exist_ok=True)
             np.save(fname, x.astype(np.float16))
@@ -322,10 +349,15 @@ class ProductSeries(_Source):
 
     tag = "g4e"
 
-    def __init__(self, products: Sequence[str] = G4E_PRODUCTS, level: int = 20,
-                 base: str = G4E_L2A, bands: Sequence[str] = RGB,
-                 group_fmt: str = "measurements/reflectance/{level}",
-                 scaling: str = SCALING):
+    def __init__(
+        self,
+        products: Sequence[str] = G4E_PRODUCTS,
+        level: int = 20,
+        base: str = G4E_L2A,
+        bands: Sequence[str] = RGB,
+        group_fmt: str = "measurements/reflectance/{level}",
+        scaling: str = SCALING,
+    ):
         self.products = [str(p).removesuffix(".zarr") for p in products]
         self.base = base.rstrip("/")
         self.bands = list(bands)
@@ -344,9 +376,11 @@ class ProductSeries(_Source):
         missing = [b for b in self.bands if b not in available]
         if missing:
             raise KeyError(f"bands {missing} are not in the store; it has {available}")
-        print(f"{len(self.products)} products, level {self.level}, "
-              f"{self.cell_id.size} cells, bands {available}, "
-              f"ellipsoid {self.ellipsoid}")
+        print(
+            f"{len(self.products)} products, level {self.level}, "
+            f"{self.cell_id.size} cells, bands {available}, "
+            f"ellipsoid {self.ellipsoid}"
+        )
 
     @staticmethod
     def _date(product: str) -> str:
@@ -369,7 +403,8 @@ class ProductSeries(_Source):
             raise ValueError(
                 f"product {self.products[i]} covers different cells than the first one; "
                 "embeddings can still be computed per product, but the temporal "
-                "consistency score assumes a common grid")
+                "consistency score assumes a common grid"
+            )
         return np.stack([ds[b].values for b in self.bands], axis=-1)
 
 
@@ -378,8 +413,13 @@ class TimeSeriesStore(_Source):
 
     tag = "rgb"
 
-    def __init__(self, url: str, bands: Sequence[str] = RGB,
-                 var: str = "Sentinel2", level: Optional[int] = None):
+    def __init__(
+        self,
+        url: str,
+        bands: Sequence[str] = RGB,
+        var: str = "Sentinel2",
+        level: Optional[int] = None,
+    ):
         self.ds = open_zarr_group(url)
         self.var, self.bands = var, list(bands)
         self.scaling = SCALING
@@ -390,12 +430,23 @@ class TimeSeriesStore(_Source):
         self.dates = [str(d)[:10] for d in self.ds["time"].values]
 
     def _read(self, i: int) -> np.ndarray:
-        return (self.ds[self.var].isel(time=i).sel(bands=self.bands)
-                .transpose(cell_dim(self.ds), "bands").values)
+        return (
+            self.ds[self.var]
+            .isel(time=i)
+            .sel(bands=self.bands)
+            .transpose(cell_dim(self.ds), "bands")
+            .values
+        )
 
 
-def make_source(spec: str, *, level: int = 20, products: Sequence[str] = G4E_PRODUCTS,
-                bands: Sequence[str] = RGB, base: str = G4E_L2A) -> _Source:
+def make_source(
+    spec: str,
+    *,
+    level: int = 20,
+    products: Sequence[str] = G4E_PRODUCTS,
+    bands: Sequence[str] = RGB,
+    base: str = G4E_L2A,
+) -> _Source:
     """``spec`` is "g4e" for the GRID4EARTH products, or the URL of a single store."""
     if spec == "g4e":
         return ProductSeries(products, level=level, base=base, bands=bands)

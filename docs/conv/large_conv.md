@@ -79,10 +79,10 @@ that level would have a nominal fine diameter of `49×49`.
 The selected plan is exposed through:
 
 ```python
-print(layer.n_levels)                 # 3
-print(layer.compact_kernel_sz)        # 5
-print(layer.coarse_nside)             # nside // 8
-print(layer.effective_kernel_sz)      # 33
+print(layer.n_levels)  # 3
+print(layer.compact_kernel_sz)  # 5
+print(layer.coarse_nside)  # nside // 8
+print(layer.effective_kernel_sz)  # 33
 ```
 
 When the requested kernel already fits within the configured maximum, no
@@ -159,8 +159,7 @@ construction is
 
 ```python
 plan = gaussian_plan(level, sigma_rad, cell_ids=cell_ids)
-layer = LargeConv(level, 1, 1, plan.fine_kernel_sz,
-                  n_levels=plan.n_levels, cell_ids=cell_ids)
+layer = LargeConv(level, 1, 1, plan.fine_kernel_sz, n_levels=plan.n_levels, cell_ids=cell_ids)
 layer.set_gaussian_kernel(plan)
 ```
 
@@ -201,9 +200,8 @@ domain stays inside it. The default `normalization="target"` keeps constants
 and does not conserve the total.
 
 ```python
-step = LargeConv.from_gaussian(level, sigma_m=5000.0, cell_ids=ids,
-                               normalization="source")
-p_next = step(p)                 # p_next.sum() == p.sum()
+step = LargeConv.from_gaussian(level, sigma_m=5000.0, cell_ids=ids, normalization="source")
+p_next = step(p)  # p_next.sum() == p.sum()
 ```
 
 Limits:

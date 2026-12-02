@@ -10,6 +10,7 @@ reached by a fine cell.
 
 float64, CPU, one thread recommended (OMP_NUM_THREADS=1).
 """
+
 from __future__ import annotations
 
 import argparse
@@ -32,7 +33,8 @@ def temperature_like(level: int) -> np.ndarray:
     lon, lat = nested.healpix_to_lonlat(np.arange(n), level, ellipsoid="sphere")
     lo, la = np.deg2rad(np.asarray(lon)), np.deg2rad(np.asarray(lat))
     return (
-        288.0 - 45.0 * np.sin(la) ** 2
+        288.0
+        - 45.0 * np.sin(la) ** 2
         + 3.0 * np.sin(3 * lo) * np.cos(la) ** 2
         + 2.0 * np.cos(2 * lo + 1) * np.sin(2 * la)
         + 1.5 * np.sin(5 * lo) * np.cos(3 * la)
@@ -40,8 +42,9 @@ def temperature_like(level: int) -> np.ndarray:
 
 
 def make(level, mode, **kw):
-    return HealPixDown(level, mode=mode, ellipsoid="sphere", device="cpu",
-                       dtype=torch.float64, **kw)
+    return HealPixDown(
+        level, mode=mode, ellipsoid="sphere", device="cpu", dtype=torch.float64, **kw
+    )
 
 
 def main():
@@ -61,7 +64,7 @@ def main():
             row[f"build_{m}_s"] = time.perf_counter() - t0
         x = temperature_like(level)
         for m in MODES:
-            ops[m][level](x)                       # warm-up
+            ops[m][level](x)  # warm-up
             t0 = time.perf_counter()
             for _ in range(5):
                 ops[m][level](x)
@@ -70,11 +73,13 @@ def main():
         yc = ops["smooth_conservative"][level](x)[0]
         row["offset_K"] = float((yc - ys).mean())
         per_level.append(row)
-        print(f"L{level}->{level-1}: build smooth {row['build_smooth_s']:.2f}s, "
-              f"conservative {row['build_smooth_conservative_s']:.2f}s; apply "
-              f"smooth {row['apply_smooth_s']*1e3:.1f} ms, conservative "
-              f"{row['apply_smooth_conservative_s']*1e3:.1f} ms; offset {row['offset_K']:+.4f} K",
-              flush=True)
+        print(
+            f"L{level}->{level-1}: build smooth {row['build_smooth_s']:.2f}s, "
+            f"conservative {row['build_smooth_conservative_s']:.2f}s; apply "
+            f"smooth {row['apply_smooth_s']*1e3:.1f} ms, conservative "
+            f"{row['apply_smooth_conservative_s']*1e3:.1f} ms; offset {row['offset_K']:+.4f} K",
+            flush=True,
+        )
 
     x0 = temperature_like(a.max_level)
     m0 = float(x0.mean())
@@ -95,13 +100,21 @@ def main():
         M = ops[m][L].sparse_matrix().coalesce()
         i, v = M.indices().numpy(), M.values().numpy()
         n = np.bincount(i[1][v > 0], minlength=12 * 4**L)
-        reach[m] = dict(level_in=L, min=int(n.min()), median=float(np.median(n)),
-                        max=int(n.max()))
+        reach[m] = dict(level_in=L, min=int(n.min()), median=float(np.median(n)), max=int(n.max()))
     print(f"coarse cells reached by a fine cell (level {L}):", reach)
 
-    out = dict(max_level=a.max_level, per_level=per_level, drift=chain, reach=reach,
-               env=dict(python=platform.python_version(), torch=torch.__version__,
-                        machine=platform.machine(), system=platform.platform()))
+    out = dict(
+        max_level=a.max_level,
+        per_level=per_level,
+        drift=chain,
+        reach=reach,
+        env=dict(
+            python=platform.python_version(),
+            torch=torch.__version__,
+            machine=platform.machine(),
+            system=platform.platform(),
+        ),
+    )
     if a.json:
         with open(a.json, "w") as f:
             json.dump(out, f, indent=1)

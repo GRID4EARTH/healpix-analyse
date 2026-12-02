@@ -16,7 +16,7 @@ pyproj = ">=3.6"
 
 
 [pypi-dependencies]
-healpix-analyse= { path = ".", editable = true }
+healpix-analyse = { path = ".", editable = true }
 # 0.5.0 is the first release with batched nested.cone_coverage
 # (GRID4EARTH/healpix-geo#292), required to preserve filtering performance.
 healpix-geo = ">=0.5"

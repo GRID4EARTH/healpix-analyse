@@ -46,25 +46,24 @@ not part of this API.
 
 from __future__ import annotations
 
+import warnings
 from collections import OrderedDict
 from collections.abc import Callable
 from threading import RLock
 from typing import Any, NamedTuple
-import warnings
 
 import numpy as np
 import torch
 
-from ._neighbourhood import (
+from healpix_analyse._ellipsoid import canonicalize_ellipsoid
+from healpix_analyse._land_barrier import _SEARCH_FACTOR, barrier_pairs
+from healpix_analyse._neighbourhood import (
     _WGS84_AUTHALIC_RADIUS_M,
     CompactMetricNeighbourhoodGeometry,
     build_metric_neighbourhood_geometry,
     build_outside_domain_distances,
 )
-from ._land_barrier import _SEARCH_FACTOR, barrier_pairs
-from ._weighted_neighbourhood import compact_weighted_neighbourhood_reduce
-from healpix_analyse._ellipsoid import canonicalize_ellipsoid
-
+from healpix_analyse._weighted_neighbourhood import compact_weighted_neighbourhood_reduce
 
 ArrayLike = np.ndarray | torch.Tensor
 Kernel = Callable[[np.ndarray], Any]
@@ -93,9 +92,7 @@ def _validate_cache_limit_mib(value: float, *, name: str) -> int:
     try:
         limit_mib = float(value)
     except (TypeError, ValueError) as error:
-        raise TypeError(
-            f"'{name}' must be a finite non-negative number."
-        ) from error
+        raise TypeError(f"'{name}' must be a finite non-negative number.") from error
     if not np.isfinite(limit_mib) or limit_mib < 0.0:
         raise ValueError(f"'{name}' must be finite and non-negative.")
     return int(limit_mib * 1024.0**2)
@@ -170,16 +167,10 @@ def configure_radial_filter_cache(
             _GEOMETRY_CACHE_MAX_BYTES = geometry_limit
         if weight_limit is not None:
             _WEIGHT_CACHE_MAX_BYTES = weight_limit
-        while (
-            _geometry_cache
-            and _geometry_cache_bytes > _GEOMETRY_CACHE_MAX_BYTES
-        ):
+        while _geometry_cache and _geometry_cache_bytes > _GEOMETRY_CACHE_MAX_BYTES:
             _, evicted = _geometry_cache.popitem(last=False)
             _geometry_cache_bytes -= _geometry_nbytes(evicted)
-        while (
-            _gaussian_weight_cache
-            and _gaussian_weight_cache_bytes > _WEIGHT_CACHE_MAX_BYTES
-        ):
+        while _gaussian_weight_cache and _gaussian_weight_cache_bytes > _WEIGHT_CACHE_MAX_BYTES:
             _, evicted = _gaussian_weight_cache.popitem(last=False)
             _gaussian_weight_cache_bytes -= evicted.nbytes
         _warned_oversize_cache_entries.clear()
@@ -234,22 +225,16 @@ def _validate_cell_ids(
     raw = np.asarray(cell_ids)
 
     if raw.ndim != 1:
-        raise ValueError(
-            f"'{name}' must be a one-dimensional array."
-        )
+        raise ValueError(f"'{name}' must be a one-dimensional array.")
 
     if raw.dtype == np.bool_ or not np.issubdtype(
         raw.dtype,
         np.integer,
     ):
-        raise TypeError(
-            f"'{name}' must contain integer HEALPix cell IDs."
-        )
+        raise TypeError(f"'{name}' must contain integer HEALPix cell IDs.")
 
     if np.any(raw < 0):
-        raise ValueError(
-            f"'{name}' must contain non-negative HEALPix cell IDs."
-        )
+        raise ValueError(f"'{name}' must contain non-negative HEALPix cell IDs.")
 
     cells = raw.astype(
         np.uint64,
@@ -257,9 +242,7 @@ def _validate_cell_ids(
     )
 
     if np.unique(cells).size != cells.size:
-        raise ValueError(
-            f"'{name}' must not contain duplicate HEALPix cell IDs."
-        )
+        raise ValueError(f"'{name}' must not contain duplicate HEALPix cell IDs.")
 
     return cells
 
@@ -272,26 +255,18 @@ def _validate_radius(
         radius_m,
         (bool, np.bool_),
     ):
-        raise TypeError(
-            "'radius_m' must be a finite non-negative number."
-        )
+        raise TypeError("'radius_m' must be a finite non-negative number.")
 
     try:
         radius = float(radius_m)
     except (TypeError, ValueError) as exc:
-        raise TypeError(
-            "'radius_m' must be a finite non-negative number."
-        ) from exc
+        raise TypeError("'radius_m' must be a finite non-negative number.") from exc
 
     if not np.isfinite(radius):
-        raise ValueError(
-            "'radius_m' must be finite."
-        )
+        raise ValueError("'radius_m' must be finite.")
 
     if radius < 0.0:
-        raise ValueError(
-            "'radius_m' must be greater than or equal to zero."
-        )
+        raise ValueError("'radius_m' must be greater than or equal to zero.")
 
     return radius
 
@@ -306,26 +281,18 @@ def _validate_positive_finite(
         value,
         (bool, np.bool_),
     ):
-        raise TypeError(
-            f"'{name}' must be a finite positive number."
-        )
+        raise TypeError(f"'{name}' must be a finite positive number.")
 
     try:
         result = float(value)
     except (TypeError, ValueError) as exc:
-        raise TypeError(
-            f"'{name}' must be a finite positive number."
-        ) from exc
+        raise TypeError(f"'{name}' must be a finite positive number.") from exc
 
     if not np.isfinite(result):
-        raise ValueError(
-            f"'{name}' must be finite."
-        )
+        raise ValueError(f"'{name}' must be finite.")
 
     if result <= 0.0:
-        raise ValueError(
-            f"'{name}' must be greater than zero."
-        )
+        raise ValueError(f"'{name}' must be greater than zero.")
 
     return result
 
@@ -354,18 +321,10 @@ def _validate_domain(
     if domain_ids.size == 0:
         return domain_ids
 
-    available = set(
-        int(cell)
-        for cell in cell_ids
-    )
+    available = set(int(cell) for cell in cell_ids)
 
-    if any(
-        int(cell) not in available
-        for cell in domain_ids
-    ):
-        raise ValueError(
-            "'domain' must be a subset of 'cell_ids'."
-        )
+    if any(int(cell) not in available for cell in domain_ids):
+        raise ValueError("'domain' must be a subset of 'cell_ids'.")
 
     return domain_ids
 
@@ -389,19 +348,14 @@ def _validate_values(
         values,
         (np.ndarray, torch.Tensor),
     ):
-        raise TypeError(
-            "'values' must be a NumPy array or PyTorch tensor."
-        )
+        raise TypeError("'values' must be a NumPy array or PyTorch tensor.")
 
     if values.ndim < 1:
-        raise ValueError(
-            "'values' must have at least one dimension."
-        )
+        raise ValueError("'values' must have at least one dimension.")
 
     if values.shape[-1] != number_of_cells:
         raise ValueError(
-            "The last dimension of 'values' must match the number "
-            "of entries in 'cell_ids'."
+            "The last dimension of 'values' must match the number " "of entries in 'cell_ids'."
         )
 
 
@@ -463,10 +417,7 @@ def _filter_geometry(
             replaced = _geometry_cache.pop(key, None)
             if replaced is not None:
                 _geometry_cache_bytes -= _geometry_nbytes(replaced)
-            while (
-                _geometry_cache
-                and _geometry_cache_bytes + size > _GEOMETRY_CACHE_MAX_BYTES
-            ):
+            while _geometry_cache and _geometry_cache_bytes + size > _GEOMETRY_CACHE_MAX_BYTES:
                 _, evicted = _geometry_cache.popitem(last=False)
                 _geometry_cache_bytes -= _geometry_nbytes(evicted)
             _geometry_cache[key] = geometry
@@ -502,12 +453,9 @@ def _gaussian_weights(
 
     distance = geometry.distance_m.copy()
     row_counts = np.diff(geometry.row_offsets)
-    self_mask = (
-        geometry.neighbour_indices
-        == np.repeat(
-            np.arange(geometry.center_ids.size, dtype=np.int64),
-            row_counts,
-        )
+    self_mask = geometry.neighbour_indices == np.repeat(
+        np.arange(geometry.center_ids.size, dtype=np.int64),
+        row_counts,
     )
     distance[self_mask] = 0.0
     scaled = distance / sigma
@@ -520,8 +468,7 @@ def _gaussian_weights(
                 _gaussian_weight_cache_bytes -= replaced.nbytes
             while (
                 _gaussian_weight_cache
-                and _gaussian_weight_cache_bytes + weights.nbytes
-                > _WEIGHT_CACHE_MAX_BYTES
+                and _gaussian_weight_cache_bytes + weights.nbytes > _WEIGHT_CACHE_MAX_BYTES
             ):
                 _, evicted = _gaussian_weight_cache.popitem(last=False)
                 _gaussian_weight_cache_bytes -= evicted.nbytes
@@ -588,9 +535,7 @@ def _evaluate_kernel_distances(
 ) -> np.ndarray:
     """Evaluate ``kernel`` on one-dimensional distances and validate it."""
     if not callable(kernel):
-        raise TypeError(
-            "'kernel' must be callable."
-        )
+        raise TypeError("'kernel' must be callable.")
 
     if distance_m.size == 0:
         return np.empty(0, dtype=np.float64)
@@ -601,12 +546,7 @@ def _evaluate_kernel_distances(
         raw_weights,
         torch.Tensor,
     ):
-        raw_weights = (
-            raw_weights
-            .detach()
-            .cpu()
-            .numpy()
-        )
+        raw_weights = raw_weights.detach().cpu().numpy()
 
     raw_weights = np.asarray(raw_weights)
 
@@ -631,12 +571,8 @@ def _evaluate_kernel_distances(
                 "broadcastable to the number of valid neighbour pairs."
             ) from exc
 
-    if not np.all(
-        np.isfinite(valid_weights)
-    ):
-        raise ValueError(
-            "'kernel' returned non-finite weights for valid neighbour pairs."
-        )
+    if not np.all(np.isfinite(valid_weights)):
+        raise ValueError("'kernel' returned non-finite weights for valid neighbour pairs.")
 
     return valid_weights
 
@@ -681,14 +617,9 @@ class FilterOperator(NamedTuple):
     n_columns: int
 
 
-def _validate_normalization(
-    normalization: str, allowed: tuple[str, ...] = _NORMALIZATIONS
-) -> str:
+def _validate_normalization(normalization: str, allowed: tuple[str, ...] = _NORMALIZATIONS) -> str:
     if normalization not in allowed:
-        raise ValueError(
-            f"'normalization' must be one of {allowed}; "
-            f"got {normalization!r}."
-        )
+        raise ValueError(f"'normalization' must be one of {allowed}; " f"got {normalization!r}.")
     return normalization
 
 
@@ -707,18 +638,13 @@ def _validate_blocked_cells(
 
 def _validate_width_rule(width_rule: str) -> str:
     if width_rule not in _WIDTH_RULES:
-        raise ValueError(
-            f"'width_rule' must be one of {_WIDTH_RULES}; "
-            f"got {width_rule!r}."
-        )
+        raise ValueError(f"'width_rule' must be one of {_WIDTH_RULES}; " f"got {width_rule!r}.")
     return width_rule
 
 
 def _cell_size_m(refinement_level: int) -> float:
     """Return ``sqrt(cell area)`` in metres on the authalic sphere."""
-    area = 4.0 * np.pi * _WGS84_AUTHALIC_RADIUS_M**2 / (
-        12.0 * 4.0 ** int(refinement_level)
-    )
+    area = 4.0 * np.pi * _WGS84_AUTHALIC_RADIUS_M**2 / (12.0 * 4.0 ** int(refinement_level))
     return float(np.sqrt(area))
 
 
@@ -860,9 +786,7 @@ class _GaussianKernel:
             np.exp(-0.5 * (distance_all / self.s0) ** 2),
             0.0,
         )
-        self.sigma0 = np.sqrt(
-            0.5 * _second_moment(rows_all, w0_all, distance_all, n_rows)
-        )
+        self.sigma0 = np.sqrt(0.5 * _second_moment(rows_all, w0_all, distance_all, n_rows))
         self.blend = sigma <= self.sigma0  # identity/G0 blend, else matched
 
         # Matched shape for the remaining cells.
@@ -915,9 +839,7 @@ class _GaussianKernel:
             return weights
         owner = columns if normalization == "source" else rows
         weights = weights * self.mix[owner]
-        return weights + np.where(
-            (rows == columns) & self.blend[owner], 1.0 - self.mix[owner], 0.0
-        )
+        return weights + np.where((rows == columns) & self.blend[owner], 1.0 - self.mix[owner], 0.0)
 
 
 class _OperatorPairs(NamedTuple):
@@ -948,13 +870,9 @@ def _operator_pairs(
 ) -> tuple[_OperatorPairs, np.ndarray]:
     """Return the pairs of an operator and the domain index of its columns."""
     if blocked is None:
-        _, geometry = _filter_geometry(
-            output_domain, refinement_level, radius, ellipsoid
-        )
+        _, geometry = _filter_geometry(output_domain, refinement_level, radius, ellipsoid)
         n_rows = geometry.center_ids.size
-        rows = np.repeat(
-            np.arange(n_rows, dtype=np.int64), np.diff(geometry.row_offsets)
-        )
+        rows = np.repeat(np.arange(n_rows, dtype=np.int64), np.diff(geometry.row_offsets))
         distance = geometry.distance_m.copy()
         distance[_self_mask(geometry)] = 0.0
         return (
@@ -976,9 +894,7 @@ def _operator_pairs(
         geometry, blocked, radius, refinement_level
     )
     return (
-        _OperatorPairs(
-            rows, columns, distance, rows_s, distance_s, geometry.center_ids.size
-        ),
+        _OperatorPairs(rows, columns, distance, rows_s, distance_s, geometry.center_ids.size),
         geometry.center_ids,
     )
 
@@ -990,9 +906,7 @@ def _operator_from_pairs(
     weights: np.ndarray,
 ) -> FilterOperator:
     counts = np.bincount(pairs.rows, minlength=pairs.n_rows)
-    row_offsets = np.concatenate(
-        (np.zeros(1, dtype=np.int64), np.cumsum(counts, dtype=np.int64))
-    )
+    row_offsets = np.concatenate((np.zeros(1, dtype=np.int64), np.cumsum(counts, dtype=np.int64)))
     domain_positions = _positions_in_input(cells, centre_ids)
     return FilterOperator(
         row_offsets,
@@ -1028,9 +942,7 @@ def _gaussian_operator_weights(
 ) -> np.ndarray:
     """Return normalised Gaussian weights for the pairs of an operator."""
     n_rows = pairs.n_rows
-    rows_out, distance_out = _outside_rows(
-        outside_offsets, outside_distance, n_rows
-    )
+    rows_out, distance_out = _outside_rows(outside_offsets, outside_distance, n_rows)
     kernel = _GaussianKernel(
         pairs.rows_straight,
         pairs.distance_straight,
@@ -1206,9 +1118,7 @@ def gaussian_filter_operator(
     output_domain = _validate_domain(cells, domain)
     blocked = _validate_blocked_cells(blocked_cells, output_domain)
     if ellipsoid != "WGS84":
-        raise NotImplementedError(
-            "Radial filtering currently supports ellipsoid='WGS84' only."
-        )
+        raise NotImplementedError("Radial filtering currently supports ellipsoid='WGS84' only.")
     return _gaussian_operator(
         cells,
         output_domain,
@@ -1235,9 +1145,7 @@ def _gaussian_operator(
     ellipsoid: str,
     blocked: np.ndarray | None = None,
 ) -> FilterOperator:
-    pairs, centre_ids = _operator_pairs(
-        output_domain, refinement_level, radius, ellipsoid, blocked
-    )
+    pairs, centre_ids = _operator_pairs(output_domain, refinement_level, radius, ellipsoid, blocked)
     if normalization == "full_disc" or width_rule == "matched":
         outside_offsets, outside_distance = _outside_distances(
             output_domain, refinement_level, radius, ellipsoid
@@ -1307,12 +1215,8 @@ def radial_filter_operator(
     blocked = _validate_blocked_cells(blocked_cells, output_domain)
     radius = _validate_radius(radius_m)
     if ellipsoid != "WGS84":
-        raise NotImplementedError(
-            "Radial filtering currently supports ellipsoid='WGS84' only."
-        )
-    pairs, centre_ids = _operator_pairs(
-        output_domain, refinement_level, radius, ellipsoid, blocked
-    )
+        raise NotImplementedError("Radial filtering currently supports ellipsoid='WGS84' only.")
+    pairs, centre_ids = _operator_pairs(output_domain, refinement_level, radius, ellipsoid, blocked)
     n_rows = pairs.n_rows
 
     full_total = None
@@ -1320,17 +1224,15 @@ def radial_filter_operator(
         outside_offsets, outside_distance = _outside_distances(
             output_domain, refinement_level, radius, ellipsoid
         )
-        rows_out = np.repeat(
-            np.arange(n_rows, dtype=np.int64), np.diff(outside_offsets)
-        )
+        rows_out = np.repeat(np.arange(n_rows, dtype=np.int64), np.diff(outside_offsets))
         n_in = pairs.rows_straight.size
         all_weights = _evaluate_kernel_distances(
             kernel,
             np.concatenate((pairs.distance_straight, outside_distance)),
         )
-        full_total = _row_sums(
-            pairs.rows_straight, all_weights[:n_in], n_rows
-        ) + _row_sums(rows_out, all_weights[n_in:], n_rows)
+        full_total = _row_sums(pairs.rows_straight, all_weights[:n_in], n_rows) + _row_sums(
+            rows_out, all_weights[n_in:], n_rows
+        )
         if pairs.distance is pairs.distance_straight:
             weights = all_weights[:n_in]
         else:
@@ -1608,23 +1510,17 @@ def radial_filter(
         normalize,
         (bool, np.bool_),
     ):
-        raise TypeError(
-            "'normalize' must be a boolean."
-        )
+        raise TypeError("'normalize' must be a boolean.")
 
     normalize = bool(normalize)
 
     if normalization is not None:
         _validate_normalization(normalization)
         if not normalize:
-            raise ValueError(
-                "'normalization' requires normalize=True."
-            )
+            raise ValueError("'normalization' requires normalize=True.")
 
     if ellipsoid != "WGS84":
-        raise NotImplementedError(
-            "Radial filtering currently supports ellipsoid='WGS84' only."
-        )
+        raise NotImplementedError("Radial filtering currently supports ellipsoid='WGS84' only.")
 
     if normalization == "full_disc":
         operator = radial_filter_operator(
@@ -1778,9 +1674,7 @@ def gaussian_filter(
     output_domain = _validate_domain(cells, domain)
 
     if ellipsoid != "WGS84":
-        raise NotImplementedError(
-            "Radial filtering currently supports ellipsoid='WGS84' only."
-        )
+        raise NotImplementedError("Radial filtering currently supports ellipsoid='WGS84' only.")
 
     if normalization == "present" and width_rule == "sampled":
         key, geometry = _filter_geometry(

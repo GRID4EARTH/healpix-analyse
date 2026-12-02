@@ -52,13 +52,28 @@ Outside the domain
 Examples
 --------
 >>> import torch
->>> from healpix_analyse.augment import (HealPixAugment, RandomShift,
-...     RandomRotation, RandomZoom, RandomFlip, AdditiveNoise, RandomMask)
->>> cell_ids = torch.arange(4**6) + 3 * 4**6     # a base-cell block, level 6
+>>> from healpix_analyse.augment import (
+...     HealPixAugment,
+...     RandomShift,
+...     RandomRotation,
+...     RandomZoom,
+...     RandomFlip,
+...     AdditiveNoise,
+...     RandomMask,
+... )
+>>> cell_ids = torch.arange(4**6) + 3 * 4**6  # a base-cell block, level 6
 >>> aug = HealPixAugment(
-...     [RandomShift(0.02), RandomRotation(), RandomZoom((0.8, 1.25)),
-...      RandomFlip(), AdditiveNoise(0.01), RandomMask(0.5, block=16)],
-...     level=6, cell_ids=cell_ids)
+...     [
+...         RandomShift(0.02),
+...         RandomRotation(),
+...         RandomZoom((0.8, 1.25)),
+...         RandomFlip(),
+...         AdditiveNoise(0.01),
+...         RandomMask(0.5, block=16),
+...     ],
+...     level=6,
+...     cell_ids=cell_ids,
+... )
 >>> g = torch.Generator().manual_seed(0)
 >>> x = torch.randn(8, 2, cell_ids.numel())
 >>> out = aug(x, generator=g)
@@ -69,8 +84,9 @@ Examples
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any
 
 import healpix_geo
 import numpy as np
@@ -81,12 +97,12 @@ from healpix_analyse._augment_backend import (
     _TRITON_DTYPES,
     GatherMap,
     apply_gather,
+    bilinear_ring,
     fused_augment_triton,
     gather_backward,
     ring_theta_table,
-    triton_on,
-    bilinear_ring,
     ring_to_nest,
+    triton_on,
 )
 
 __all__ = [
@@ -123,6 +139,7 @@ _R2N_MAX = 1 << 28
 # ===========================================================================
 # Random draws
 # ===========================================================================
+
 
 def _rand(B, gen):
     return torch.rand(B, generator=gen, device=gen.device, dtype=_F64).cpu()
@@ -175,6 +192,7 @@ def _rodrigues(axis, angle):
 # Transforms
 # ===========================================================================
 
+
 class Transform:
     """Base class of the transforms understood by :class:`HealPixAugment`."""
 
@@ -202,7 +220,7 @@ class RandomRotation(Transform):
 
     kind = "A"
 
-    def __init__(self, angles: Union[float, Tuple[float, float]] = math.pi):
+    def __init__(self, angles: float | tuple[float, float] = math.pi):
         self.angles = _as_range(angles, "angles", symmetric=True)
 
     def draw(self, B, gen, grid):
@@ -226,7 +244,7 @@ class RandomZoom(Transform):
 
     kind = "A"
 
-    def __init__(self, scales: Union[float, Tuple[float, float]] = (0.8, 1.25)):
+    def __init__(self, scales: float | tuple[float, float] = (0.8, 1.25)):
         lo, hi = _as_range(scales, "scales")
         if lo <= 0:
             raise ValueError("scales must be positive")
@@ -320,11 +338,20 @@ class RandomSO3(Transform):
         q = torch.randn(B, 4, generator=gen, device=gen.device, dtype=_F64).cpu()
         q = q / q.norm(dim=1, keepdim=True)
         w, x, y, z = q.unbind(1)
-        R = torch.stack([
-            torch.stack([1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)], -1),
-            torch.stack([2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)], -1),
-            torch.stack([2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)], -1),
-        ], -2)
+        R = torch.stack(
+            [
+                torch.stack(
+                    [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)], -1
+                ),
+                torch.stack(
+                    [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)], -1
+                ),
+                torch.stack(
+                    [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)], -1
+                ),
+            ],
+            -2,
+        )
         return R, {"quaternion": q}
 
 
@@ -347,13 +374,17 @@ class RandomShift(Transform):
 
     kind = "R"
 
-    def __init__(self, max_distance: Union[float, Tuple[float, float]]):
+    def __init__(self, max_distance: float | tuple[float, float]):
         self.disc = not isinstance(max_distance, (tuple, list))
-        self.max_distance = _as_range(max_distance, "max_distance") if not self.disc else (0.0, float(max_distance))
+        self.max_distance = (
+            _as_range(max_distance, "max_distance") if not self.disc else (0.0, float(max_distance))
+        )
 
     def draw(self, B, gen, grid):
         if grid.full:
-            raise ValueError("RandomShift needs a regional domain; use RandomSO3 on the full sphere")
+            raise ValueError(
+                "RandomShift needs a regional domain; use RandomSO3 on the full sphere"
+            )
         psi = _uniform(B, gen, 0.0, 2 * math.pi)
         u = _rand(B, gen)
         lo, hi = self.max_distance
@@ -401,12 +432,12 @@ class AdditiveNoise(Transform):
 
     kind = "noise"
 
-    def __init__(self, std: Union[float, Tuple[float, float]] = 0.1):
+    def __init__(self, std: float | tuple[float, float] = 0.1):
         self.std = _as_range(std, "std")
 
     def draw(self, B, gen, grid):
         sig = _uniform(B, gen, *self.std)
-        seed = int(torch.randint(0, 2 ** 62, (1,), generator=gen, device=gen.device).item())
+        seed = int(torch.randint(0, 2**62, (1,), generator=gen, device=gen.device).item())
         return (sig, seed), {"noise_std": sig}
 
 
@@ -459,7 +490,7 @@ class RandomCrop(Transform):
 
     def __init__(self, n_cells: int):
         k = int(round(math.log(n_cells, 4)))
-        if 4 ** k != n_cells:
+        if 4**k != n_cells:
             raise ValueError("n_cells must be a power of 4")
         self.n_cells = int(n_cells)
 
@@ -502,18 +533,23 @@ def _permute_gauges(x, perm, G):
 # Domain geometry (built once, on the CPU, with healpix-geo)
 # ===========================================================================
 
+
 class _Grid(nn.Module):
     def __init__(self, level, cell_ids, geom_dtype, tangent=True):
         super().__init__()
         self.level = int(level)
         self.full = cell_ids is None
-        npix = 12 * 4 ** self.level
+        npix = 12 * 4**self.level
         if self.full:
             ids = np.arange(npix, dtype=np.int64)
         else:
-            ids = np.asarray(
-                cell_ids.detach().cpu().numpy() if torch.is_tensor(cell_ids) else cell_ids
-            ).astype(np.int64).reshape(-1)
+            ids = (
+                np.asarray(
+                    cell_ids.detach().cpu().numpy() if torch.is_tensor(cell_ids) else cell_ids
+                )
+                .astype(np.int64)
+                .reshape(-1)
+            )
             if ids.size == 0 or ids.min() < 0 or ids.max() >= npix:
                 raise ValueError(f"cell_ids must be NESTED ids of level {self.level}")
         perm = np.argsort(ids, kind="stable")
@@ -586,17 +622,20 @@ class _Grid(nn.Module):
         key = ("nest2", int(k), str(device))
         if key not in self._pyr:
             order = self.level - k
-            npix = 12 * 4 ** order
+            npix = 12 * 4**order
             if self.full and k == 0:
                 if npix <= _R2N_MAX:
-                    r2n = np.asarray(healpix_geo.ring.to_nested(
-                        np.arange(npix, dtype=np.uint64), order)).astype(np.int32)
+                    r2n = np.asarray(
+                        healpix_geo.ring.to_nested(np.arange(npix, dtype=np.uint64), order)
+                    ).astype(np.int32)
                     self._pyr[key] = ("r2n", torch.as_tensor(r2n, device=device))
                 else:
                     self._pyr[key] = ("full",)
             else:
                 ids_k = self._ids_np if k == 0 else self.pyramid(k, "cpu")[k - 1][0].numpy()
-                ring = np.asarray(healpix_geo.nested.to_ring(ids_k.astype(np.uint64), order)).astype(np.int64)
+                ring = np.asarray(
+                    healpix_geo.nested.to_ring(ids_k.astype(np.uint64), order)
+                ).astype(np.int64)
                 rmin, rmax = int(ring.min()), int(ring.max())
                 span = rmax - rmin + 1
                 if span <= max(_RINGTAB_FACTOR * ids_k.size, _RINGTAB_MIN) and span < (1 << 31):
@@ -612,16 +651,20 @@ class _Grid(nn.Module):
                 best = None
                 for j in range(order + 1):
                     par = np.unique(ids >> (2 * j))
-                    size = 12 * 4 ** (order - j) + par.size * 4 ** j
+                    size = 12 * 4 ** (order - j) + par.size * 4**j
                     if best is None or size < best[0]:
                         best = (size, j, par)
                 _, j, par = best
                 parent = np.full(12 * 4 ** (order - j), -1, dtype=np.int32)
                 parent[par] = np.arange(par.size, dtype=np.int32)
-                block = np.full(par.size * 4 ** j, -1, dtype=np.int32)
-                block[parent[ids >> (2 * j)].astype(np.int64) * 4 ** j + (ids & (4 ** j - 1))] = pos
-                self._pyr[key] = ("nest2", torch.as_tensor(parent, device=device),
-                                  torch.as_tensor(block, device=device), 2 * j)
+                block = np.full(par.size * 4**j, -1, dtype=np.int32)
+                block[parent[ids >> (2 * j)].astype(np.int64) * 4**j + (ids & (4**j - 1))] = pos
+                self._pyr[key] = (
+                    "nest2",
+                    torch.as_tensor(parent, device=device),
+                    torch.as_tensor(block, device=device),
+                    2 * j,
+                )
         return self._pyr[key]
 
     # -- RING lookup tables --------------------------------------------------
@@ -642,7 +685,7 @@ class _Grid(nn.Module):
                 ids = self.pyramid(k, "cpu")[k - 1][0].numpy()
                 pos = np.arange(ids.size)
             if self.full and k == 0:
-                npix = 12 * 4 ** order
+                npix = 12 * 4**order
                 if npix <= (1 << 27):
                     r2n = np.asarray(
                         healpix_geo.ring.to_nested(np.arange(npix, dtype=np.uint64), order)
@@ -651,9 +694,9 @@ class _Grid(nn.Module):
                 else:
                     self._pyr[key] = ("bits",)
             else:
-                ring = np.asarray(
-                    healpix_geo.nested.to_ring(ids.astype(np.uint64), order)
-                ).astype(np.int64)
+                ring = np.asarray(healpix_geo.nested.to_ring(ids.astype(np.uint64), order)).astype(
+                    np.int64
+                )
                 o = np.argsort(ring, kind="stable")
                 self._pyr[key] = (
                     "sorted",
@@ -670,7 +713,7 @@ class _Grid(nn.Module):
                 st = np.zeros(0, dtype=np.int64)
             else:
                 first = s[: s.size - n + 1]
-                last = s[n - 1:]
+                last = s[n - 1 :]
                 st = np.nonzero((first % n == 0) & (last - first == n - 1))[0]
             self._blocks[n] = torch.as_tensor(st, dtype=torch.long)
         return self._blocks[n]
@@ -690,11 +733,13 @@ class _Grid(nn.Module):
                 row = np.searchsorted(ids_k, parent)
                 table = np.full((ids_k.size, 4), -1, dtype=np.int64)
                 table[row, ids_prev & 3] = pos_prev
-                levels.append((
-                    torch.as_tensor(ids_k, device=device),
-                    torch.as_tensor(table, device=device),
-                    off,
-                ))
+                levels.append(
+                    (
+                        torch.as_tensor(ids_k, device=device),
+                        torch.as_tensor(table, device=device),
+                        off,
+                    )
+                )
                 off += ids_k.size
                 ids_prev = ids_k
                 pos_prev = np.arange(ids_k.size)
@@ -705,6 +750,7 @@ class _Grid(nn.Module):
 # ===========================================================================
 # Plan and result
 # ===========================================================================
+
 
 @dataclass
 class AugmentResult:
@@ -730,11 +776,11 @@ class AugmentResult:
 
     x: torch.Tensor
     labels: Any = None
-    valid: Optional[torch.Tensor] = None
-    mask: Optional[torch.Tensor] = None
-    ids_keep: Optional[torch.Tensor] = None
-    ids_restore: Optional[torch.Tensor] = None
-    cell_ids: Optional[torch.Tensor] = None
+    valid: torch.Tensor | None = None
+    mask: torch.Tensor | None = None
+    ids_keep: torch.Tensor | None = None
+    ids_restore: torch.Tensor | None = None
+    cell_ids: torch.Tensor | None = None
 
 
 class AugmentPlan:
@@ -754,12 +800,12 @@ class AugmentPlan:
         self.device = device
 
     @property
-    def gather_maps(self) -> List[GatherMap]:
+    def gather_maps(self) -> list[GatherMap]:
         """The gather maps of the fused geometric groups (built on demand)."""
         return [s[1].gather_map() for s in self.steps if s[0] == "gather"]
 
     @property
-    def groups(self) -> List["GeometricGroup"]:
+    def groups(self) -> list[GeometricGroup]:
         """The fused geometric groups of the plan, in order."""
         return [s[1] for s in self.steps if s[0] == "gather"]
 
@@ -799,8 +845,11 @@ class AugmentPlan:
                 if not valid_all:
                     valid = valid_g & (y[:, k] == 0)
                     k += 1
-                    x3 = torch.where(valid.unsqueeze(1), x3,
-                                     torch.full((), aug.fill, dtype=x3.dtype, device=x3.device))
+                    x3 = torch.where(
+                        valid.unsqueeze(1),
+                        x3,
+                        torch.full((), aug.fill, dtype=x3.dtype, device=x3.device),
+                    )
                 else:
                     valid = valid_g
                 if mask is not None:
@@ -818,13 +867,17 @@ class AugmentPlan:
             elif kind == "mask":
                 (tok_mask, ids_keep, ids_restore), block, fill = step[1], step[2], step[3]
                 m = tok_mask.to(x3.device).repeat_interleave(block, dim=1)
-                x3 = torch.where(m.unsqueeze(1), torch.full((), fill, dtype=x3.dtype, device=x3.device), x3)
+                x3 = torch.where(
+                    m.unsqueeze(1), torch.full((), fill, dtype=x3.dtype, device=x3.device), x3
+                )
                 mask = m if mask is None else (mask | m)
                 ids_keep, ids_restore = ids_keep.to(x3.device), ids_restore.to(x3.device)
             elif kind == "crop":
                 start, n = step[1].to(x3.device), step[2]
                 pos = aug.grid.perm[start[:, None] + torch.arange(n, device=x3.device)[None, :]]
-                cell_ids = aug.grid.ids_sorted[start[:, None] + torch.arange(n, device=x3.device)[None, :]]
+                cell_ids = aug.grid.ids_sorted[
+                    start[:, None] + torch.arange(n, device=x3.device)[None, :]
+                ]
                 x3 = torch.gather(x3, 2, pos.unsqueeze(1).expand(B, x3.shape[1], n))
                 valid = torch.gather(valid, 1, pos)
                 if mask is not None:
@@ -869,6 +922,7 @@ def _nearest(t, nn_idx, label_fill):
 # ===========================================================================
 # Compose
 # ===========================================================================
+
 
 class HealPixAugment(nn.Module):
     """Batched, per-sample random augmentation of HEALPix data (Compose).
@@ -943,7 +997,7 @@ class HealPixAugment(nn.Module):
         fill: float = float("nan"),
         label_fill: int = -1,
         min_support: float = 1.0,
-        antialias: Optional[str] = "supersample",
+        antialias: str | None = "supersample",
         max_supersample: int = 4,
         max_pyramid: int = 4,
         geom_dtype: torch.dtype = torch.float64,
@@ -982,7 +1036,7 @@ class HealPixAugment(nn.Module):
         return self.grid.xyz.device
 
     # -- drawing ------------------------------------------------------------
-    def sample(self, batch_size: int, generator: Optional[torch.Generator] = None) -> AugmentPlan:
+    def sample(self, batch_size: int, generator: torch.Generator | None = None) -> AugmentPlan:
         """Draw the per-sample parameters and build the gather maps.
 
         The parameters are drawn from ``generator`` (the global CPU generator
@@ -1008,11 +1062,21 @@ class HealPixAugment(nn.Module):
             if k in ("R", "A"):
                 M, p = t.draw(B, gen, self.grid)
                 if grp is None:
-                    grp = [torch.eye(3, dtype=_F64).repeat(B, 1, 1), torch.eye(2, dtype=_F64).repeat(B, 1, 1), False, False]
+                    grp = [
+                        torch.eye(3, dtype=_F64).repeat(B, 1, 1),
+                        torch.eye(2, dtype=_F64).repeat(B, 1, 1),
+                        False,
+                        False,
+                    ]
                 if k == "R":
                     if grp[3]:
                         flush()
-                        grp = [torch.eye(3, dtype=_F64).repeat(B, 1, 1), torch.eye(2, dtype=_F64).repeat(B, 1, 1), False, False]
+                        grp = [
+                            torch.eye(3, dtype=_F64).repeat(B, 1, 1),
+                            torch.eye(2, dtype=_F64).repeat(B, 1, 1),
+                            False,
+                            False,
+                        ]
                     grp[0] = _bmm(grp[0], M)
                     grp[2] = True
                 else:
@@ -1041,7 +1105,9 @@ class HealPixAugment(nn.Module):
         flush()
         return AugmentPlan(self, steps, params, B, self.device)
 
-    def forward(self, x: torch.Tensor, labels=None, generator: Optional[torch.Generator] = None) -> AugmentResult:
+    def forward(
+        self, x: torch.Tensor, labels=None, generator: torch.Generator | None = None
+    ) -> AugmentResult:
         """Draw a plan for the batch ``x`` and apply it (see :class:`AugmentResult`)."""
         if x.device != self.device:
             self.to(x.device)
@@ -1081,21 +1147,25 @@ class HealPixAugment(nn.Module):
             w[a:b] = wa
         return (pos + offset).view(*shape, 4), w.view(*shape, 4), present.view(*shape, 4)
 
-    def _build_map(self, R, A, has_r, has_a) -> "GeometricGroup":
+    def _build_map(self, R, A, has_r, has_a) -> GeometricGroup:
         g = self.grid
         dev, gd = self.device, self.geom_dtype
         B = R.shape[0]
         # Footprint growth of the tangent map (largest singular value of A).
-        a2 = (A ** 2).sum((1, 2))
+        a2 = (A**2).sum((1, 2))
         det = A[:, 0, 0] * A[:, 1, 1] - A[:, 0, 1] * A[:, 1, 0]
-        smax = torch.sqrt((a2 + torch.sqrt((a2 ** 2 - 4 * det ** 2).clamp_min(0))) / 2)
+        smax = torch.sqrt((a2 + torch.sqrt((a2**2 - 4 * det**2).clamp_min(0))) / 2)
         n_ss, levels = 1, torch.zeros(B, dtype=torch.long)
         if has_a and self.antialias == "supersample":
             m = float(smax.max())
             if m > 1 + 1e-6:  # rotations and flips: smax = 1 up to rounding
                 n_ss = min(self.max_supersample, math.ceil(m - 1e-6))
         elif has_a and self.antialias == "pyramid":
-            levels = torch.round(torch.log2(smax.clamp_min(1.0)) - 1e-9).long().clamp(0, self.max_pyramid)
+            levels = (
+                torch.round(torch.log2(smax.clamp_min(1.0)) - 1e-9)
+                .long()
+                .clamp(0, self.max_pyramid)
+            )
         T = n_ss * n_ss
         kmax = int(levels.max())
         pyr = g.pyramid(kmax, dev) if kmax > 0 else []
@@ -1106,8 +1176,17 @@ class HealPixAugment(nn.Module):
         else:
             off = torch.zeros(1, 2, dtype=gd, device=dev)
         return GeometricGroup(
-            self, R.to(dev, gd).contiguous(), A.to(dev, gd).contiguous(), has_r, has_a,
-            n_ss, levels, kmax, n_src, off.contiguous())
+            self,
+            R.to(dev, gd).contiguous(),
+            A.to(dev, gd).contiguous(),
+            has_r,
+            has_a,
+            n_ss,
+            levels,
+            kmax,
+            n_src,
+            off.contiguous(),
+        )
 
     def _torch_map(self, grp) -> GatherMap:
         """Gather map of a group, computed with torch ops (reference, CPU)."""
@@ -1130,13 +1209,13 @@ class HealPixAugment(nn.Module):
             b1 = min(B, b0 + chunk)
             bs = b1 - b0
             if has_a:
-                wv = g.uv[None, None] + off[None, :, None, :]                     # [1,T,N,2]
-                uvp = torch.einsum("bij,xtnj->btni", Ad[b0:b1], wv)              # [bs,T,N,2]
-                q = c + uvp[..., :1] * e1 + uvp[..., 1:] * e2                    # [bs,T,N,3]
+                wv = g.uv[None, None] + off[None, :, None, :]  # [1,T,N,2]
+                uvp = torch.einsum("bij,xtnj->btni", Ad[b0:b1], wv)  # [bs,T,N,2]
+                q = c + uvp[..., :1] * e1 + uvp[..., 1:] * e2  # [bs,T,N,3]
                 if has_r:
                     q = torch.einsum("bij,btnj->btni", Rd[b0:b1], q)
             else:
-                q = torch.einsum("bij,nj->bni", Rd[b0:b1], g.xyz).unsqueeze(1)   # [bs,1,N,3]
+                q = torch.einsum("bij,nj->bni", Rd[b0:b1], g.xyz).unsqueeze(1)  # [bs,1,N,3]
             # level-0 lookup (always: also gives the nearest cell for labels)
             pos, w, present = self._lookup(q, 0)
             if kmax > 0:
@@ -1147,15 +1226,21 @@ class HealPixAugment(nn.Module):
                         pk, wk, prk = self._lookup(q[sel], k, pyr[k - 1][2])
                         pos[sel], w[sel], present[sel] = pk, wk, prk
             w = torch.where(w < self._snap, torch.zeros((), dtype=gd, device=dev), w)
-            total = w.sum(-1).sum(1)                                              # [bs,N] (= T)
+            total = w.sum(-1).sum(1)  # [bs,N] (= T)
             wp = torch.where(present, w, torch.zeros((), dtype=gd, device=dev))
             wp = wp.permute(0, 1, 3, 2).reshape(bs, 4 * T, N)
             pp = pos.permute(0, 1, 3, 2).reshape(bs, 4 * T, N)
             s_in = wp.sum(1)
             ok = s_in >= (self.min_support - 0.1 * self._snap) * total  # relative tolerance
             ok &= s_in > 0
-            wn = torch.where(ok.unsqueeze(1), wp / s_in.clamp_min(1e-300).unsqueeze(1), torch.zeros((), dtype=gd, device=dev))
-            idx[b0:b1] = torch.where(wn > 0, pp, torch.full((), -1, dtype=pp.dtype, device=dev)).int()
+            wn = torch.where(
+                ok.unsqueeze(1),
+                wp / s_in.clamp_min(1e-300).unsqueeze(1),
+                torch.zeros((), dtype=gd, device=dev),
+            )
+            idx[b0:b1] = torch.where(
+                wn > 0, pp, torch.full((), -1, dtype=pp.dtype, device=dev)
+            ).int()
             wts[b0:b1] = wn
             valid[b0:b1] = ok
             # nearest neighbour (labels): level-0 lookup of the centre of the cell
@@ -1163,7 +1248,7 @@ class HealPixAugment(nn.Module):
                 p0, w0, pr0 = pos[:, 0], w[:, 0], present[:, 0]
             else:
                 if n_ss % 2 == 1:
-                    qc = q[:, T // 2]                       # the centre tap
+                    qc = q[:, T // 2]  # the centre tap
                 elif has_a:
                     uvc = torch.einsum("bij,nj->bni", Ad[b0:b1], g.uv)
                     qc = c + uvc[..., :1] * e1 + uvc[..., 1:] * e2
@@ -1176,7 +1261,9 @@ class HealPixAugment(nn.Module):
             best = w0.argmax(-1, keepdim=True)
             nn_b = torch.gather(p0, -1, best).squeeze(-1)
             found = torch.gather(w0, -1, best).squeeze(-1) >= 0
-            nn_idx[b0:b1] = torch.where(found & ok, nn_b, torch.full((), -1, dtype=nn_b.dtype, device=dev))
+            nn_idx[b0:b1] = torch.where(
+                found & ok, nn_b, torch.full((), -1, dtype=nn_b.dtype, device=dev)
+            )
         return GatherMap(idx, wts, valid, nn_idx, n_src)
 
     def _source(self, x3, kmax):
@@ -1186,8 +1273,8 @@ class HealPixAugment(nn.Module):
         parts = [x3]
         prev = x3
         for ids_k, table, _ in self.grid.pyramid(kmax, self.device):
-            present = table >= 0                                   # [N_k, 4]
-            ch = prev[:, :, table.clamp_min(0)]                    # [B, C, N_k, 4]
+            present = table >= 0  # [N_k, 4]
+            ch = prev[:, :, table.clamp_min(0)]  # [B, C, N_k, 4]
             zero = torch.zeros((), dtype=prev.dtype, device=prev.device)
             cur = torch.where(present, ch, zero).sum(-1) / present.sum(-1).to(prev.dtype)
             parts.append(cur)
@@ -1199,6 +1286,7 @@ class HealPixAugment(nn.Module):
 # One fused geometric group
 # ===========================================================================
 
+
 class _FusedAugment(torch.autograd.Function):
     """One Triton kernel for the forward (bilinear weights from the
     per-sample parameters + gather of all channels) and one for the backward
@@ -1209,7 +1297,8 @@ class _FusedAugment(torch.autograd.Function):
     def forward(ctx, src, grp, need_nn):
         aug = grp.aug
         out, scale, nn, _ = fused_augment_triton(
-            grp.geo(), src.contiguous(), store_nn=need_nn, fill=aug.fill)
+            grp.geo(), src.contiguous(), store_nn=need_nn, fill=aug.fill
+        )
         grp._last = (scale, grp._nn_from(nn, scale) if need_nn else None)
         ctx.grp = grp
         ctx.scale = scale
@@ -1223,8 +1312,13 @@ class _FusedAugment(torch.autograd.Function):
         if torch.is_grad_enabled():  # create_graph=True: differentiable scatter
             gm = grp.gather_map("triton")
             return gather_backward(gout, gm, True, ctx.src_dtype), None, None
-        g = fused_augment_triton(grp.geo(), gout=gout, scale=ctx.scale,
-                                 deterministic=grp.aug.deterministic, n_src=ctx.n_src)
+        g = fused_augment_triton(
+            grp.geo(),
+            gout=gout,
+            scale=ctx.scale,
+            deterministic=grp.aug.deterministic,
+            n_src=ctx.n_src,
+        )
         return g.to(ctx.src_dtype), None, None
 
 
@@ -1264,21 +1358,40 @@ class GeometricGroup:
         if self._geo is None:
             aug, g = self.aug, self.aug.grid
             dev, gd = aug.device, aug.geom_dtype
-            frame_h = torch.cat([g.frame.reshape(-1),
-                                 torch.tensor([g.h], dtype=gd, device=dev)]).contiguous()
+            frame_h = torch.cat(
+                [g.frame.reshape(-1), torch.tensor([g.h], dtype=gd, device=dev)]
+            ).contiguous()
             pyr = g.pyramid(self.kmax, dev) if self.kmax > 0 else []
             launches = []
             for k in range(self.kmax + 1):
                 bsel = torch.nonzero(self.levels == k).reshape(-1).to(torch.int32).to(dev)
                 nside = 1 << (g.level - k)
-                launches.append((bsel, nside, g.theta_table(nside, gd, dev), g.nest_table(k, dev),
-                                 0 if k == 0 else pyr[k - 1][2]))
+                launches.append(
+                    (
+                        bsel,
+                        nside,
+                        g.theta_table(nside, gd, dev),
+                        g.nest_table(k, dev),
+                        0 if k == 0 else pyr[k - 1][2],
+                    )
+                )
             self._geo = dict(
-                uv=g.uv.contiguous(), xyz=g.xyz.contiguous(), A=self.A, R=self.R, off=self.off,
-                frame_h=frame_h, launches=launches, T=self.T,
+                uv=g.uv.contiguous(),
+                xyz=g.xyz.contiguous(),
+                A=self.A,
+                R=self.R,
+                off=self.off,
+                frame_h=frame_h,
+                launches=launches,
+                T=self.T,
                 t_nn=(self.T // 2) if self.n_ss % 2 == 1 else self.T,
-                has_a=self.has_a, has_r=self.has_r, min_support=aug.min_support,
-                snap=aug._snap, B=self.B, N=g.N)
+                has_a=self.has_a,
+                has_r=self.has_r,
+                min_support=aug.min_support,
+                snap=aug._snap,
+                B=self.B,
+                N=g.N,
+            )
         return self._geo
 
     def _nn_from(self, nn, scale):
@@ -1288,22 +1401,34 @@ class GeometricGroup:
         g, dev = self.aug.grid, self.aug.device
         nside = 1 << g.level
         geo0 = dict(self.geo())
-        geo0.update(T=1, t_nn=0, off=torch.zeros(1, 2, dtype=self.off.dtype, device=dev),
-                    launches=[(torch.arange(self.B, dtype=torch.int32, device=dev), nside,
-                               g.theta_table(nside, self.aug.geom_dtype, dev),
-                               g.nest_table(0, dev), 0)])
+        geo0.update(
+            T=1,
+            t_nn=0,
+            off=torch.zeros(1, 2, dtype=self.off.dtype, device=dev),
+            launches=[
+                (
+                    torch.arange(self.B, dtype=torch.int32, device=dev),
+                    nside,
+                    g.theta_table(nside, self.aug.geom_dtype, dev),
+                    g.nest_table(0, dev),
+                    0,
+                )
+            ],
+        )
         _, _, nn0, _ = fused_augment_triton(geo0, None, store_nn=True)
         return torch.where(scale > 0, nn0, torch.full((), -1, dtype=torch.long, device=dev))
 
-    def gather_map(self, kind: Optional[str] = None) -> GatherMap:
+    def gather_map(self, kind: str | None = None) -> GatherMap:
         """The map of the group: ``"triton"`` (fused kernel) or ``"torch"``."""
         kind = kind or ("triton" if self.triton_ok() else "torch")
         if kind not in self._maps:
             if kind == "triton":
                 _, scale, nn, (idx, w) = fused_augment_triton(
-                    self.geo(), None, store_map=True, store_nn=True)
+                    self.geo(), None, store_map=True, store_nn=True
+                )
                 self._maps["triton"] = GatherMap(
-                    idx, w * scale.unsqueeze(1), scale > 0, self._nn_from(nn, scale), self.n_src)
+                    idx, w * scale.unsqueeze(1), scale > 0, self._nn_from(nn, scale), self.n_src
+                )
             else:
                 self._maps["torch"] = self.aug._torch_map(self)
         return self._maps[kind]
@@ -1338,10 +1463,11 @@ def neighbour_mismatch(map_a: GatherMap, map_b: GatherMap, tol: float = 1e-4):
     neighbours; bilinear interpolation is continuous there, so the cells that
     are swapped carry a weight within rounding distance of 0 (below ``tol``).
     """
+
     def lost(a, b):
         ia, wa = a.idx.long(), a.w
         ib = b.idx.long()
-        inb = (ia.unsqueeze(2) == ib.unsqueeze(1)).any(2)        # [B, J, N]
+        inb = (ia.unsqueeze(2) == ib.unsqueeze(1)).any(2)  # [B, J, N]
         return torch.where((wa > 0) & ~inb, wa, torch.zeros((), dtype=wa.dtype, device=wa.device))
 
     la, lb = lost(map_a, map_b), lost(map_b, map_a)

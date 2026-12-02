@@ -71,17 +71,19 @@ def authalic_scale(lat_geodetic_deg, ellipsoid):
     array of the shape of ``lat_geodetic_deg``.
     """
     phi = np.radians(np.asarray(lat_geodetic_deg, dtype=np.float64))
-    params = resolve_ellipsoid(canonicalize_ellipsoid(ellipsoid)) if isinstance(
-        ellipsoid, str) else dict(ellipsoid)
+    params = (
+        resolve_ellipsoid(canonicalize_ellipsoid(ellipsoid))
+        if isinstance(ellipsoid, str)
+        else dict(ellipsoid)
+    )
     inv_f = params.get("inverse_flattening")
     if inv_f is None or not np.isfinite(inv_f) or inv_f == 0:
         return np.ones_like(phi)
-    a = 1.0                                     # k is a ratio: any unit
+    a = 1.0  # k is a ratio: any unit
     f = 1.0 / float(inv_f)
     e2 = f * (2.0 - f)
     e = np.sqrt(e2)
-    q = lambda s: (1 - e2) * (s / (1 - e2 * s * s)
-                              - np.log((1 - e * s) / (1 + e * s)) / (2 * e))
+    q = lambda s: (1 - e2) * (s / (1 - e2 * s * s) - np.log((1 - e * s) / (1 + e * s)) / (2 * e))
     qp = q(1.0)
     r_a = a * np.sqrt(qp / 2.0)
     # At the poles both cosines vanish and cos(beta), from 1 - sin(beta)**2,
@@ -102,8 +104,11 @@ def authalic_radius(ellipsoid):
     ellipsoid, 6 371 007.18 m for WGS84; the radius of a sphere
     (``"sphere"``: 6 370 997 m).
     """
-    params = resolve_ellipsoid(canonicalize_ellipsoid(ellipsoid)) if isinstance(
-        ellipsoid, str) else dict(ellipsoid)
+    params = (
+        resolve_ellipsoid(canonicalize_ellipsoid(ellipsoid))
+        if isinstance(ellipsoid, str)
+        else dict(ellipsoid)
+    )
     if "radius" in params:
         return float(params["radius"])
     a = float(params["semimajor_axis"])

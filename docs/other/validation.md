@@ -16,9 +16,16 @@ from healpix_analyse.validation import (
 )
 
 y_ref = direct_spherical_convolution(
-    x, cell_ids, level, kernel_iso,        # kernel_iso(rho_pix, phi) -> weight
-    weights=None, kernel_sz=5, ellipsoid="sphere",
-    eps=1e-8, restore_mask=True, normalize=True,
+    x,
+    cell_ids,
+    level,
+    kernel_iso,  # kernel_iso(rho_pix, phi) -> weight
+    weights=None,
+    kernel_sz=5,
+    ellipsoid="sphere",
+    eps=1e-8,
+    restore_mask=True,
+    normalize=True,
 )
 ```
 

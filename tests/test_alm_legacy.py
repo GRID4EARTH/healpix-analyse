@@ -92,14 +92,23 @@ def test_import_does_not_load_optional_dependencies():
     import subprocess
     import sys
 
-    optional = ["scipy", "healpy", "quaternionic", "spherical", "matplotlib",
-                "transformers", "umap", "termcolor"]
+    optional = [
+        "scipy",
+        "healpy",
+        "quaternionic",
+        "spherical",
+        "matplotlib",
+        "transformers",
+        "umap",
+        "termcolor",
+    ]
     code = (
         "import sys, healpix_analyse; "
         f"print(','.join(m for m in {optional!r} if m in sys.modules))"
     )
-    out = subprocess.run([sys.executable, "-c", code], capture_output=True,
-                         text=True, check=True).stdout.strip()
+    out = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True
+    ).stdout.strip()
     assert out == ""
 
 

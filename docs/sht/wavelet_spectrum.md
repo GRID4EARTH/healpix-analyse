@@ -21,17 +21,17 @@ import numpy as np
 import torch
 from healpix_analyse import HealPixWaveletSpectrum, HealPixIsotropicWaveletSpectrum
 
-level = 8                                   # about 25 km cells
-sst = torch.as_tensor(np.load("sst_level8.npy"))   # [12 * 4**8], land = NaN
+level = 8  # about 25 km cells
+sst = torch.as_tensor(np.load("sst_level8.npy"))  # [12 * 4**8], land = NaN
 
-ws = HealPixWaveletSpectrum(level)          # complex Morlet, 4 orientations
+ws = HealPixWaveletSpectrum(level)  # complex Morlet, 4 orientations
 out = ws(sst)
-out.power_total     # [S] band powers, fine to coarse (one per level, 8 .. 0)
-out.power           # [S, 4] per orientation
-out.monopole        # mean of the valid pixels (the frequency 0)
-out.lowpass_var     # variance of the 12 level-0 pixels around it
-out.n_eff           # [S] sum of the weights of each band; 0 -> NaN band
-out.scale_km        # [S] nominal wavelength of each band
+out.power_total  # [S] band powers, fine to coarse (one per level, 8 .. 0)
+out.power  # [S, 4] per orientation
+out.monopole  # mean of the valid pixels (the frequency 0)
+out.lowpass_var  # variance of the 12 level-0 pixels around it
+out.n_eff  # [S] sum of the weights of each band; 0 -> NaN band
+out.scale_km  # [S] nominal wavelength of each band
 
 # isotropic: one real radial wavelet, no orientations, cheaper
 iso = HealPixIsotropicWaveletSpectrum(level)(sst)

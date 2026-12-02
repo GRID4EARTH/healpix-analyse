@@ -54,20 +54,19 @@ from __future__ import annotations
 
 import math
 import warnings
-from typing import Callable, Dict, Optional, Union
+from collections.abc import Callable
 
+import healpix_geo.nested as hgn
 import numpy as np
 import torch
 import torch.nn as nn
 
-import healpix_geo.nested as hgn
-
 from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 
-ArrayLike = Union[np.ndarray, torch.Tensor]
+ArrayLike = np.ndarray | torch.Tensor
 KernelFn = Callable[[np.ndarray, np.ndarray], np.ndarray]
 
-R_EARTH_M = 6371008.8          # mean Earth radius, as in HealPixWideConv.lattice_offsets_m
+R_EARTH_M = 6371008.8  # mean Earth radius, as in HealPixWideConv.lattice_offsets_m
 
 __all__ = [
     "HealPixGeoFFT",
@@ -83,6 +82,7 @@ __all__ = [
 # Predefined kernels.  Every factory takes the scale (in the units the user
 # chose) and returns k(rho, phi) with k(0) = 1 (except the signed DoG).
 # ---------------------------------------------------------------------------
+
 
 def _gaussian(scale: float) -> KernelFn:
     return lambda rho, phi: np.exp(-0.5 * (rho / scale) ** 2)
@@ -101,6 +101,7 @@ def _matern(scale: float, nu: float = 1.5) -> KernelFn:
         m = x > 0
         out[m] = (2.0 ** (1.0 - nu) / gamma(nu)) * x[m] ** nu * kv(nu, x[m])
         return out
+
     return fn
 
 
@@ -112,8 +113,9 @@ def _moffat(scale: float, beta: float = 2.5) -> KernelFn:
     return lambda rho, phi: (1.0 + (rho / scale) ** 2) ** (-beta)
 
 
-def _voigt(scale: float, gamma: Optional[float] = None) -> KernelFn:
+def _voigt(scale: float, gamma: float | None = None) -> KernelFn:
     from scipy.special import wofz
+
     g = scale if gamma is None else gamma
 
     def fn(rho, phi):
@@ -121,6 +123,7 @@ def _voigt(scale: float, gamma: Optional[float] = None) -> KernelFn:
         v = wofz(z).real
         v0 = wofz(1j * g / (scale * np.sqrt(2.0))).real
         return v / v0
+
     return fn
 
 
@@ -131,6 +134,7 @@ def _screened_poisson(scale: float, r_core: float = 0.5) -> KernelFn:
     def fn(rho, phi):
         r = np.maximum(np.asarray(rho, float), r_core * scale)
         return k0(r / scale) / k0(r_core)
+
     return fn
 
 
@@ -141,11 +145,15 @@ def _top_hat(scale: float) -> KernelFn:
 def _dog(scale: float, ratio: float = 2.0) -> KernelFn:
     """Difference of Gaussians (signed, zero mean): a band-pass kernel."""
     s1, s2 = scale, ratio * scale
-    return lambda rho, phi: (np.exp(-0.5 * (rho / s1) ** 2) / s1 ** 2
-                             - np.exp(-0.5 * (rho / s2) ** 2) / s2 ** 2) * s1 ** 2
+    return (
+        lambda rho, phi: (
+            np.exp(-0.5 * (rho / s1) ** 2) / s1**2 - np.exp(-0.5 * (rho / s2) ** 2) / s2**2
+        )
+        * s1**2
+    )
 
 
-KERNELS: Dict[str, Callable[..., KernelFn]] = {
+KERNELS: dict[str, Callable[..., KernelFn]] = {
     "gaussian": _gaussian,
     "exponential": _exponential,
     "matern": _matern,
@@ -164,7 +172,7 @@ def register_kernel(name: str, factory: Callable[..., KernelFn]) -> None:
     KERNELS[str(name)] = factory
 
 
-def make_kernel(kernel: Union[str, KernelFn], scale: Optional[float] = None, **kwargs) -> KernelFn:
+def make_kernel(kernel: str | KernelFn, scale: float | None = None, **kwargs) -> KernelFn:
     """Resolve ``kernel`` to a callable ``k(rho, phi)``.
 
     ``kernel`` is either a name of :data:`KERNELS` (then ``scale`` is required,
@@ -175,7 +183,9 @@ def make_kernel(kernel: Union[str, KernelFn], scale: Optional[float] = None, **k
         return kernel
     name = str(kernel).lower()
     if name not in KERNELS:
-        raise ValueError(f"unknown kernel {kernel!r}; known: {sorted(KERNELS)} or a callable k(rho, phi)")
+        raise ValueError(
+            f"unknown kernel {kernel!r}; known: {sorted(KERNELS)} or a callable k(rho, phi)"
+        )
     if scale is None:
         raise ValueError(f"kernel {name!r} needs a scale")
     return KERNELS[name](float(scale), **kwargs)
@@ -184,6 +194,7 @@ def make_kernel(kernel: Union[str, KernelFn], scale: Optional[float] = None, **k
 # ---------------------------------------------------------------------------
 # Lattice geometry
 # ---------------------------------------------------------------------------
+
 
 def _unit_vectors(lon_deg, lat_deg):
     lon, lat = np.radians(lon_deg), np.radians(lat_deg)
@@ -200,7 +211,9 @@ def _bearing_rad(lon1, lat1, lon2, lat2):
     """Initial bearing from point 1 to point 2, radians, 0 = north, pi/2 = east."""
     a, b = np.radians(lat1), np.radians(lat2)
     dl = np.radians(lon2 - lon1)
-    return np.arctan2(np.sin(dl) * np.cos(b), np.cos(a) * np.sin(b) - np.sin(a) * np.cos(b) * np.cos(dl))
+    return np.arctan2(
+        np.sin(dl) * np.cos(b), np.cos(a) * np.sin(b) - np.sin(a) * np.cos(b) * np.cos(dl)
+    )
 
 
 def _lattice_lonlat(face: int, i, j, level: int, ellipsoid: str):
@@ -221,17 +234,21 @@ def lattice_geometry(level: int, face: int, i: int, j: int, *, ellipsoid: str = 
     departs from 90 degrees (99 degrees at the equator); in the polar caps the
     steps also differ in length.
     """
-    side = 2 ** level
+    side = 2**level
     i2, j2 = min(i + 1, side - 1), min(j + 1, side - 1)
     i0, j0 = (i if i2 > i else i - 1), (j if j2 > j else j - 1)
     lon, lat = _lattice_lonlat(face, [i0, i2, i0, i2], [j0, j0, j2, j2], level, ellipsoid)
-    alpha = math.sqrt(4.0 * math.pi / (12.0 * 4 ** level))
+    alpha = math.sqrt(4.0 * math.pi / (12.0 * 4**level))
     li = float(_geodesic_rad(lon[0], lat[0], lon[1], lat[1]) / alpha)
     lj = float(_geodesic_rad(lon[0], lat[0], lon[2], lat[2]) / alpha)
     ld = float(_geodesic_rad(lon[0], lat[0], lon[3], lat[3]) / alpha)
-    cos_t = (ld ** 2 - li ** 2 - lj ** 2) / (2.0 * li * lj)
-    return dict(step_i=li, step_j=lj, angle_deg=float(np.degrees(np.arccos(np.clip(cos_t, -1.0, 1.0)))),
-                cell_size_rad=alpha)
+    cos_t = (ld**2 - li**2 - lj**2) / (2.0 * li * lj)
+    return dict(
+        step_i=li,
+        step_j=lj,
+        angle_deg=float(np.degrees(np.arccos(np.clip(cos_t, -1.0, 1.0)))),
+        cell_size_rad=alpha,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -323,13 +340,23 @@ class HealPixGeoFFT(nn.Module):
     the normalized mode renormalizes over it).
     """
 
-    def __init__(self, level: int, cell_ids, kernel: Union[str, KernelFn], *,
-                 scale: Optional[float] = None, radius: Optional[float] = None,
-                 units: str = "m", kernel_kwargs: Optional[dict] = None,
-                 normalized: bool = True, support_eps: float = 1e-6,
-                 ellipsoid: str = "sphere", dtype: torch.dtype = torch.float64,
-                 device: Optional[Union[str, torch.device]] = None,
-                 warn_extent_deg: float = 10.0) -> None:
+    def __init__(
+        self,
+        level: int,
+        cell_ids,
+        kernel: str | KernelFn,
+        *,
+        scale: float | None = None,
+        radius: float | None = None,
+        units: str = "m",
+        kernel_kwargs: dict | None = None,
+        normalized: bool = True,
+        support_eps: float = 1e-6,
+        ellipsoid: str = "sphere",
+        dtype: torch.dtype = torch.float64,
+        device: str | torch.device | None = None,
+        warn_extent_deg: float = 10.0,
+    ) -> None:
         super().__init__()
         self.level = int(level)
         self.ellipsoid = canonicalize_ellipsoid(ellipsoid)
@@ -345,42 +372,68 @@ class HealPixGeoFFT(nn.Module):
             raise ValueError("cell_ids is empty")
         if np.unique(cells).size != cells.size:
             raise ValueError("cell_ids must be unique")
-        face, ii, jj = [np.asarray(v, dtype=np.int64) for v in hgn.healpix_to_base_cell_coordinates(cells.tolist(), self.level)]
+        face, ii, jj = [
+            np.asarray(v, dtype=np.int64)
+            for v in hgn.healpix_to_base_cell_coordinates(cells.tolist(), self.level)
+        ]
         faces = np.unique(face)
         if faces.size != 1:
             raise ValueError(
                 f"cell_ids span {faces.size} base faces ({faces.tolist()}); HealPixGeoFFT works inside one "
-                "face -- use HealPixWideConv / HealPixPyramidConv across faces")
+                "face -- use HealPixWideConv / HealPixPyramidConv across faces"
+            )
         self.face = int(faces[0])
         self.i0, self.j0 = int(ii.min()), int(jj.min())
-        self.W, self.H = int(ii.max() - self.i0 + 1), int(jj.max() - self.j0 + 1)     # image [H=j, W=i]
+        self.W, self.H = int(ii.max() - self.i0 + 1), int(
+            jj.max() - self.j0 + 1
+        )  # image [H=j, W=i]
         self.n_cells = int(cells.size)
-        self.register_buffer("_rows", torch.as_tensor(jj - self.j0, dtype=torch.long, device=dev), persistent=False)
-        self.register_buffer("_cols", torch.as_tensor(ii - self.i0, dtype=torch.long, device=dev), persistent=False)
+        self.register_buffer(
+            "_rows", torch.as_tensor(jj - self.j0, dtype=torch.long, device=dev), persistent=False
+        )
+        self.register_buffer(
+            "_cols", torch.as_tensor(ii - self.i0, dtype=torch.long, device=dev), persistent=False
+        )
         self.cell_ids_ = cells
 
         # -- centre and local geometry
-        side = 2 ** self.level
+        side = 2**self.level
         ic, jc = self.i0 + self.W // 2, self.j0 + self.H // 2
         self.geometry = lattice_geometry(self.level, self.face, ic, jc, ellipsoid=self.ellipsoid)
         alpha = self.geometry["cell_size_rad"]
         lon_c, lat_c = _lattice_lonlat(self.face, [ic], [jc], self.level, self.ellipsoid)
-        self.geometry.update(centre_lonlat=(float(lon_c[0]), float(lat_c[0])), face=self.face,
-                             shape=(self.H, self.W), i0=self.i0, j0=self.j0)
-        lon_e, lat_e = _lattice_lonlat(self.face, [self.i0, self.i0 + self.W - 1], [self.j0, self.j0 + self.H - 1],
-                                       self.level, self.ellipsoid)
+        self.geometry.update(
+            centre_lonlat=(float(lon_c[0]), float(lat_c[0])),
+            face=self.face,
+            shape=(self.H, self.W),
+            i0=self.i0,
+            j0=self.j0,
+        )
+        lon_e, lat_e = _lattice_lonlat(
+            self.face,
+            [self.i0, self.i0 + self.W - 1],
+            [self.j0, self.j0 + self.H - 1],
+            self.level,
+            self.ellipsoid,
+        )
         self.extent_deg = float(np.degrees(_geodesic_rad(lon_e[0], lat_e[0], lon_e[1], lat_e[1])))
         if self.extent_deg > warn_extent_deg:
             warnings.warn(
                 f"the block spans {self.extent_deg:.1f} degrees: the cell geometry varies across it and the "
                 "kernel sampled at the centre drifts towards the edges; consider HealPixWideConv (pyramid)",
-                RuntimeWarning, stacklevel=2)
+                RuntimeWarning,
+                stacklevel=2,
+            )
 
         # -- units: one unit of the user's choice = this many cells
-        self.unit_per_cell = (1.0 if self.units == "pix" else _UNIT_TO_RAD[self.units] / alpha)   # user unit -> cells
+        self.unit_per_cell = (
+            1.0 if self.units == "pix" else _UNIT_TO_RAD[self.units] / alpha
+        )  # user unit -> cells
         self.cells_per_unit = self.unit_per_cell
         self.kernel_fn = make_kernel(kernel, scale, **(kernel_kwargs or {}))
-        self.kernel_name = kernel if isinstance(kernel, str) else getattr(kernel, "__name__", "callable")
+        self.kernel_name = (
+            kernel if isinstance(kernel, str) else getattr(kernel, "__name__", "callable")
+        )
         self.scale = scale
         signed = isinstance(kernel, str) and kernel.lower() in SIGNED_KERNELS
         self.normalized = bool(normalized) and not signed
@@ -388,25 +441,32 @@ class HealPixGeoFFT(nn.Module):
         # -- truncation radius and window
         s = math.sin(math.radians(self.geometry["angle_deg"]))
         step_min_cells = min(self.geometry["step_i"], self.geometry["step_j"]) * s
-        n_max = min(ic, jc, side - 1 - ic, side - 1 - jc)              # window must stay on the face
+        n_max = min(ic, jc, side - 1 - ic, side - 1 - jc)  # window must stay on the face
         if radius is None:
-            n_block = max(self.H, self.W)                                # default search: up to the block size
-            radius = self._default_radius(min(n_max, n_block) * step_min_cells / self.cells_per_unit)
+            n_block = max(self.H, self.W)  # default search: up to the block size
+            radius = self._default_radius(
+                min(n_max, n_block) * step_min_cells / self.cells_per_unit
+            )
         self.radius = float(radius)
         rad_per_unit = _UNIT_TO_RAD[self.units] if self.units != "pix" else alpha
 
         def rho_phi(di, dj):
             """Geodesic distance (user units) and azimuth from the centre to (ic + di, jc + dj)."""
-            lon, lat = _lattice_lonlat(self.face, ic + np.asarray(di), jc + np.asarray(dj), self.level, self.ellipsoid)
-            return (_geodesic_rad(lon_c[0], lat_c[0], lon, lat) / rad_per_unit,
-                    _bearing_rad(lon_c[0], lat_c[0], lon, lat))
+            lon, lat = _lattice_lonlat(
+                self.face, ic + np.asarray(di), jc + np.asarray(dj), self.level, self.ellipsoid
+            )
+            return (
+                _geodesic_rad(lon_c[0], lat_c[0], lon, lat) / rad_per_unit,
+                _bearing_rad(lon_c[0], lat_c[0], lon, lat),
+            )
 
         n = int(math.ceil(self.radius * self.cells_per_unit / step_min_cells))
         if n > n_max:
             raise ValueError(
                 f"the kernel window (half-size {n} lattice steps for radius {self.radius} {self.units}) runs off "
                 f"base face {self.face}; the largest radius here is {n_max * step_min_cells / self.cells_per_unit:.4g} "
-                f"{self.units}")
+                f"{self.units}"
+            )
         # The bound above uses the lattice geometry at the centre, which drifts across a large window:
         # widen the window until the ring just outside it lies entirely outside the geodesic disc.
         while n < n_max:
@@ -434,11 +494,15 @@ class HealPixGeoFFT(nn.Module):
         self._Hp = _fast_len(self.H + 2 * n)
         self._Wp = _fast_len(self.W + 2 * n)
         kpad = torch.zeros(self._Hp, self._Wp, dtype=dtype, device=dev)
-        kpad[: 2 * n + 1, : 2 * n + 1] = torch.as_tensor(np.ascontiguousarray(k[::-1, ::-1]), dtype=dtype, device=dev)
-        kpad = torch.roll(kpad, shifts=(-n, -n), dims=(0, 1))          # kernel centre at the origin
+        kpad[: 2 * n + 1, : 2 * n + 1] = torch.as_tensor(
+            np.ascontiguousarray(k[::-1, ::-1]), dtype=dtype, device=dev
+        )
+        kpad = torch.roll(kpad, shifts=(-n, -n), dims=(0, 1))  # kernel centre at the origin
         # stored as (re, im) pairs: module.to(dtype) then casts it like any real buffer, whereas a
         # complex buffer cast to a real dtype would lose its imaginary part
-        self.register_buffer("_kfft_ri", torch.view_as_real(torch.fft.rfft2(kpad)).clone(), persistent=False)
+        self.register_buffer(
+            "_kfft_ri", torch.view_as_real(torch.fft.rfft2(kpad)).clone(), persistent=False
+        )
 
     # ------------------------------------------------------------------ helpers
     @property
@@ -481,7 +545,9 @@ class HealPixGeoFFT(nn.Module):
                     warnings.warn(
                         f"the kernel does not fall below 1e-3 of its maximum within {radius_max:.4g} {self.units} "
                         "(window limited by the face or the block); it is truncated there -- give `radius`",
-                        RuntimeWarning, stacklevel=3)
+                        RuntimeWarning,
+                        stacklevel=3,
+                    )
                 return float(hi)
             lo, hi = r[last], r[last + 1]
             r = np.linspace(lo, hi, 4097)
@@ -499,7 +565,9 @@ class HealPixGeoFFT(nn.Module):
         B = img.shape[0]
         pad = torch.zeros(B, self._Hp, self._Wp, dtype=self.dtype, device=self.device_)
         pad[:, : self.H, : self.W] = img
-        y = torch.fft.irfft2(torch.fft.rfft2(pad) * torch.view_as_complex(self._kfft_ri), s=(self._Hp, self._Wp))
+        y = torch.fft.irfft2(
+            torch.fft.rfft2(pad) * torch.view_as_complex(self._kfft_ri), s=(self._Hp, self._Wp)
+        )
         return y[:, : self.H, : self.W]
 
     def _prepare(self, x: ArrayLike):
@@ -522,20 +590,24 @@ class HealPixGeoFFT(nn.Module):
         y = self._conv(img)[:, self._rows, self._cols]
         return self._restore(y, shape, is_numpy)
 
-    def support(self, weights: Optional[ArrayLike] = None, x: Optional[ArrayLike] = None) -> ArrayLike:
+    def support(self, weights: ArrayLike | None = None, x: ArrayLike | None = None) -> ArrayLike:
         """Support map ``K*w`` at the cells (``w`` = ``weights``, or ``isfinite(x)``)."""
         if weights is None:
             if x is None:
                 w = torch.ones(1, self.n_cells, dtype=self.dtype, device=self.device_)
-                return self._restore(self._conv(self._to_image(w))[:, self._rows, self._cols], (self.n_cells,), True)
+                return self._restore(
+                    self._conv(self._to_image(w))[:, self._rows, self._cols], (self.n_cells,), True
+                )
             t, shape, is_numpy = self._prepare(x)
             w = torch.isfinite(t).to(self.dtype)
         else:
             w, shape, is_numpy = self._prepare(weights)
             w = torch.nan_to_num(w)
-        return self._restore(self._conv(self._to_image(w))[:, self._rows, self._cols], shape, is_numpy)
+        return self._restore(
+            self._conv(self._to_image(w))[:, self._rows, self._cols], shape, is_numpy
+        )
 
-    def forward(self, x: ArrayLike, weights: Optional[ArrayLike] = None) -> ArrayLike:
+    def forward(self, x: ArrayLike, weights: ArrayLike | None = None) -> ArrayLike:
         """Convolve ``x`` ([N], [B, N] or [B, C, N]; numpy or torch).
 
         Normalized mode (default): ``K*(w x) / K*w`` with ``w = weights`` (or
@@ -544,12 +616,16 @@ class HealPixGeoFFT(nn.Module):
         missing cells.
         """
         if weights is not None and not self.normalized:
-            raise ValueError("weights are used only by the normalized convolution (normalized=False here, "
-                             "or a signed kernel); multiply x by the weights instead")
+            raise ValueError(
+                "weights are used only by the normalized convolution (normalized=False here, "
+                "or a signed kernel); multiply x by the weights instead"
+            )
         t, shape, is_numpy = self._prepare(x)
         finite = torch.isfinite(t)
         if not self.normalized:
-            y = self._conv(self._to_image(torch.where(finite, t, torch.zeros_like(t))))[:, self._rows, self._cols]
+            y = self._conv(self._to_image(torch.where(finite, t, torch.zeros_like(t))))[
+                :, self._rows, self._cols
+            ]
             return self._restore(y, shape, is_numpy)
         if weights is None:
             w = finite.to(self.dtype)
@@ -558,23 +634,31 @@ class HealPixGeoFFT(nn.Module):
             try:
                 wt = torch.broadcast_to(wt, shape)
             except RuntimeError as err:
-                raise ValueError(f"weights of shape {tuple(wt.shape)} do not broadcast to x of shape "
-                                 f"{tuple(shape)}") from err
+                raise ValueError(
+                    f"weights of shape {tuple(wt.shape)} do not broadcast to x of shape "
+                    f"{tuple(shape)}"
+                ) from err
             w = wt.reshape(-1, self.n_cells)
             w = torch.where(finite & torch.isfinite(w), w, torch.zeros_like(w))
-        num = self._conv(self._to_image(torch.where(finite, t, torch.zeros_like(t)) * w))[:, self._rows, self._cols]
+        num = self._conv(self._to_image(torch.where(finite, t, torch.zeros_like(t)) * w))[
+            :, self._rows, self._cols
+        ]
         den = self._conv(self._to_image(w))[:, self._rows, self._cols]
         thr = self.support_eps * den.abs().amax(dim=-1, keepdim=True)
         ok = den > thr
-        y = torch.where(ok, num / torch.where(ok, den, torch.ones_like(den)), torch.full_like(num, float("nan")))
+        y = torch.where(
+            ok, num / torch.where(ok, den, torch.ones_like(den)), torch.full_like(num, float("nan"))
+        )
         return self._restore(y, shape, is_numpy)
 
     def extra_repr(self) -> str:
         g = self.geometry
-        return (f"level={self.level}, face={self.face}, block={self.H}x{self.W}, cells={self.n_cells}, "
-                f"kernel={self.kernel_name}, scale={self.scale} {self.units}, radius={self.radius:.4g} {self.units}, "
-                f"window={self.window}, lattice angle={g['angle_deg']:.1f} deg, steps={g['step_i']:.2f}/{g['step_j']:.2f}, "
-                f"extent={self.extent_deg:.3f} deg, normalized={self.normalized}")
+        return (
+            f"level={self.level}, face={self.face}, block={self.H}x{self.W}, cells={self.n_cells}, "
+            f"kernel={self.kernel_name}, scale={self.scale} {self.units}, radius={self.radius:.4g} {self.units}, "
+            f"window={self.window}, lattice angle={g['angle_deg']:.1f} deg, steps={g['step_i']:.2f}/{g['step_j']:.2f}, "
+            f"extent={self.extent_deg:.3f} deg, normalized={self.normalized}"
+        )
 
 
 def _fast_len(n: int) -> int:
@@ -590,7 +674,9 @@ def _fast_len(n: int) -> int:
         m += 1
 
 
-def geo_fft_convolve(x: ArrayLike, cell_ids, level: int, kernel: Union[str, KernelFn], **kwargs) -> ArrayLike:
+def geo_fft_convolve(
+    x: ArrayLike, cell_ids, level: int, kernel: str | KernelFn, **kwargs
+) -> ArrayLike:
     """One-shot :class:`HealPixGeoFFT`: build the operator and apply it to ``x``.
 
     ``kwargs`` are passed to :class:`HealPixGeoFFT` (``scale``, ``radius``,

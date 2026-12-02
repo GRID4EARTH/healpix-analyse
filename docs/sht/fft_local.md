@@ -412,7 +412,8 @@ Gradients propagate to Torch input values:
 
 ```python
 data = torch.randn(
-    4, transform.n_cells,
+    4,
+    transform.n_cells,
     device=transform.device,
     requires_grad=True,
 )

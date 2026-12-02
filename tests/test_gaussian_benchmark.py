@@ -10,11 +10,7 @@ import pytest
 
 
 def _benchmark_module():
-    path = (
-        Path(__file__).parents[1]
-        / "benchmarks"
-        / "benchmark_gaussian_filter.py"
-    )
+    path = Path(__file__).parents[1] / "benchmarks" / "benchmark_gaussian_filter.py"
     spec = importlib.util.spec_from_file_location(
         "benchmark_gaussian_filter",
         path,

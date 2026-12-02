@@ -28,19 +28,20 @@ comparison: a rotation about the domain centre whose source positions are
 computed and looked up per sample on the CPU with NumPy
 (``get_interp_weights``), then one gather per sample on the device.
 """
+
 from __future__ import annotations
 
 import argparse
 import json
 import math
 import statistics
-import sys
 import time
 
 import numpy as np
 import torch
 
 from healpix_analyse import _augment_backend as ab
+from healpix_analyse._augment_backend import fused_augment_triton
 from healpix_analyse.augment import (
     AdditiveNoise,
     HealPixAugment,
@@ -53,17 +54,22 @@ from healpix_analyse.augment import (
     RandomZoom,
 )
 from healpix_analyse.healpix_interp import get_interp_weights
-from healpix_analyse._augment_backend import fused_augment_triton
 
 
 def _peak_bw(dev):
     """Peak DRAM bandwidth (GB/s) of known GPUs, None otherwise."""
     name = torch.cuda.get_device_name(dev)
-    for key, bw in (("A100-SXM4-80GB", 2039), ("A100 80GB PCIe", 1935), ("A100", 1555),
-                    ("H100", 3350), ("H200", 4800)):
+    for key, bw in (
+        ("A100-SXM4-80GB", 2039),
+        ("A100 80GB PCIe", 1935),
+        ("A100", 1555),
+        ("H100", 3350),
+        ("H200", 4800),
+    ):
         if key in name:
             return bw
     return None
+
 
 GEOM = [RandomShift(0.05), RandomRotation(), RandomZoom((0.8, 1.25)), RandomFlip()]
 
@@ -156,7 +162,9 @@ def run(args):
     ids = np.arange(args.cells, dtype=np.int64) + 7 * args.cells  # children of cell 7 of level L-k
     B = args.batch
     rows = []
-    backends = args.backends or (["triton", "torch"] if dev.type == "cuda" and ab.triton_available() else ["torch"])
+    backends = args.backends or (
+        ["triton", "torch"] if dev.type == "cuda" and ab.triton_available() else ["torch"]
+    )
     for name in args.pipelines:
         for C in args.channels:
             if name == "naive":
@@ -171,8 +179,14 @@ def run(args):
             ncell = 12 * 4**lev if full else args.cells
             B = args.full_batch if full else args.batch
             for be in backends:
-                aug = HealPixAugment(tr, lev, None if full else ids, backend=be,
-                                     geom_dtype=getattr(torch, args.geom_dtype), **kw).to(dev)
+                aug = HealPixAugment(
+                    tr,
+                    lev,
+                    None if full else ids,
+                    backend=be,
+                    geom_dtype=getattr(torch, args.geom_dtype),
+                    **kw,
+                ).to(dev)
                 gen = torch.Generator().manual_seed(0)
                 x = torch.randn(B, Ce, ncell, device=dev, dtype=dtype)
                 gy = torch.randn_like(x)
@@ -191,17 +205,30 @@ def run(args):
 
                 t_fb = _time(fb, dev, args.reps) if not args.no_backward else None
                 n_taps = max([g.n_taps for g in plan.groups] or [0])
-                row = dict(pipeline=name, backend=be, C=Ce, taps=n_taps,
-                           plan_s=t_plan, apply_s=t_apply, fwd_bwd_s=t_fb,
-                           total_s=t_total)
-                if plan.groups and be == "triton" and len(plan.groups) == 1 and len(tr) == len(
-                        [t for t in tr if t.kind_for(aug.grid) in ("R", "A")]):
+                row = dict(
+                    pipeline=name,
+                    backend=be,
+                    C=Ce,
+                    taps=n_taps,
+                    plan_s=t_plan,
+                    apply_s=t_apply,
+                    fwd_bwd_s=t_fb,
+                    total_s=t_total,
+                )
+                if (
+                    plan.groups
+                    and be == "triton"
+                    and len(plan.groups) == 1
+                    and len(tr) == len([t for t in tr if t.kind_for(aug.grid) in ("R", "A")])
+                ):
                     # Geometry alone (weights, no gather) and the bandwidth of
                     # the fused forward against the minimal traffic: read the
                     # input once, write the output and the per-cell scale.
                     grp = plan.groups[0]
                     grp.geo()
-                    row["geom_s"] = _time(lambda: fused_augment_triton(grp.geo(), None), dev, args.reps)
+                    row["geom_s"] = _time(
+                        lambda: fused_augment_triton(grp.geo(), None), dev, args.reps
+                    )
                     es = x.element_size()
                     nbytes = B * Ce * ncell * es * 2 + B * ncell * 8
                     row["fwd_GBps"] = nbytes / t_total / 1e9
@@ -217,9 +244,15 @@ def run(args):
 def _emit(r, args, B):
     r.setdefault("cells", args.cells)
     r.setdefault("level", args.level)
-    r.update(device=args.device, B=B, dtype=args.dtype, geom_dtype=args.geom_dtype,
-             threads=torch.get_num_threads(), label=args.label,
-             samples_per_s=B / r["total_s"] if r.get("total_s") else None)
+    r.update(
+        device=args.device,
+        B=B,
+        dtype=args.dtype,
+        geom_dtype=args.geom_dtype,
+        threads=torch.get_num_threads(),
+        label=args.label,
+        samples_per_s=B / r["total_s"] if r.get("total_s") else None,
+    )
     line = json.dumps(r)
     print(line, flush=True)
     if args.out:
@@ -236,18 +269,22 @@ def table(paths):
     def ms(v):
         return "—" if v is None else f"{1e3 * v:.1f}"
 
-    print("| device | dtype | pipeline | B x cells | backend | C | taps | draw ms | batch ms | geometry ms "
-          "| fwd+bwd ms | samples/s | fwd GB/s (% peak) |")
+    print(
+        "| device | dtype | pipeline | B x cells | backend | C | taps | draw ms | batch ms | geometry ms "
+        "| fwd+bwd ms | samples/s | fwd GB/s (% peak) |"
+    )
     print("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
     for r in rows:
         bw = "—"
         if r.get("fwd_GBps"):
             pk = r.get("peak_GBps")
             bw = f"{r['fwd_GBps']:.0f}" + (f" ({100 * r['fwd_GBps'] / pk:.0f} %)" if pk else "")
-        print(f"| {r['device']} | {r.get('dtype', '')} | {r['pipeline']} | {r['B']} x {r['cells']} | "
-              f"{r['backend']} | {r['C']} | "
-              f"{r.get('taps', '—')} | {ms(r.get('plan_s'))} | {ms(r.get('total_s'))} | "
-              f"{ms(r.get('geom_s'))} | {ms(r.get('fwd_bwd_s'))} | {r['samples_per_s']:.0f} | {bw} |")
+        print(
+            f"| {r['device']} | {r.get('dtype', '')} | {r['pipeline']} | {r['B']} x {r['cells']} | "
+            f"{r['backend']} | {r['C']} | "
+            f"{r.get('taps', '—')} | {ms(r.get('plan_s'))} | {ms(r.get('total_s'))} | "
+            f"{ms(r.get('geom_s'))} | {ms(r.get('fwd_bwd_s'))} | {r['samples_per_s']:.0f} | {bw} |"
+        )
 
 
 def main(argv=None):
@@ -259,20 +296,34 @@ def main(argv=None):
     ap.add_argument("--channels", type=int, nargs="+", default=[1, 4])
     ap.add_argument("--full-level", type=int, default=8, help="level of the full-sphere case")
     ap.add_argument("--full-batch", type=int, default=16, help="batch of the full-sphere case")
-    ap.add_argument("--pipelines", nargs="+", default=list(PIPELINES) + ["naive"],
-                    choices=list(PIPELINES) + ["naive"])
+    ap.add_argument(
+        "--pipelines",
+        nargs="+",
+        default=list(PIPELINES) + ["naive"],
+        choices=list(PIPELINES) + ["naive"],
+    )
     ap.add_argument("--backends", nargs="*", default=None)
     ap.add_argument("--dtype", default="float32")
-    ap.add_argument("--geom-dtype", default="float64", choices=["float64", "float32"],
-                    help="geometry dtype (float64: exact identity; float32: faster)")
+    ap.add_argument(
+        "--geom-dtype",
+        default="float64",
+        choices=["float64", "float32"],
+        help="geometry dtype (float64: exact identity; float32: faster)",
+    )
     ap.add_argument("--reps", type=int, default=5)
     ap.add_argument("--threads", type=int, default=0)
     ap.add_argument("--no-backward", action="store_true")
-    ap.add_argument("--warmup-s", type=float, default=0.5,
-                    help="warm-up time per measurement (seconds); 0 = two calls only")
+    ap.add_argument(
+        "--warmup-s",
+        type=float,
+        default=0.5,
+        help="warm-up time per measurement (seconds); 0 = two calls only",
+    )
     ap.add_argument("--label", default="")
     ap.add_argument("--out", default="")
-    ap.add_argument("--table", nargs="+", default=None, help="print the Markdown table of JSON-line files")
+    ap.add_argument(
+        "--table", nargs="+", default=None, help="print the Markdown table of JSON-line files"
+    )
     args = ap.parse_args(argv)
     global WARMUP_S
     WARMUP_S = args.warmup_s

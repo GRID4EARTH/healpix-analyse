@@ -20,14 +20,17 @@ from healpix_analyse.pyramid_conv import HealPixPyramidConv
 
 def main():
     level = 6
-    npix = 12 * 4 ** level
+    npix = 12 * 4**level
 
     # 1) Build the exact-reconstruction pyramid on the true sphere.
     decomp = HealPixDecomp(level=level, ellipsoid="sphere", Jmax=3, dtype=torch.float32)
 
     # 2) Build one fixed, non-learnable 5x5 Gaussian-shaped kernel per band.
     kernel_pyramid = HealPixKernelPyramid.from_kernel(
-        decomp, kernel_gaussian(sigma_pix=1.2), compact_kernel_sz=5, gauge_type="phi",
+        decomp,
+        kernel_gaussian(sigma_pix=1.2),
+        compact_kernel_sz=5,
+        gauge_type="phi",
     )
 
     # 3) Wrap both in the NaN/weight-aware pyramidal convolution.
@@ -38,8 +41,8 @@ def main():
     rng = np.random.default_rng(0)
     x = rng.standard_normal(npix).astype(np.float32)
     mask = np.ones(npix, dtype=bool)
-    mask[: npix // 6] = False            # one large contiguous "land" block
-    mask &= rng.random(npix) > 0.05      # scattered dropouts
+    mask[: npix // 6] = False  # one large contiguous "land" block
+    mask &= rng.random(npix) > 0.05  # scattered dropouts
     x[~mask] = np.nan
 
     print(f"level={level}, npix={npix}, missing fraction={1 - mask.mean():.3f}")

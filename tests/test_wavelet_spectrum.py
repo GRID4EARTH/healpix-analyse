@@ -14,7 +14,7 @@ from healpix_analyse import (
 from healpix_analyse.healpix_sht import HEALPixSHT
 
 F64 = dict(device="cpu", dtype=torch.float64, cache_dir=None)
-REGION = np.arange(3 * 64, dtype=np.int64)                  # 3 base pixels at level 3
+REGION = np.arange(3 * 64, dtype=np.int64)  # 3 base pixels at level 3
 
 
 def _make(cls, level=3, **kw):
@@ -33,13 +33,13 @@ def test_constant_map_gives_zero_power_and_its_monopole(cls, edge, domain):
     cell_ids = REGION if domain == "region_nan" else None
     ws = _make(cls, cell_ids=cell_ids, edge=edge, s1=True)
     n = ws.n_cells[0]
-    x = torch.full((n,), 287.15, dtype=torch.float64)            # SST in kelvin
+    x = torch.full((n,), 287.15, dtype=torch.float64)  # SST in kelvin
     if domain != "full":
         x[_nan_mask(n, 0.2, 1)] = float("nan")
     out = ws(x)
     assert torch.allclose(out.monopole, torch.tensor(287.15, dtype=torch.float64))
     ok = out.n_eff > 0
-    if edge != "complete":                                       # 20 % NaN: no complete 5x5 kernel
+    if edge != "complete":  # 20 % NaN: no complete 5x5 kernel
         assert ok[0]
     assert torch.all(out.power_total[ok].abs() < 1e-18)
     assert torch.all(out.s1[ok].abs() < 1e-8)
@@ -64,7 +64,7 @@ def test_nan_gives_finite_outputs_and_gradients(cls):
 
 def test_batch_equals_loop_and_numpy_input():
     ws = _make(HealPixWaveletSpectrum, s1=True)
-    x = torch.randn(3, 2, 12 * 4 ** 3, dtype=torch.float64)
+    x = torch.randn(3, 2, 12 * 4**3, dtype=torch.float64)
     x[0, 1, :50] = float("nan")
     out = ws(x)
     assert out.power.shape == (3, 2, ws.n_scale, 4)
@@ -78,7 +78,7 @@ def test_batch_equals_loop_and_numpy_input():
 
 def test_gradcheck_float64():
     ws = _make(HealPixWaveletSpectrum, level=2, s1=True)
-    n = 12 * 4 ** 2
+    n = 12 * 4**2
     nan = _nan_mask(n, 0.1, 4)
     base = torch.randn(n, dtype=torch.float64)
 
@@ -130,7 +130,7 @@ def test_against_band_averaged_anafast(down_mode):
     rng = np.random.default_rng(5)
     for alpha in (0.0, 3.0):
         cl = (np.arange(L + 1) + 1.0) ** (-alpha)
-        a = (rng.standard_normal((8, ls.size)) + 1j * rng.standard_normal((8, ls.size)))
+        a = rng.standard_normal((8, ls.size)) + 1j * rng.standard_normal((8, ls.size))
         a *= np.sqrt(cl[ls] / 2)
         a[:, ms == 0] = rng.standard_normal((8, int((ms == 0).sum()))) * np.sqrt(cl[ls[ms == 0]])
         maps = sht.alm2map(torch.as_tensor(a), nest=True).real
@@ -150,7 +150,7 @@ def test_littlewood_paley_closes_the_variance():
     n_alm = (L + 1) * (L + 2) // 2
     rng = np.random.default_rng(6)
     a = (rng.standard_normal((6, n_alm)) + 1j * rng.standard_normal((6, n_alm))) / math.sqrt(2)
-    a[:, : L + 1] = rng.standard_normal((6, L + 1))            # m = 0 block is real
+    a[:, : L + 1] = rng.standard_normal((6, L + 1))  # m = 0 block is real
     maps = sht.alm2map(torch.as_tensor(a), nest=True).real
     out = ws(maps)
     est = (out.power_total * lp.constants).sum(-1) + lp.lowpass * out.lowpass_var
@@ -175,7 +175,7 @@ def test_cross_spectra():
     ok = cr.n_eff > 0
     assert torch.all(cr.coherence[ok].abs() <= 1 + 1e-12)
     assert cr.quad.shape == cr.co.shape == (2, ws.n_scale, 4)
-    allp = ws.cross(torch.stack([x, y], dim=1))                # [B, C=2, N]
+    allp = ws.cross(torch.stack([x, y], dim=1))  # [B, C=2, N]
     assert allp.co_total.shape == (2, 2, 2, ws.n_scale)
     torch.testing.assert_close(allp.co_total[:, 0, 1], cr.co_total, equal_nan=True)
     torch.testing.assert_close(allp.co_total[:, 0, 1], allp.co_total[:, 1, 0], equal_nan=True)
@@ -183,7 +183,7 @@ def test_cross_spectra():
 
 def test_isotropic_cross_is_real():
     ws = _make(HealPixIsotropicWaveletSpectrum)
-    x = torch.randn(12 * 4 ** 3, dtype=torch.float64)
+    x = torch.randn(12 * 4**3, dtype=torch.float64)
     cr = ws.cross(x, -x)
     assert cr.quad is None
     torch.testing.assert_close(cr.coherence, -torch.ones_like(cr.coherence))
@@ -209,8 +209,7 @@ def test_edge_modes_keep_or_drop_pixels():
     x[_nan_mask(len(REGION), 0.2, 9)] = float("nan")
     mc = _make(HealPixWaveletSpectrum, cell_ids=REGION)(x)
     cp = _make(HealPixWaveletSpectrum, cell_ids=REGION, edge="complete")(x)
-    cut = _make(HealPixWaveletSpectrum, cell_ids=REGION, coverage_weight=False,
-                min_coverage=0.9)(x)
+    cut = _make(HealPixWaveletSpectrum, cell_ids=REGION, coverage_weight=False, min_coverage=0.9)(x)
     # complete keeps only full kernels (e = 1), a subset of e >= 0.9
     assert torch.all(cp.n_eff <= cut.n_eff + 1e-9)
     assert torch.all(cut.n_eff <= mc.n_eff / 0.9 + 1e-9)
@@ -218,7 +217,7 @@ def test_edge_modes_keep_or_drop_pixels():
 
 
 def test_function_form():
-    x = torch.randn(12 * 4 ** 3, dtype=torch.float64)
+    x = torch.randn(12 * 4**3, dtype=torch.float64)
     a = wavelet_power_spectrum(x, 3, isotropic=True, ellipsoid="sphere", **F64)
     b = _make(HealPixIsotropicWaveletSpectrum)(x)
     torch.testing.assert_close(a.power_total, b.power_total)
@@ -245,7 +244,7 @@ def test_down_mode_and_n_scales_validation():
 
 def test_sample_without_valid_pixel_is_nan():
     ws = _make(HealPixIsotropicWaveletSpectrum, level=2)
-    x = torch.randn(3, 12 * 4 ** 2, dtype=torch.float64)
+    x = torch.randn(3, 12 * 4**2, dtype=torch.float64)
     x[1] = float("nan")
     wt = torch.ones_like(x)
     wt[2] = 0.0
@@ -293,10 +292,10 @@ def test_values_under_nan_or_zero_weight_are_ignored():
     a = ws(x, weights=wt)
     x2 = x.clone()
     x2[hole] = 1e3 * torch.randn(int(hole.sum()), dtype=torch.float64)
-    b = ws(x2, weights=wt)                                       # other values under w = 0
+    b = ws(x2, weights=wt)  # other values under w = 0
     x3 = x.clone()
     x3[hole] = float("nan")
-    c = ws(x3, weights=wt)                                       # NaN instead of w = 0
+    c = ws(x3, weights=wt)  # NaN instead of w = 0
     for o in (b, c):
         for f in ("power", "s1", "monopole", "lowpass_var", "n_eff"):
             torch.testing.assert_close(getattr(o, f), getattr(a, f), equal_nan=True)
@@ -345,7 +344,7 @@ def test_float32_matches_float64(cls):
     kw = dict(ellipsoid="sphere", device="cpu", cache_dir=None, cell_ids=REGION)
     n = len(REGION)
     gen = torch.Generator().manual_seed(21)
-    x = 287.15 + torch.randn(2, n, dtype=torch.float64, generator=gen)   # SST in kelvin
+    x = 287.15 + torch.randn(2, n, dtype=torch.float64, generator=gen)  # SST in kelvin
     x[:, _nan_mask(n, 0.2, 20)] = float("nan")
     o64 = cls(3, dtype=torch.float64, **kw)(x)
     o32 = cls(3, dtype=torch.float32, **kw)(x.float())
@@ -423,7 +422,7 @@ def test_a_regional_domain_is_the_full_sphere_with_nan_outside(cls):
     # with the area-weighted mean descent, a cell outside cell_ids counts
     # exactly like a NaN, at every level
     ids = _region_with_partial_parents()
-    n_full = 12 * 4 ** 3
+    n_full = 12 * 4**3
     gen = torch.Generator().manual_seed(34)
     x = torch.randn(2, len(ids), dtype=torch.float64, generator=gen)
     x[:, _nan_mask(len(ids), 0.2, 35)] = float("nan")
@@ -432,5 +431,6 @@ def test_a_regional_domain_is_the_full_sphere_with_nan_outside(cls):
     a = _make(cls, cell_ids=ids, s1=True)(x)
     b = _make(cls, s1=True)(xf)
     for f in ("power", "s1", "monopole", "lowpass_var", "n_eff"):
-        torch.testing.assert_close(getattr(a, f), getattr(b, f), rtol=1e-9, atol=1e-12,
-                                   equal_nan=True)
+        torch.testing.assert_close(
+            getattr(a, f), getattr(b, f), rtol=1e-9, atol=1e-12, equal_nan=True
+        )

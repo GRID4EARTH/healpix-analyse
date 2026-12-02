@@ -19,12 +19,12 @@ U0 = 10.0  # m/s, scale of the flow
 
 def _ring_angles(sht):
     """Colatitude and longitude of every pixel, RING order."""
-    theta = np.concatenate(
-        [np.full(int(n), t) for t, n in zip(sht._ring_theta, sht._ring_n)]
-    )
+    theta = np.concatenate([np.full(int(n), t) for t, n in zip(sht._ring_theta, sht._ring_n)])
     phi = np.concatenate(
-        [p0 + 2.0 * np.pi * np.arange(int(n)) / int(n)
-         for p0, n in zip(sht._ring_phi0, sht._ring_n)]
+        [
+            p0 + 2.0 * np.pi * np.arange(int(n)) / int(n)
+            for p0, n in zip(sht._ring_phi0, sht._ring_n)
+        ]
     )
     return theta, phi
 
@@ -61,8 +61,8 @@ def test_uv_to_curl_div_matches_laplacian_of_potentials(nest):
     sht = HEALPixSHT(level=5, lmax=10, dtype=torch.float64, device="cpu")
     theta, phi = _ring_angles(sht)
     u, v, chi, psi = _analytic_flow(theta, phi, R_EARTH)
-    div_ref = -3 * 4 * chi / R_EARTH**2   # ∇²χ, ℓ = 3
-    vor_ref = -2 * 3 * psi / R_EARTH**2   # ∇²ψ, ℓ = 2
+    div_ref = -3 * 4 * chi / R_EARTH**2  # ∇²χ, ℓ = 3
+    vor_ref = -2 * 3 * psi / R_EARTH**2  # ∇²ψ, ℓ = 2
 
     if nest:
         perm = sht._r2n()

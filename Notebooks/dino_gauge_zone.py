@@ -54,31 +54,48 @@ def parse():
     p.add_argument("--lat", type=float, default=48.85)
     p.add_argument("--level", type=int, default=20)
     p.add_argument("--zone-px", type=int, default=1024, help="side of the zone, px (power of 2)")
-    p.add_argument("--parent-level", type=int, default=15, help="image centres (cells of 32 px at 20)")
+    p.add_argument(
+        "--parent-level", type=int, default=15, help="image centres (cells of 32 px at 20)"
+    )
     p.add_argument("--tile-px", type=int, default=64)
     p.add_argument("--product", type=int, default=0)
     p.add_argument("--weights", default="/home/jovyan/dinov3_vitl16_pretrain_sat493m-eadcf0ff.pth")
     p.add_argument("--cache", default="/home/jovyan/s2_cache")
     p.add_argument("--k", type=int, default=8)
-    p.add_argument("--exact-zone", action="store_true",
-                   help="use the zone holding (lon, lat) even if the data cover it partly "
-                        "(default: the best-covered zone, nearest to (lon, lat))")
-    p.add_argument("--min-cell-coverage", type=float, default=0.95,
-                   help="cells whose tokens read less of the data are not classified")
+    p.add_argument(
+        "--exact-zone",
+        action="store_true",
+        help="use the zone holding (lon, lat) even if the data cover it partly "
+        "(default: the best-covered zone, nearest to (lon, lat))",
+    )
+    p.add_argument(
+        "--min-cell-coverage",
+        type=float,
+        default=0.95,
+        help="cells whose tokens read less of the data are not classified",
+    )
     p.add_argument("--rotations", type=int, default=1, choices=(1, 4))
     p.add_argument("--input-range", default="sat493m")
-    p.add_argument("--compare-tangent", action="store_true",
-                   help="also run the previous tangent mode (stride 1/2, centre pooling)")
+    p.add_argument(
+        "--compare-tangent",
+        action="store_true",
+        help="also run the previous tangent mode (stride 1/2, centre pooling)",
+    )
     p.add_argument("--out", default="dino_gauge_zone_out")
     p.add_argument("--fake", action="store_true")
     p.add_argument("--synthetic", action="store_true")
     p.add_argument("--device", default=None)
-    p.add_argument("--backend", default="auto", choices=("auto", "triton", "torch"),
-                   help="HealPixPatches backend; 'torch' when Triton cannot compile")
+    p.add_argument(
+        "--backend",
+        default="auto",
+        choices=("auto", "triton", "torch"),
+        help="HealPixPatches backend; 'torch' when Triton cannot compile",
+    )
     return p.parse_args()
 
 
 # --------------------------------------------------------------------------- data
+
 
 def synthetic(level, zone_level, lon0, lat0):
     """Fields, a wood, a town and a river, in metres east / north of the zone centre."""
@@ -86,7 +103,7 @@ def synthetic(level, zone_level, lon0, lat0):
     nb = D.cell_neighbours(zone_level, np.array([zone]))[:, 0]
     kk = level - zone_level
     blocks = np.r_[zone, nb[nb >= 0]]
-    ids = ((blocks[:, None] << (2 * kk)) + np.arange(4 ** kk)[None]).ravel()
+    ids = ((blocks[:, None] << (2 * kk)) + np.arange(4**kk)[None]).ravel()
     lon, lat = D.cell_centres_lonlat(level, ids)
     zl, za = D.cell_centres_lonlat(zone_level, np.array([zone]))
     xi, eta = D.lonlat_to_offsets(zl, za, lon[None], lat[None])
@@ -110,6 +127,7 @@ def synthetic(level, zone_level, lon0, lat0):
 
 # --------------------------------------------------------------------------- classes
 
+
 def classify(E, C, K, seed=0):
     from sklearn.cluster import KMeans, SpectralClustering
     from sklearn.decomposition import PCA
@@ -122,18 +140,25 @@ def classify(E, C, K, seed=0):
     out["cos-kmeans"] = KMeans(K, n_init=10, random_state=seed).fit_predict(En)
     try:
         import umap
+
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            U = umap.UMAP(n_components=10, n_neighbors=30, min_dist=0.0, metric="cosine",
-                          random_state=seed).fit_transform(E)
+            U = umap.UMAP(
+                n_components=10, n_neighbors=30, min_dist=0.0, metric="cosine", random_state=seed
+            ).fit_transform(E)
         out["umap-kmeans"] = KMeans(K, n_init=10, random_state=seed).fit_predict(U)
         from sklearn.cluster import HDBSCAN
+
         out["umap-hdbscan"] = HDBSCAN(min_cluster_size=max(15, len(E) // 100)).fit_predict(U)
     except ImportError:
         print("umap-learn missing: UMAP classes skipped")
     out["spectral"] = SpectralClustering(
-        K, affinity="nearest_neighbors", n_neighbors=15, assign_labels="cluster_qr",
-        random_state=seed).fit_predict(En)
+        K,
+        affinity="nearest_neighbors",
+        n_neighbors=15,
+        assign_labels="cluster_qr",
+        random_state=seed,
+    ).fit_predict(En)
     out["colour"] = KMeans(K, n_init=10, random_state=seed).fit_predict(C)
     return out, P3, pca.explained_variance_ratio_
 
@@ -142,7 +167,7 @@ def coherence(cells, labels, level):
     """Fraction of the 8 neighbours (present, classified) with the same label."""
     o = np.argsort(cells)
     sc, sl = cells[o], labels[o]
-    nb = D.cell_neighbours(level, sc)                                  # [8, N]
+    nb = D.cell_neighbours(level, sc)  # [8, N]
     pos = np.clip(np.searchsorted(sc, nb), 0, sc.size - 1)
     ok = (nb >= 0) & (sc[pos] == nb) & (sl[pos] >= 0) & (sl[None] >= 0)
     return float(((sl[pos] == sl[None]) & ok).sum() / max(ok.sum(), 1))
@@ -150,9 +175,11 @@ def coherence(cells, labels, level):
 
 # --------------------------------------------------------------------------- main
 
+
 def main():
     a = parse()
     import matplotlib
+
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     import torch
@@ -173,6 +200,7 @@ def main():
         date = "synthetic"
     else:
         from g4e_source import G4E_PRODUCTS, ProductSeries
+
         src = ProductSeries(G4E_PRODUCTS, level=L)
         ell = getattr(src, "ellipsoid", "sphere")
         D.set_ellipsoid(ell)
@@ -189,8 +217,10 @@ def main():
             zl_, za_ = D.cell_centres_lonlat(zone_level, zid)
             dist = np.hypot((zl_ - a.lon) * np.cos(np.radians(a.lat)), za_ - a.lat)
             zone = int(zid[np.lexsort((dist, -full))[0]])
-            print(f"zone {zone}: {100 * full.max():.0f} % covered, "
-                  f"{111 * dist[zid == zone][0]:.1f} km from ({a.lon}, {a.lat})")
+            print(
+                f"zone {zone}: {100 * full.max():.0f} % covered, "
+                f"{111 * dist[zid == zone][0]:.1f} km from ({a.lon}, {a.lat})"
+            )
         znb = D.cell_neighbours(zone_level, np.array([zone]))[:, 0]
         sel = np.isin(ids_all >> zk, np.r_[zone, znb[znb >= 0]])
         ids, rgb = ids_all[sel], rgb_all[sel]
@@ -210,8 +240,10 @@ def main():
     m = np.isin(ids >> kp, ring)
     ids, rgb = ids[m], rgb[m]
     in_zone = (ids >> zk) == zone
-    print(f"{date}: {ids.size:,} cells around the zone {zone} (level {zone_level}, "
-          f"{a.zone_px} px), ellipsoid {ell}, read in {time.time() - t0:.0f} s")
+    print(
+        f"{date}: {ids.size:,} cells around the zone {zone} (level {zone_level}, "
+        f"{a.zone_px} px), ellipsoid {ell}, read in {time.time() - t0:.0f} s"
+    )
 
     # ---- model
     if a.fake or not os.path.exists(a.weights):
@@ -225,29 +257,48 @@ def main():
             def forward_features(self, x):
                 tok = nn.functional.avg_pool2d(x, D.DINOV3_PATCH).flatten(2).transpose(1, 2)
                 return {"x_norm_clstoken": tok.mean(1), "x_norm_patchtokens": tok}
+
         model, label = MeanDino(), "FAKE backbone (mean colour), not DINOv3"
         print("#" * 70 + f"\n{label}\n" + "#" * 70)
     else:
-        model, label = D.load_dinov3_sat("dinov3_vitl16", weights=a.weights,
-                                         device=a.device), "DINOv3 ViT-L/16 SAT-493M"
+        model, label = (
+            D.load_dinov3_sat("dinov3_vitl16", weights=a.weights, device=a.device),
+            "DINOv3 ViT-L/16 SAT-493M",
+        )
 
     # ---- embeddings: one vector per cell of level - 4
     lo, hi, how = D.input_range_of(rgb[in_zone], a.input_range)
     t0 = time.time()
-    res = D.GetDINOV3SAT(rgb, ids, L, PL, model=model, tile_px=a.tile_px, ellipsoid=ell,
-                         rotations=a.rotations, input_range=(lo, hi), min_coverage=0.0,
-                         batch_size=64, device=a.device, backend=a.backend)
+    res = D.GetDINOV3SAT(
+        rgb,
+        ids,
+        L,
+        PL,
+        model=model,
+        tile_px=a.tile_px,
+        ellipsoid=ell,
+        rotations=a.rotations,
+        input_range=(lo, hi),
+        min_coverage=0.0,
+        batch_size=64,
+        device=a.device,
+        backend=a.backend,
+    )
     t_dino = time.time() - t0
     keep = (res.cell_id >> (2 * (TL - zone_level))) == zone
     n_zone = int(keep.sum())
     # the cells at the edge of the data read mostly filled pixels: their
     # vectors describe the filling, not the ground, and make classes of their own
     keep &= res.coverage >= a.min_cell_coverage
-    print(f"{n_zone - int(keep.sum())} cells of the zone below "
-          f"min_cell_coverage={a.min_cell_coverage} left out")
+    print(
+        f"{n_zone - int(keep.sum())} cells of the zone below "
+        f"min_cell_coverage={a.min_cell_coverage} left out"
+    )
     cells, E = res.cell_id[keep], res.embedding[keep]
-    print(f"{label}: {res.image_cell_id.size} images of {a.tile_px} px -> {cells.size} cells of "
-          f"level {TL} in the zone, vectors {E.shape[1]}-D, {t_dino:.0f} s")
+    print(
+        f"{label}: {res.image_cell_id.size} images of {a.tile_px} px -> {cells.size} cells of "
+        f"level {TL} in the zone, vectors {E.shape[1]}-D, {t_dino:.0f} s"
+    )
 
     # mean colour of every cell (the baseline)
     par = ids[in_zone] >> (2 * (L - TL))
@@ -261,11 +312,16 @@ def main():
     stats = {}
     for name, lab in labs.items():
         k_eff = int(lab.max()) + 1
-        stats[name] = dict(k=k_eff, coherence=coherence(cells, lab, TL),
-                           ari_colour=float(adjusted_rand_score(lab, labs["colour"])),
-                           unclassified=float((lab < 0).mean()))
-        print(f"{name:13s} K={k_eff:2d}  coherence {stats[name]['coherence']:.3f} "
-              f"(chance {1 / max(k_eff, 1):.3f})  ARI vs colour {stats[name]['ari_colour']:.3f}")
+        stats[name] = dict(
+            k=k_eff,
+            coherence=coherence(cells, lab, TL),
+            ari_colour=float(adjusted_rand_score(lab, labs["colour"])),
+            unclassified=float((lab < 0).mean()),
+        )
+        print(
+            f"{name:13s} K={k_eff:2d}  coherence {stats[name]['coherence']:.3f} "
+            f"(chance {1 / max(k_eff, 1):.3f})  ARI vs colour {stats[name]['ari_colour']:.3f}"
+        )
 
     # ---- north-up view of the zone
     gsd = D.healpix_gsd_m(L)
@@ -300,42 +356,61 @@ def main():
         k_eff = max(int(lab.max()) + 1, 1)
         img = raster(np.where(lab < 0, np.nan, lab).astype(float))
         ax.imshow(rgb_img, alpha=0.35, interpolation="nearest")
-        ax.imshow(img, cmap=categorical_cmap(k_eff), vmin=-0.5, vmax=k_eff - 0.5,
-                  interpolation="nearest", alpha=0.9)
+        ax.imshow(
+            img,
+            cmap=categorical_cmap(k_eff),
+            vmin=-0.5,
+            vmax=k_eff - 0.5,
+            interpolation="nearest",
+            alpha=0.9,
+        )
         ax.set_title(title, fontsize=10)
         ax.set_axis_off()
 
     km = a.zone_px * gsd / 1e3
-    head = (f"{label} — {date} — zone {a.zone_px} px (~{km:.1f} km) at {a.lon:.2f}E {a.lat:.2f}N — "
-            f"images {a.tile_px} px on cells of level {PL}, one vector per cell of level {TL} "
-            f"(~{gsd * 16:.0f} m)")
+    head = (
+        f"{label} — {date} — zone {a.zone_px} px (~{km:.1f} km) at {a.lon:.2f}E {a.lat:.2f}N — "
+        f"images {a.tile_px} px on cells of level {PL}, one vector per cell of level {TL} "
+        f"(~{gsd * 16:.0f} m)"
+    )
 
     fig, ax = plt.subplots(1, 2, figsize=(16, 8.5))
-    ax[0].imshow(rgb_img, interpolation="nearest"); ax[0].set_title("RGB, north up")
+    ax[0].imshow(rgb_img, interpolation="nearest")
+    ax[0].set_title("RGB, north up")
     ax[1].imshow(pca_img, interpolation="nearest")
-    ax[1].set_title("first 3 principal components of the DINO vectors as RGB "
-                    f"({100 * evr.sum():.0f} % of the variance)")
+    ax[1].set_title(
+        "first 3 principal components of the DINO vectors as RGB "
+        f"({100 * evr.sum():.0f} % of the variance)"
+    )
     for x in ax:
         x.set_axis_off()
     fig.suptitle(head, fontsize=10)
     fig.tight_layout()
     fig.savefig(os.path.join(out_dir, "1_rgb_pca.png"), dpi=110)
 
-    names = [n for n in ("pca3-kmeans", "cos-kmeans", "umap-kmeans", "umap-hdbscan",
-                         "spectral", "colour") if n in labs]
+    names = [
+        n
+        for n in ("pca3-kmeans", "cos-kmeans", "umap-kmeans", "umap-hdbscan", "spectral", "colour")
+        if n in labs
+    ]
     fig, axes = plt.subplots(2, 4, figsize=(28, 15))
     axes[0, 0].imshow(rgb_img, interpolation="nearest")
     axes[0, 0].set_title("RGB, north up", fontsize=11)
     axes[1, 0].imshow(pca_img, interpolation="nearest")
-    axes[1, 0].set_title(f"PCA of the DINO vectors as RGB ({100 * evr.sum():.0f} % of variance)",
-                         fontsize=11)
+    axes[1, 0].set_title(
+        f"PCA of the DINO vectors as RGB ({100 * evr.sum():.0f} % of variance)", fontsize=11
+    )
     for x in (axes[0, 0], axes[1, 0]):
         x.set_axis_off()
     for x, n in zip(np.r_[axes[0, 1:], axes[1, 1:]], names):
         s = stats[n]
         extra = f", {100 * s['unclassified']:.0f} % left out" if s["unclassified"] > 0 else ""
-        show_classes(x, labs[n], f"{n}  K={s['k']}{extra}\ncoherence {s['coherence']:.2f} "
-                     f"(chance {1 / max(s['k'], 1):.2f}), ARI vs colour {s['ari_colour']:.2f}")
+        show_classes(
+            x,
+            labs[n],
+            f"{n}  K={s['k']}{extra}\ncoherence {s['coherence']:.2f} "
+            f"(chance {1 / max(s['k'], 1):.2f}), ARI vs colour {s['ari_colour']:.2f}",
+        )
     fig.suptitle(head, fontsize=11)
     fig.tight_layout()
     fig.savefig(os.path.join(out_dir, "2_classes.png"), dpi=90)
@@ -344,12 +419,25 @@ def main():
     if a.compare_tangent:
         from sklearn.cluster import KMeans
         from sklearn.neighbors import NearestNeighbors
+
         t0 = time.time()
-        r_old = D.GetDINOV3SAT(rgb, ids, L, PL, model=model, projection="tangent", stride=0.5,
-                               tile_px=a.tile_px, pooling="centre", input_range=(lo, hi),
-                               min_coverage=0.0, batch_size=64, device=a.device)
+        r_old = D.GetDINOV3SAT(
+            rgb,
+            ids,
+            L,
+            PL,
+            model=model,
+            projection="tangent",
+            stride=0.5,
+            tile_px=a.tile_px,
+            pooling="centre",
+            input_range=(lo, hi),
+            min_coverage=0.0,
+            batch_size=64,
+            device=a.device,
+        )
         v_old = D._lonlat_to_vec(r_old.centre_lon, r_old.centre_lat)
-        sel_old = (D.cells_at_lonlat(zone_level, r_old.centre_lon, r_old.centre_lat) == zone)
+        sel_old = D.cells_at_lonlat(zone_level, r_old.centre_lon, r_old.centre_lat) == zone
         Eo = r_old.embedding[sel_old]
         Eon = Eo / np.linalg.norm(Eo, axis=1, keepdims=True)
         lab_old = KMeans(a.k, n_init=10, random_state=0).fit_predict(Eon)
@@ -357,16 +445,22 @@ def main():
         pv = D._lonlat_to_vec(olon, olat).reshape(-1, 3)
         img_old = lab_old[nn_.kneighbors(pv, return_distance=False)[:, 0]].reshape(olon.shape)
         img_old = np.where(inside, img_old, np.nan)
-        print(f"tangent, stride 1/2, centre pooling: {sel_old.sum()} images in the zone, "
-              f"{time.time() - t0:.0f} s")
+        print(
+            f"tangent, stride 1/2, centre pooling: {sel_old.sum()} images in the zone, "
+            f"{time.time() - t0:.0f} s"
+        )
         fig, ax = plt.subplots(1, 3, figsize=(24, 8.5))
-        ax[0].imshow(rgb_img, interpolation="nearest"); ax[0].set_title("RGB")
+        ax[0].imshow(rgb_img, interpolation="nearest")
+        ax[0].set_title("RGB")
         cm = categorical_cmap(a.k)
-        ax[1].imshow(rgb_img, alpha=0.35); ax[1].imshow(img_old, cmap=cm, vmin=-.5,
-                                                        vmax=a.k - .5, alpha=.9)
+        ax[1].imshow(rgb_img, alpha=0.35)
+        ax[1].imshow(img_old, cmap=cm, vmin=-0.5, vmax=a.k - 0.5, alpha=0.9)
         ax[1].set_title(f"before: tangent, stride 1/2, pooling 'centre' — cos-kmeans K={a.k}")
-        show_classes(ax[2], labs["cos-kmeans"],
-                     f"now: gauge, one vector per cell of level {TL} — cos-kmeans K={a.k}")
+        show_classes(
+            ax[2],
+            labs["cos-kmeans"],
+            f"now: gauge, one vector per cell of level {TL} — cos-kmeans K={a.k}",
+        )
         for x in ax:
             x.set_axis_off()
         fig.suptitle(head, fontsize=10)
@@ -374,9 +468,21 @@ def main():
         fig.savefig(os.path.join(out_dir, "3_before_after.png"), dpi=110)
 
     with open(os.path.join(out_dir, "stats.json"), "w") as f:
-        json.dump(dict(label=label, date=date, zone=zone, zone_level=zone_level,
-                       n_cells=int(cells.size), n_images=int(res.image_cell_id.size),
-                       seconds_dino=t_dino, pca_variance=evr.tolist(), classes=stats), f, indent=1)
+        json.dump(
+            dict(
+                label=label,
+                date=date,
+                zone=zone,
+                zone_level=zone_level,
+                n_cells=int(cells.size),
+                n_images=int(res.image_cell_id.size),
+                seconds_dino=t_dino,
+                pca_variance=evr.tolist(),
+                classes=stats,
+            ),
+            f,
+            indent=1,
+        )
     print("figures in", out_dir)
 
 

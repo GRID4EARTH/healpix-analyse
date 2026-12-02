@@ -39,9 +39,7 @@ EARTH = 6_371_007.1809
 
 def _patch(k: int) -> np.ndarray:
     centre = np.asarray(
-        nested.lonlat_to_healpix(
-            np.array([10.0]), np.array([45.0]), LEVEL, ellipsoid="WGS84"
-        ),
+        nested.lonlat_to_healpix(np.array([10.0]), np.array([45.0]), LEVEL, ellipsoid="WGS84"),
         dtype=np.uint64,
     )
     ring = np.asarray(nested.kth_neighbourhood(centre, LEVEL, k))[0]
@@ -68,9 +66,7 @@ def _mixed(k: int = 10):
     split = u > 0
     children = (base[split, None] * 4 + np.arange(4)).ravel()
     ids = np.concatenate((base[~split], children))
-    lev = np.concatenate(
-        (np.full((~split).sum(), LEVEL), np.full(children.size, LEVEL + 1))
-    )
+    lev = np.concatenate((np.full((~split).sum(), LEVEL), np.full(children.size, LEVEL + 1)))
     return lev, ids
 
 
@@ -130,7 +126,7 @@ def _reference_graph(levels, ids, blocked, corner_rule=True):
         x, y = nested.healpix_to_lonlat(ids[m], int(level), ellipsoid="WGS84")
         lon[m], lat[m] = np.asarray(x), np.asarray(y)
     touching = [set() for _ in range(n)]
-    for (a, b) in pairs:
+    for a, b in pairs:
         if not blocked[a] and not blocked[b]:
             touching[a].add(b)
             touching[b].add(a)
@@ -163,9 +159,7 @@ def _reference_distance(adjacency, source):
     return best
 
 
-def _reference_operator(
-    levels, ids, normalization, blocked=None, area=True, wet=None
-):
+def _reference_operator(levels, ids, normalization, blocked=None, area=True, wet=None):
     n = ids.size
     blocked = np.zeros(n, bool) if blocked is None else blocked
     radius = 4.0 * SIGMA
@@ -271,9 +265,7 @@ def _three_levels(k: int = 5):
 @pytest.mark.parametrize("normalization", ["present", "source"])
 @pytest.mark.parametrize("with_wall", [False, True])
 @pytest.mark.parametrize("with_holes", [False, True])
-def test_one_level_equals_the_one_level_operator(
-    normalization, with_wall, with_holes
-):
+def test_one_level_equals_the_one_level_operator(normalization, with_wall, with_holes):
     levels, ids = _uniform(12)
     if with_holes:  # about 8 % of the cells are outside the domain
         keep = np.random.default_rng(1).random(ids.size) > 0.08
@@ -290,9 +282,7 @@ def test_one_level_equals_the_one_level_operator(
     operator = _operator(
         levels, ids, normalization=normalization, correction="lattice", blocked=wall
     )
-    np.testing.assert_allclose(
-        _dense(operator), _dense(reference), rtol=1e-12, atol=1e-15
-    )
+    np.testing.assert_allclose(_dense(operator), _dense(reference), rtol=1e-12, atol=1e-15)
     assert np.array_equal(_dense(operator) != 0, _dense(reference) != 0)
 
 
@@ -301,7 +291,7 @@ def test_mixed_levels_against_brute_force(normalization):
     levels, ids = _mixed()
     u, v = _plane(levels, ids)
     # land by absence: a bay and a block of blocked leaves
-    keep = ~((np.hypot(u + 3.0, v - 2.0) <= 1.6))
+    keep = ~(np.hypot(u + 3.0, v - 2.0) <= 1.6)
     levels, ids = levels[keep], ids[keep]
     u, v = u[keep], v[keep]
     blocked = (np.abs(u - 2.0) <= 0.6) & (np.abs(v + 1.0) <= 3.0)
@@ -441,9 +431,7 @@ def test_a_target_weight_grows_with_its_area():
     # the same distance (source normalisation, equal Gaussian factor)
     levels, ids = _mixed(12)
     with_area = _dense(_operator(levels, ids, normalization="source"))
-    without = _dense(
-        _operator(levels, ids, normalization="source", area_weights=False)
-    )
+    without = _dense(_operator(levels, ids, normalization="source", area_weights=False))
     assert not np.allclose(with_area, without)
 
 
@@ -480,7 +468,9 @@ def test_unbalanced_set_is_refused():
     base = _patch(3)
     centre = base[0]
     # one level-8 leaf next to a level-10 leaf: two levels apart
-    neighbour = int(np.asarray(nested.neighbours(np.array([centre]), LEVEL, connectivity="all"))[0, 3])
+    neighbour = int(
+        np.asarray(nested.neighbours(np.array([centre]), LEVEL, connectivity="all"))[0, 3]
+    )
     fine = neighbour * 16
     levels = np.array([LEVEL, LEVEL + 2])
     with pytest.raises(ValueError, match="2:1") as info:
@@ -525,10 +515,7 @@ def test_scipy_and_builtin_paths_give_the_same_operator(correction, with_contact
         drop = (np.abs(v[first] - 4.0) < 0.5) & (np.abs(v[second] - 4.0) < 0.5)
         kw["water_contacts"] = (first[~drop], second[~drop])
     a = _operator(levels, ids, blocked=blocked, correction=correction, **kw)
-    b = _operator(
-        levels, ids, blocked=blocked, correction=correction,
-        shortest_path="scipy", **kw
-    )
+    b = _operator(levels, ids, blocked=blocked, correction=correction, shortest_path="scipy", **kw)
     np.testing.assert_allclose(_dense(a), _dense(b), rtol=1e-12, atol=1e-15)
     assert np.array_equal(_dense(a) != 0, _dense(b) != 0)
 
@@ -545,9 +532,7 @@ def test_shortest_path_validation():
 def _corner_pair():
     """A level-8 leaf and a neighbour that touches it at a corner only."""
     centre = 44131
-    around = np.asarray(
-        nested.neighbours(np.array([centre]), LEVEL, connectivity="all")
-    )[0]
+    around = np.asarray(nested.neighbours(np.array([centre]), LEVEL, connectivity="all"))[0]
     around = around[around >= 0].astype(np.int64)
     levels = np.full(around.size + 1, LEVEL)
     ids = np.concatenate(([centre], around))
@@ -574,9 +559,7 @@ def test_corner_contact_needs_a_common_leaf_in_both_modes(correction):
     assert dense[0, 1] > 0.0 and dense[1, 0] > 0.0
     # the same common leaf blocked: closed again
     blocked = np.array([False, False, True])
-    dense = _dense(
-        _operator(np.full(3, LEVEL), ids, correction=correction, blocked=blocked)
-    )
+    dense = _dense(_operator(np.full(3, LEVEL), ids, correction=correction, blocked=blocked))
     assert dense[0, 1] == 0.0 and dense[1, 0] == 0.0
 
 
@@ -748,9 +731,7 @@ def test_diagonal_hole_is_no_barrier_in_lattice_mode():
     no_block = np.zeros(ids2.size, bool)
     out = {}
     for mode in ("none", "lattice"):
-        rows, cols, dist = _water_pairs(
-            levels2, ids2, 6.0 * CELL, mode, no_block, None, "WGS84"
-        )
+        rows, cols, dist = _water_pairs(levels2, ids2, 6.0 * CELL, mode, no_block, None, "WGS84")
         hit = (rows == ia) & (cols == ib)
         assert hit.sum() == 1
         out[mode] = float(dist[hit][0])
@@ -803,6 +784,4 @@ def test_long_wall_of_absent_leaves_drops_the_pair_across():
     # sources far from the wall, or beyond its end, have only short detours
     safe = (np.abs(u) >= 9.0) | (np.abs(v) >= 18.0)
     assert safe.sum() > 50
-    np.testing.assert_allclose(
-        got[:, safe], want[:, safe], rtol=1e-9, atol=1e-13
-    )
+    np.testing.assert_allclose(got[:, safe], want[:, safe], rtol=1e-9, atol=1e-13)

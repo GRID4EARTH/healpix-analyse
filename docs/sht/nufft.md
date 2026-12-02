@@ -127,9 +127,7 @@ data = np.cos(2 * np.pi * lon / 0.25) + 0.5 * rng.standard_normal(lon.size)
 weights = windowing_weights_polygon(lon, lat, vertices, length=0.2)
 
 # Find exact extent of input cells
-cell_vertices_lon, cell_vertices_lat = hgn.vertices(
-    cell_ids, level, ellipsoid="WGS84"
-)
+cell_vertices_lon, cell_vertices_lat = hgn.vertices(cell_ids, level, ellipsoid="WGS84")
 periods = period_vertices(cell_vertices_lon, cell_vertices_lat)
 
 # About as many modes as cells across the domain in each direction

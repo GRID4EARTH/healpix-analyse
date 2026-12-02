@@ -51,7 +51,7 @@ from __future__ import annotations
 
 import math
 import os
-from typing import NamedTuple, Optional
+from typing import NamedTuple
 
 import numpy as np
 import torch
@@ -88,7 +88,8 @@ def check_backend(backend: str) -> str:
 # Contiguous NESTED blocks
 # ===========================================================================
 
-def nested_blocks(cell_ids: Optional[np.ndarray]) -> bool:
+
+def nested_blocks(cell_ids: np.ndarray | None) -> bool:
     """True when every group of 4 consecutive cells holds the 4 children of one
     parent, in order, and the parents increase.
 
@@ -111,12 +112,13 @@ def nested_blocks(cell_ids: Optional[np.ndarray]) -> bool:
 # ELL storage
 # ===========================================================================
 
+
 class Ell(NamedTuple):
     """One sparse operator in ELL form (see the module docstring)."""
 
-    idx: torch.Tensor        # int32 [N_out, R]; padding = n_cols
-    w: torch.Tensor          # [N_out, R]; padding = 0
-    n_cols: int              # N_in
+    idx: torch.Tensor  # int32 [N_out, R]; padding = n_cols
+    w: torch.Tensor  # [N_out, R]; padding = 0
+    n_cols: int  # N_in
 
 
 def build_ell(rows, cols, vals, n_rows: int, n_cols: int):
@@ -149,13 +151,17 @@ def ell_to_coo(idx: torch.Tensor, w: torch.Tensor, n_cols: int) -> torch.Tensor:
     valid = idx < n_cols
     rows = torch.arange(n, device=idx.device)[:, None].expand(n, R)[valid]
     return torch.sparse_coo_tensor(
-        torch.stack([rows, idx[valid].long()]), w[valid], size=(n, n_cols),
-        device=idx.device, dtype=w.dtype,
+        torch.stack([rows, idx[valid].long()]),
+        w[valid],
+        size=(n, n_cols),
+        device=idx.device,
+        dtype=w.dtype,
     ).coalesce()
 
 
-def ell_to_csr(idx: torch.Tensor, w: torch.Tensor, n_cols: int,
-               transpose: bool = False) -> torch.Tensor:
+def ell_to_csr(
+    idx: torch.Tensor, w: torch.Tensor, n_cols: int, transpose: bool = False
+) -> torch.Tensor:
     """The CSR tensor of an ELL operator (or of its transpose), with int32
     indices when they fit; built directly, without a COO tensor.
 
@@ -176,15 +182,18 @@ def ell_to_csr(idx: torch.Tensor, w: torch.Tensor, n_cols: int,
     crow[1:] = torch.cumsum(counts, 0)
     itype = torch.int32 if max(n, n_cols, cols.numel()) < 2**31 else torch.int64
     import warnings
+
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", message=".*Sparse CSR tensor support")
-        return torch.sparse_csr_tensor(crow.to(itype), cols.to(itype), vals.contiguous(),
-                                       size=(n, n_cols))
+        return torch.sparse_csr_tensor(
+            crow.to(itype), cols.to(itype), vals.contiguous(), size=(n, n_cols)
+        )
 
 
 # ===========================================================================
 # PyTorch backend: embedding_bag on a transposed copy
 # ===========================================================================
+
 
 def _ell_torch(x, idx, w, div, out_dtype):
     """``x [B, N_in] -> [B, N_out]``, accumulation in ``promote(x, w, float32)``.
@@ -207,6 +216,7 @@ def _ell_torch(x, idx, w, div, out_dtype):
 # Triton backend
 # ===========================================================================
 
+
 def _size_class(n):
     return int(math.log2(max(int(n), 1))) // 2
 
@@ -215,7 +225,7 @@ _INTERPRET = os.environ.get("TRITON_INTERPRET") == "1"
 
 if _HAS_TRITON:
 
-    if _INTERPRET:   # the CPU interpreter: one config per kernel
+    if _INTERPRET:  # the CPU interpreter: one config per kernel
         _ELL_CONFIGS = [triton.Config({"BLOCK_I": 32, "BLOCK_B": 2}, num_warps=4)]
         _EW_CONFIGS = [triton.Config({"BLOCK": 128}, num_warps=4)]
     else:
@@ -231,19 +241,33 @@ if _HAS_TRITON:
 
     @triton.jit
     def _finite(v):
-        w = v.to(tl.float32)         # exact for 16-bit values
-        return (w - w) == 0          # False for NaN and +-inf
+        w = v.to(tl.float32)  # exact for 16-bit values
+        return (w - w) == 0  # False for NaN and +-inf
 
     # ---- ELL gather-reduce ------------------------------------------------
 
     @triton.autotune(configs=_ELL_CONFIGS, key=["R_PAD", "B_CLASS", "SIZE", "HAS_EPI"])
     @triton.jit
-    def _ell_kernel(x_ptr, idx_ptr, w_ptr, div_ptr, out_ptr,
-                    epi_x_ptr, epi_s_ptr,
-                    B, N_in, N_out, R, B_CLASS, SIZE,
-                    R_PAD: tl.constexpr,
-                    HAS_DIV: tl.constexpr, HAS_EPI: tl.constexpr,
-                    BLOCK_I: tl.constexpr, BLOCK_B: tl.constexpr):
+    def _ell_kernel(
+        x_ptr,
+        idx_ptr,
+        w_ptr,
+        div_ptr,
+        out_ptr,
+        epi_x_ptr,
+        epi_s_ptr,
+        B,
+        N_in,
+        N_out,
+        R,
+        B_CLASS,
+        SIZE,
+        R_PAD: tl.constexpr,
+        HAS_DIV: tl.constexpr,
+        HAS_EPI: tl.constexpr,
+        BLOCK_I: tl.constexpr,
+        BLOCK_B: tl.constexpr,
+    ):
         """out[b, i] = (sum_r w[i, r] * x[b, idx[i, r]]) / div[i] + epi[b, i].
 
         One program: BLOCK_I rows of the operator for BLOCK_B rows of x.  The
@@ -264,7 +288,7 @@ if _HAS_TRITON:
         r = tl.arange(0, R_PAD)
         e_ok = i_ok[:, None] & (r < R)[None, :]
         eoff = i.to(tl.int64)[:, None] * R + r[None, :]
-        col = tl.load(idx_ptr + eoff, mask=e_ok, other=N_in)            # [BI, RP]
+        col = tl.load(idx_ptr + eoff, mask=e_ok, other=N_in)  # [BI, RP]
         wt = tl.load(w_ptr + eoff, mask=e_ok, other=0.0).to(tl.float32)
         ok = col < N_in
         col64 = col.to(tl.int64)
@@ -276,7 +300,7 @@ if _HAS_TRITON:
             m2 = ok & b_ok
             off = b.to(tl.int64) * N_in + col64
             xv = tl.load(x_ptr + off, mask=m2, other=0.0).to(tl.float32)
-            acc = tl.sum(xv * wt, axis=1)                                 # [BI]
+            acc = tl.sum(xv * wt, axis=1)  # [BI]
             if HAS_DIV:
                 acc = tl.math.div_rn(acc, d)
             yoff = b.to(tl.int64) * N_out + i
@@ -293,10 +317,9 @@ if _HAS_TRITON:
     def _quad(ptr, p, ok):
         """The 4 values ptr[4p + k], k = 0..3, from one coalesced [BLOCK, 4] load."""
         k = tl.arange(0, 4)
-        v = tl.load(ptr + p.to(tl.int64)[:, None] * 4 + k[None, :],
-                    mask=ok[:, None], other=0.0)
+        v = tl.load(ptr + p.to(tl.int64)[:, None] * 4 + k[None, :], mask=ok[:, None], other=0.0)
         v = tl.reshape(v, (v.shape[0], 2, 2))
-        v02, v13 = tl.split(v)                   # [BLOCK, 2]: (v0, v2), (v1, v3)
+        v02, v13 = tl.split(v)  # [BLOCK, 2]: (v0, v2), (v1, v3)
         v0, v2 = tl.split(v02)
         v1, v3 = tl.split(v13)
         return v0, v1, v2, v3
@@ -334,8 +357,11 @@ if _HAS_TRITON:
         a = tl.load(arg_ptr + p, mask=ok, other=0).to(tl.int32)
         k = tl.arange(0, 4)
         v = tl.where(k[None, :] == a[:, None], g[:, None], 0.0)
-        tl.store(gx_ptr + p.to(tl.int64)[:, None] * 4 + k[None, :],
-                 v.to(gx_ptr.dtype.element_ty), mask=ok[:, None])
+        tl.store(
+            gx_ptr + p.to(tl.int64)[:, None] * 4 + k[None, :],
+            v.to(gx_ptr.dtype.element_ty),
+            mask=ok[:, None],
+        )
 
     # ---- mean over blocks of 4 (contiguous NESTED mean) --------------------
 
@@ -366,15 +392,19 @@ if _HAS_TRITON:
         g = tl.load(g_ptr + p, mask=ok, other=0.0).to(tl.float32) * 0.25
         g = g.to(gx_ptr.dtype.element_ty)
         k = tl.arange(0, 4)
-        tl.store(gx_ptr + p.to(tl.int64)[:, None] * 4 + k[None, :],
-                 g[:, None] + tl.zeros((BLOCK, 4), dtype=g.dtype), mask=ok[:, None])
+        tl.store(
+            gx_ptr + p.to(tl.int64)[:, None] * 4 + k[None, :],
+            g[:, None] + tl.zeros((BLOCK, 4), dtype=g.dtype),
+            mask=ok[:, None],
+        )
 
     # ---- copy each parent to its 4 children (contiguous NESTED Up) --------
 
     @triton.autotune(configs=_EW_CONFIGS, key=["SIZE"])
     @triton.jit
-    def _expand4_fwd_kernel(x_ptr, v_ptr, d_ptr, y_ptr, M, NC, eps, SIZE,
-                            HAS_D: tl.constexpr, BLOCK: tl.constexpr):
+    def _expand4_fwd_kernel(
+        x_ptr, v_ptr, d_ptr, y_ptr, M, NC, eps, SIZE, HAS_D: tl.constexpr, BLOCK: tl.constexpr
+    ):
         """y[4p + k] = (x[p] * v[c]) / max(d[c], eps), c = p mod NC (fp32)."""
         p = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)
         ok = p < M
@@ -387,13 +417,17 @@ if _HAS_TRITON:
             y = tl.math.div_rn(y, tl.maximum(d, eps))
         y = y.to(y_ptr.dtype.element_ty)
         k = tl.arange(0, 4)
-        tl.store(y_ptr + p.to(tl.int64)[:, None] * 4 + k[None, :],
-                 y[:, None] + tl.zeros((BLOCK, 4), dtype=y.dtype), mask=ok[:, None])
+        tl.store(
+            y_ptr + p.to(tl.int64)[:, None] * 4 + k[None, :],
+            y[:, None] + tl.zeros((BLOCK, 4), dtype=y.dtype),
+            mask=ok[:, None],
+        )
 
     @triton.autotune(configs=_EW_CONFIGS, key=["SIZE"])
     @triton.jit
-    def _expand4_bwd_kernel(g_ptr, v_ptr, d_ptr, gx_ptr, M, NC, eps, SIZE,
-                            HAS_D: tl.constexpr, BLOCK: tl.constexpr):
+    def _expand4_bwd_kernel(
+        g_ptr, v_ptr, d_ptr, gx_ptr, M, NC, eps, SIZE, HAS_D: tl.constexpr, BLOCK: tl.constexpr
+    ):
         """gx[p] = (sum_k g[4p + k]) * v[c] / max(d[c], eps) (fp32)."""
         p = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)
         ok = p < M
@@ -410,8 +444,18 @@ if _HAS_TRITON:
 
     @triton.autotune(configs=_EW_CONFIGS, key=["SIZE", "HAS_W"])
     @triton.jit
-    def _row_stats_kernel(x_ptr, w_ptr, sum_ptr, cnt_ptr, N, CHUNK, N_CHUNK, SIZE,
-                          HAS_W: tl.constexpr, BLOCK: tl.constexpr):
+    def _row_stats_kernel(
+        x_ptr,
+        w_ptr,
+        sum_ptr,
+        cnt_ptr,
+        N,
+        CHUNK,
+        N_CHUNK,
+        SIZE,
+        HAS_W: tl.constexpr,
+        BLOCK: tl.constexpr,
+    ):
         """Partial sums, in float64, of w * x and of w over the finite x of one
         chunk of one row (w = 1 without HAS_W).  Written per (row, chunk): the
         caller adds the chunks in a fixed order (deterministic, no atomics)."""
@@ -466,12 +510,24 @@ def _ell_triton(x, idx, w, div, out_dtype, epi=None):
     def grid(meta):
         return (triton.cdiv(n_out, meta["BLOCK_I"]), triton.cdiv(B, meta["BLOCK_B"]))
 
-    _ell_kernel[grid](x, idx, w, div if div is not None else dummy, y,
-                      ez, es,
-                      B, n_in, n_out, R, _size_class(B), _size_class(n_out),
-                      R_PAD=max(2, 1 << (R - 1).bit_length()),
-                      HAS_DIV=div is not None,
-                      HAS_EPI=epi is not None)
+    _ell_kernel[grid](
+        x,
+        idx,
+        w,
+        div if div is not None else dummy,
+        y,
+        ez,
+        es,
+        B,
+        n_in,
+        n_out,
+        R,
+        _size_class(B),
+        _size_class(n_out),
+        R_PAD=max(2, 1 << (R - 1).bit_length()),
+        HAS_DIV=div is not None,
+        HAS_EPI=epi is not None,
+    )
     return y
 
 
@@ -487,14 +543,16 @@ def _row_stats(x, w=None):
     chunk = triton.cdiv(N, n_chunk)
     s = torch.empty((B, n_chunk), dtype=torch.float64, device=x.device)
     c = torch.empty_like(s)
-    _row_stats_kernel[(B, n_chunk)](x, w if w is not None else x, s, c, N, chunk, n_chunk,
-                                    _size_class(N), HAS_W=w is not None)
+    _row_stats_kernel[(B, n_chunk)](
+        x, w if w is not None else x, s, c, N, chunk, n_chunk, _size_class(N), HAS_W=w is not None
+    )
     return s.sum(1), c.sum(1)
 
 
 # ===========================================================================
 # Autograd function and dispatch
 # ===========================================================================
+
 
 def use_triton(x: torch.Tensor, backend: str) -> bool:
     """Whether :func:`ell_matmul` runs the Triton kernel for ``x``."""
@@ -532,8 +590,7 @@ class EllMatmul(torch.autograd.Function):
     @staticmethod
     def backward(ctx, g):  # noqa: D102
         triton_ok = ctx.triton_ok and g.dtype in _TRITON_DTYPES
-        gx = EllMatmul.apply(g, ctx.bwd, ctx.fwd, ctx.bdiv, ctx.div,
-                             ctx.in_dtype, triton_ok)
+        gx = EllMatmul.apply(g, ctx.bwd, ctx.fwd, ctx.bdiv, ctx.div, ctx.in_dtype, triton_ok)
         return gx, None, None, None, None, None, None
 
 
@@ -560,9 +617,9 @@ def ell_matmul(x, fwd: Ell, bwd: Ell, *, div=None, out_dtype=None, backend="auto
 # Fused CUDA paths of the other modes (Triton), with a PyTorch reference
 # ===========================================================================
 
+
 def _fused_ok(x, backend):
-    return (backend in ("auto", "triton") and _HAS_TRITON and x.is_cuda
-            and x.dtype in _TRITON_DTYPES)
+    return backend in ("auto", "triton") and _HAS_TRITON and x.is_cuda and x.dtype in _TRITON_DTYPES
 
 
 class _Max4(torch.autograd.Function):
@@ -589,7 +646,7 @@ class _Max4(torch.autograd.Function):
     @staticmethod
     def backward(ctx, g):  # noqa: D102
         (arg,) = ctx.saved_tensors
-        if torch.is_grad_enabled():            # double backward: differentiable form
+        if torch.is_grad_enabled():  # double backward: differentiable form
             onehot = F.one_hot(arg.long(), 4).to(g.dtype)
             return (g.unsqueeze(-1) * onehot).reshape(g.shape[0], ctx.n)
         g = g.contiguous()
@@ -654,9 +711,10 @@ class _Mean4(torch.autograd.Function):
 
     @staticmethod
     def backward(ctx, g):  # noqa: D102
-        if torch.is_grad_enabled():            # double backward: differentiable form
-            return (g.unsqueeze(-1) / 4).expand(g.shape[0], g.shape[1], 4).reshape(
-                g.shape[0], ctx.n)
+        if torch.is_grad_enabled():  # double backward: differentiable form
+            return (
+                (g.unsqueeze(-1) / 4).expand(g.shape[0], g.shape[1], 4).reshape(g.shape[0], ctx.n)
+            )
         g = g.contiguous()
         gx = torch.empty((g.shape[0], ctx.n), dtype=g.dtype, device=g.device)
         m = g.numel()
@@ -690,8 +748,9 @@ class _Expand4(torch.autograd.Function):
         y = torch.empty((B, 4 * nc), dtype=out_dtype, device=x.device)
         m = B * nc
         if m:
-            _expand4_fwd_kernel[_ew_grid(m)](x, v, d if d is not None else v, y, m, nc,
-                                             eps, _size_class(m), HAS_D=d is not None)
+            _expand4_fwd_kernel[_ew_grid(m)](
+                x, v, d if d is not None else v, y, m, nc, eps, _size_class(m), HAS_D=d is not None
+            )
         ctx.save_for_backward(v, d if d is not None else v)
         ctx.has_d, ctx.eps, ctx.in_dtype, ctx.shape = d is not None, eps, x.dtype, (B, nc)
         return y
@@ -700,7 +759,7 @@ class _Expand4(torch.autograd.Function):
     def backward(ctx, g):  # noqa: D102
         v, d = ctx.saved_tensors
         B, nc = ctx.shape
-        if torch.is_grad_enabled():            # double backward: differentiable form
+        if torch.is_grad_enabled():  # double backward: differentiable form
             s = g.reshape(B, nc, 4).sum(-1, dtype=torch.float32) * v.float()
             if ctx.has_d:
                 s = s / d.float().clamp_min(ctx.eps)
@@ -709,8 +768,9 @@ class _Expand4(torch.autograd.Function):
         gx = torch.empty((B, nc), dtype=ctx.in_dtype, device=g.device)
         m = B * nc
         if m:
-            _expand4_bwd_kernel[_ew_grid(m)](g, v, d, gx, m, nc, ctx.eps, _size_class(m),
-                                             HAS_D=ctx.has_d)
+            _expand4_bwd_kernel[_ew_grid(m)](
+                g, v, d, gx, m, nc, ctx.eps, _size_class(m), HAS_D=ctx.has_d
+            )
         return gx, None, None, None, None
 
 
@@ -723,9 +783,13 @@ def expand4(x, v, d, eps, out_dtype, backend="auto"):
     fused Triton kernel on CUDA (forward and backward), PyTorch elsewhere.
     """
     if _fused_ok(x, backend) and v.dtype == torch.float32:
-        return _Expand4.apply(x.contiguous(), v.contiguous(),
-                              None if d is None else d.to(torch.float32).contiguous(),
-                              float(eps), out_dtype)
+        return _Expand4.apply(
+            x.contiguous(),
+            v.contiguous(),
+            None if d is None else d.to(torch.float32).contiguous(),
+            float(eps),
+            out_dtype,
+        )
     t = x.to(v.dtype) if x.dtype != v.dtype else x
     y = t * v
     if d is not None:
@@ -757,8 +821,9 @@ class _ConservativeEll(torch.autograd.Function):
         out = torch.empty((y.shape[0], y.shape[1]), dtype=out_dtype, device=y.device)
         m = y.numel()
         if m:
-            _add_rows_kernel[_ew_grid(m)](y, delta.to(torch.float32), out, y.shape[1], m,
-                                          _size_class(m))
+            _add_rows_kernel[_ew_grid(m)](
+                y, delta.to(torch.float32), out, y.shape[1], m, _size_class(m)
+            )
         ctx.save_for_backward(x, y, cov, nx, wy, ok)
         ctx.fwd, ctx.bwd, ctx.in_dtype = fwd, bwd, x.dtype
         return out
@@ -766,7 +831,7 @@ class _ConservativeEll(torch.autograd.Function):
     @staticmethod
     def backward(ctx, g):  # noqa: D102
         x, y, cov, nx, wy, ok = ctx.saved_tensors
-        if torch.is_grad_enabled():            # double backward: the reference
+        if torch.is_grad_enabled():  # double backward: the reference
             with torch.enable_grad():
                 xr = x.detach().requires_grad_(True)
                 out = _conservative_reference(xr, ctx.fwd, ctx.bwd, cov, torch.float32)
@@ -780,8 +845,7 @@ class _ConservativeEll(torch.autograd.Function):
         # the correction of g lives on the (4x smaller) output grid: one
         # elementwise pass there, then a plain ELL gather with the x term
         # fused as epilogue
-        c = torch.where(torch.isfinite(y), cov.to(torch.float32),
-                        torch.zeros((), device=y.device))
+        c = torch.where(torch.isfinite(y), cov.to(torch.float32), torch.zeros((), device=y.device))
         g2 = g.float() - s_y[:, None] * c
         gx = _ell_triton(g2, ctx.bwd.idx, ctx.bwd.w, None, ctx.in_dtype, epi=(x, s_x))
         return gx, None, None, None, None

@@ -44,14 +44,16 @@ decomp = HealPixDecomp(level=level, ellipsoid="sphere", Jmax=3)
 # One fixed 5x5 Gaussian-shaped kernel per pyramid band, sharing decomp's
 # exact geometry, gauge convention and cell-id domain.
 kernel_pyramid = HealPixKernelPyramid.from_kernel(
-    decomp, kernel_gaussian(sigma_pix=1.2), compact_kernel_sz=5,
+    decomp,
+    kernel_gaussian(sigma_pix=1.2),
+    compact_kernel_sz=5,
 )
 
 pconv = HealPixPyramidConv(decomp, kernel_pyramid, mode="normalized")
 
-npix = 12 * 4 ** level
+npix = 12 * 4**level
 x = np.random.randn(npix)
-x[np.random.rand(npix) > 0.9] = np.nan   # missing data / land mask / etc.
+x[np.random.rand(npix) > 0.9] = np.nan  # missing data / land mask / etc.
 
 y, support = pconv(x, return_support=True)
 ```
@@ -94,45 +96,73 @@ don't need to be hunted down inside §3's actual construction code.
 
 ```python
 # healpix_analyse.decomp (extended)
-pyramid = decomp.compute_weighted(data, weights=None)      # -> HealPixWeightedPyramid
-data    = decomp.invert(pyramid_or_weighted_pyramid,
-                         restore_mask=True, eps=1e-8)       # dispatches on type
+pyramid = decomp.compute_weighted(data, weights=None)  # -> HealPixWeightedPyramid
+data = decomp.invert(pyramid_or_weighted_pyramid, restore_mask=True, eps=1e-8)  # dispatches on type
 
 # healpix_analyse.kernel_pyramid
 from healpix_analyse.kernel_pyramid import (
     HealPixKernelPyramid,
-    kernel_gaussian, kernel_exponential, kernel_lorentzian, kernel_beta,
+    kernel_gaussian,
+    kernel_exponential,
+    kernel_lorentzian,
+    kernel_beta,
     kernel_anisotropic_gaussian,
 )
 
 kp = HealPixKernelPyramid.from_kernel(
-    decomp, kernel, compact_kernel_sz=5, gauge_type="phi", n_gauges=1,
-    singularity_lonlat=None, ref_direction=None, bands=None,
-    channels=1, ellipsoid="sphere", dtype=None, device=None,
+    decomp,
+    kernel,
+    compact_kernel_sz=5,
+    gauge_type="phi",
+    n_gauges=1,
+    singularity_lonlat=None,
+    ref_direction=None,
+    bands=None,
+    channels=1,
+    ellipsoid="sphere",
+    dtype=None,
+    device=None,
 )
 kp = HealPixKernelPyramid.calibrate(
-    decomp, reference_fn, compact_kernel_sz=5, gauge_type="phi",
-    n_probes=128, n_excitations=4, seed=0, ridge=1e-6,
-    channels=1, ellipsoid="sphere",
+    decomp,
+    reference_fn,
+    compact_kernel_sz=5,
+    gauge_type="phi",
+    n_probes=128,
+    n_excitations=4,
+    seed=0,
+    ridge=1e-6,
+    channels=1,
+    ellipsoid="sphere",
 )
-conv_bands = kp.apply(bands)   # apply each band's kernel; no synthesis
+conv_bands = kp.apply(bands)  # apply each band's kernel; no synthesis
 
 # healpix_analyse.pyramid_conv
 from healpix_analyse.pyramid_conv import HealPixPyramidConv
 
 pconv = HealPixPyramidConv(decomp, kp, mode="normalized")  # or mode="signed"
 y = pconv(x, weights=None, return_support=False, restore_mask=True, eps=1e-8)
-y, support = pconv(x, return_support=True)                  # normalized mode only
+y, support = pconv(x, return_support=True)  # normalized mode only
 conv_pyramid = pconv.apply_pyramid(pyramid_or_weighted_pyramid)
 
 # healpix_analyse.validation
 from healpix_analyse.validation import (
-    direct_spherical_convolution, direct_reference_operator_factory,
+    direct_spherical_convolution,
+    direct_reference_operator_factory,
     smooth_test_field,
 )
+
 y_ref = direct_spherical_convolution(
-    x, cell_ids, level, kernel_iso, weights=None, kernel_sz=5,
-    ellipsoid="sphere", eps=1e-8, restore_mask=True, normalize=True,
+    x,
+    cell_ids,
+    level,
+    kernel_iso,
+    weights=None,
+    kernel_sz=5,
+    ellipsoid="sphere",
+    eps=1e-8,
+    restore_mask=True,
+    normalize=True,
 )
 ```
 
