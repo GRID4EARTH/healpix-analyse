@@ -194,7 +194,12 @@ from healpix_analyse.components import (
     remove_small_components,
 )
 
-from healpix_analyse.multiorder_filter import multiorder_filter_operator
+from healpix_analyse.multiorder_filter import (
+    MultiorderDistances,
+    multiorder_filter_operator,
+    multiorder_filter_operator_from_distances,
+    multiorder_water_distances,
+)
 from healpix_analyse.radial_filter import (
     FilterOperator,
     apply_filter_operator,
@@ -373,6 +378,9 @@ __all__ = [
     "transpose_filter_operator",
     "gaussian_filter_operator",
     "multiorder_filter_operator",
+    "multiorder_water_distances",
+    "multiorder_filter_operator_from_distances",
+    "MultiorderDistances",
     "radial_filter_operator",
     "configure_radial_filter_cache",
     "radial_filter_cache_info",
