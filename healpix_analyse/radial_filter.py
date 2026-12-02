@@ -1362,6 +1362,14 @@ def transpose_filter_operator(operator: FilterOperator) -> FilterOperator:
     never merged: the column indices of each output row are the row numbers
     of the input, in increasing order.
 
+    ``apply_filter_operator(..., renormalize_missing=True)`` divides by the
+    sum of the weights of the present values in each row, so on a transposed
+    operator it means something else than on the original.  With
+    ``normalization="source"`` the rows of the transpose sum to one and it
+    averages the masses of the input; with ``"present"`` (whose original rows
+    sum to one, its columns do not) the rows of the transpose do not, and the
+    renormalisation is a different operation, not the adjoint.
+
     Parameters
     ----------
     operator
@@ -1381,7 +1389,20 @@ def transpose_filter_operator(operator: FilterOperator) -> FilterOperator:
     row_offsets = np.asarray(row_offsets)
     column_indices = np.asarray(column_indices)
     weights = np.asarray(weights)
+    if column_indices.size == 0:
+        column_indices = column_indices.astype(np.int64)  # an empty float array
+    elif not np.issubdtype(column_indices.dtype, np.integer):
+        raise ValueError("'column_indices' must be an integer array.")
+    column_indices = column_indices.astype(np.int64, copy=False)
     n_rows = row_offsets.size - 1
+    if n_rows < 0 or column_indices.shape != weights.shape:
+        raise ValueError("The operator arrays are inconsistent.")
+    if row_offsets[-1] != column_indices.size:
+        raise ValueError("'row_offsets' does not match 'column_indices'.")
+    if column_indices.size and (
+        column_indices.min() < 0 or column_indices.max() >= int(n_columns)
+    ):
+        raise ValueError("'column_indices' must lie in [0, n_columns).")
     rows = np.repeat(np.arange(n_rows, dtype=np.int64), np.diff(row_offsets))
     order = np.argsort(column_indices, kind="stable")
     offsets = np.concatenate(
