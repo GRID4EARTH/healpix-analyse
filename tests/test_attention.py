@@ -166,7 +166,6 @@ def test_neighbourhood_gauge_equivariance():
     """
     na = _na(level=2, G=4, gauge_type="projected_ref", singularity_lonlat=(20.0, 5.0))
     idx, w = na._tap_idx, na._tap_w
-    P = na.P
     perm = torch.as_tensor(_rot90_taps(3))
     q, k, v, b = _qkvb(na)
     out = neighbourhood_attention(q, k, v, b, idx, w, None, backend="torch")

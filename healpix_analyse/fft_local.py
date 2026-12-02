@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import math
 import warnings
-from typing import Union
 
 import healpix_geo
 import numpy as np
@@ -22,7 +21,7 @@ import torch.nn as nn
 
 from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 
-ArrayLike = Union[np.ndarray, torch.Tensor]
+ArrayLike = np.ndarray | torch.Tensor
 
 
 #: Width (standard deviation per axis, in grid pixels) of the blur added by one

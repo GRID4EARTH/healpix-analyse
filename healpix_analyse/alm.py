@@ -2,13 +2,13 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, Union
+from typing import Any
 
 import healpix_geo
 import numpy as np
 import torch
 
-ArrayLike = Union[np.ndarray, torch.Tensor, Sequence[float], Sequence[int]]
+ArrayLike = np.ndarray | torch.Tensor | Sequence[float] | Sequence[int]
 
 
 @dataclass
@@ -284,7 +284,7 @@ class AlmTransform:
             print("data corrected", data)
 
         # TODO: implement non PBC handling
-        if pbc != True:
+        if pbc is not True:
             raise NotImplementedError("Non-periodic boundary conditions are not yet implemented.")
 
         # 1D FFTs along longitudes, in parallel over latitude rings

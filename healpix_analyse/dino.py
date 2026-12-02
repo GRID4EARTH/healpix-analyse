@@ -52,13 +52,12 @@ import re
 import warnings
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Union
 
 import numpy as np
 import torch
 import torch.nn as nn
 
-ArrayLike = Union[np.ndarray, torch.Tensor]
+ArrayLike = np.ndarray | torch.Tensor
 
 # DINOv3 SAT-493M normalisation constants (from the DINOv3 model card;
 # they differ from the ImageNet/LVD-1689M values used by the web models).

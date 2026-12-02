@@ -32,8 +32,6 @@ Dependencies: numpy, torch, healpix_geo.
 
 from __future__ import annotations
 
-from typing import Union
-
 import numpy as np
 import torch
 import torch.nn as nn
@@ -49,7 +47,7 @@ from healpix_analyse.down import (
     _storage_dtype,
 )
 
-ArrayLike = Union[np.ndarray, torch.Tensor]
+ArrayLike = np.ndarray | torch.Tensor
 
 
 class HealPixUp(_SparseOperatorMixin, nn.Module):

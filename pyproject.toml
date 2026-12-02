@@ -158,6 +158,11 @@ extend-safe-fixes = [
   "TID252", # absolute imports
 ]
 
+[tool.ruff.lint.per-file-ignores]
+# the benchmarks free GPU memory with `del` between configurations, after the
+# closures that read those names have run: not undefined at call time
+"benchmarks/*" = ["F821"]
+
 [tool.ruff.lint.isort]
 known-first-party = ["healpix_analyse"]
 

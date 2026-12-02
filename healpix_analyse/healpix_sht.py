@@ -67,7 +67,6 @@ from __future__ import annotations
 
 import importlib.util
 import math
-from typing import Union
 
 import healpix_geo
 import numpy as np
@@ -98,7 +97,7 @@ def _import_spherical():
     return quaternionic, spherical
 
 
-ArrayLike = Union[np.ndarray, torch.Tensor]
+ArrayLike = np.ndarray | torch.Tensor
 
 # IUGG mean Earth radius in metres: the default of ``uv_to_curl_div``,
 # same value as the ``radius_m`` default of ``HealPixDivCurl``.
@@ -350,7 +349,6 @@ class HEALPixSHT:
 
         for m in range(lmax + 1):
             plm_raw = _compute_legendre_m(co_th, m, lmax)  # (L, R) complex128
-            L = lmax - m + 1
             l_vals = np.arange(m, lmax + 1, dtype=np.float64)  # (L,)
             sqrt2lp1 = np.sqrt(2.0 * l_vals + 1.0)[:, None]  # (L, 1)
 
@@ -454,7 +452,6 @@ class HEALPixSHT:
         """
         lmax = self.lmax
         R = self.n_rings
-        B = im.shape[0]
 
         im = im if im.is_complex() else im.to(self.cdtype)
 

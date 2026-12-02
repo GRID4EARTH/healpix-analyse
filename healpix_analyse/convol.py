@@ -19,7 +19,6 @@ import json
 import math
 import os
 from pathlib import Path
-from typing import Union
 
 import healpix_geo
 import numpy as np
@@ -38,7 +37,7 @@ from healpix_analyse._conv_backend import (
 from healpix_analyse._ellipsoid import authalic_scale, canonicalize_ellipsoid
 from healpix_analyse.healpix_interp import get_interp_weights
 
-ArrayLike = Union[np.ndarray, torch.Tensor]
+ArrayLike = np.ndarray | torch.Tensor
 
 # Default cache directory: $HEALPIXCONV_CACHE or ~/.cache/healpixconv
 _DEFAULT_CACHE_DIR = Path(

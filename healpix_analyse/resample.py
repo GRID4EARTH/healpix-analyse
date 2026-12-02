@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Union
-
 import numpy as np
 import torch
 import torch.nn as nn
@@ -12,7 +10,7 @@ from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 from healpix_analyse.down import HealPixDown
 from healpix_analyse.up import HealPixUp
 
-ArrayLike = Union[np.ndarray, torch.Tensor]
+ArrayLike = np.ndarray | torch.Tensor
 
 
 def _validate_level(level, name: str) -> int:

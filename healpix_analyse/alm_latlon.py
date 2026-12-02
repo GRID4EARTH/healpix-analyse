@@ -46,7 +46,6 @@ from __future__ import annotations
 
 import math
 import warnings
-from typing import Union
 
 import numpy as np
 import torch
@@ -54,7 +53,7 @@ import torch
 # ---------------------------------------------------------------------------
 # Type alias
 # ---------------------------------------------------------------------------
-ArrayLike = Union[np.ndarray, torch.Tensor, list[float]]
+ArrayLike = np.ndarray | torch.Tensor | list[float]
 
 
 # ===========================================================================
@@ -828,7 +827,6 @@ def alm2map_latlon(
     m_vec = np.arange(lmax + 1, dtype=np.float64)
 
     for r in range(R):
-        N_r = int(ring_counts[r])
         phi_r = phi_list[r]
 
         # kernel[m, j] = exp(i m φ_j),  shape [lmax+1, N_r]

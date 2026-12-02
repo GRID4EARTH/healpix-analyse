@@ -14,7 +14,7 @@ import warnings
 import weakref
 from functools import lru_cache
 from pathlib import Path
-from typing import NamedTuple, Union
+from typing import NamedTuple
 
 import numpy as np
 import torch
@@ -26,7 +26,7 @@ from healpix_analyse.convol import _DEFAULT_CACHE_DIR, HealPixConv
 from healpix_analyse.down import HealPixDown
 from healpix_analyse.up import HealPixUp
 
-ArrayLike = Union[np.ndarray, torch.Tensor]
+ArrayLike = np.ndarray | torch.Tensor
 
 
 def _as_int(name: str, value, minimum: int) -> int:

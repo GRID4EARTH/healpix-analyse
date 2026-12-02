@@ -46,7 +46,6 @@ def test_constant_plus_mask_gives_proportional_bands(level):
 def test_constant_reconstructs_exactly_where_supported(level):
     decomp = HealPixDecomp(level=level, ellipsoid="sphere", dtype=torch.float64)
     npix = 12 * 4**level
-    rng = np.random.default_rng(2)
 
     c = 7.25
     mask = np.ones(npix, dtype=bool)

@@ -71,7 +71,6 @@ def test_tiles_roundtrip_and_orientation():
     level, parent_level = 12, 8
     k = level - parent_level
     S = 2**k
-    nside = 2**level
     parents = np.array([3, 7 * 4**5 + 11, 12 * 4**parent_level - 1], dtype=np.int64)
     cell_id = (parents[:, None] << (2 * k)) + np.arange(S * S)[None]
     cell_id = cell_id.reshape(-1)

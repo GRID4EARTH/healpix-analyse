@@ -27,7 +27,6 @@ from __future__ import annotations
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Union
 
 import numpy as np
 import torch
@@ -37,7 +36,7 @@ from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 from healpix_analyse.convol import _DEFAULT_CACHE_DIR, HealPixConv
 from healpix_analyse.down import HealPixDown
 
-ArrayLike = Union[np.ndarray, torch.Tensor]
+ArrayLike = np.ndarray | torch.Tensor
 KernelFn = Callable[[np.ndarray, np.ndarray], np.ndarray]
 
 _EARTH_RADIUS_KM = 6371.0

@@ -670,7 +670,7 @@ def test_validity_across_two_gathers(fill):
     v = out.valid.unsqueeze(1)
     assert not torch.isnan(out.x[v]).any()
     # reference: the two gathers one after the other, validity tracked exactly
-    a = HealPixAugment([plan.aug.transforms[0]], level, ids, fill=float("nan"))
+    HealPixAugment([plan.aug.transforms[0]], level, ids, fill=float("nan"))
     m1 = plan.groups[0].gather_map("torch")
     m2 = plan.groups[1].gather_map("torch")
     inv1 = (~m1.valid).double().unsqueeze(1)

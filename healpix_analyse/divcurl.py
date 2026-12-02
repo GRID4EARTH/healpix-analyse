@@ -13,7 +13,6 @@ from __future__ import annotations
 import math
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
-from typing import Union
 
 import healpix_geo
 import numpy as np
@@ -29,7 +28,7 @@ from healpix_analyse.convol import (
 )
 from healpix_analyse.decomp import HealPixDecomp, HealPixPyramid
 
-ArrayLike = Union[np.ndarray, torch.Tensor]
+ArrayLike = np.ndarray | torch.Tensor
 
 
 def _select_component(array: ArrayLike, component: int) -> ArrayLike:

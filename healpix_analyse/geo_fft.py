@@ -55,7 +55,6 @@ from __future__ import annotations
 import math
 import warnings
 from collections.abc import Callable
-from typing import Union
 
 import healpix_geo.nested as hgn
 import numpy as np
@@ -64,7 +63,7 @@ import torch.nn as nn
 
 from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 
-ArrayLike = Union[np.ndarray, torch.Tensor]
+ArrayLike = np.ndarray | torch.Tensor
 KernelFn = Callable[[np.ndarray, np.ndarray], np.ndarray]
 
 R_EARTH_M = 6371008.8  # mean Earth radius, as in HealPixWideConv.lattice_offsets_m

@@ -47,7 +47,6 @@ Dependencies: numpy, torch, healpix_geo.
 from __future__ import annotations
 
 import warnings
-from typing import Union
 
 import healpix_geo
 import numpy as np
@@ -60,7 +59,7 @@ from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 # ---------------------------------------------------------------------------
 # Type alias
 # ---------------------------------------------------------------------------
-ArrayLike = Union[np.ndarray, torch.Tensor]
+ArrayLike = np.ndarray | torch.Tensor
 
 
 # ---------------------------------------------------------------------------

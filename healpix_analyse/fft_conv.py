@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import math
 import warnings
-from typing import Union
 
 import numpy as np
 import torch
@@ -20,7 +19,7 @@ import torch.nn.functional as F
 from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 from healpix_analyse.fft_local import LocalFFT, _next_power_of_two
 
-ArrayLike = Union[np.ndarray, torch.Tensor]
+ArrayLike = np.ndarray | torch.Tensor
 
 
 def _prepare_input(
