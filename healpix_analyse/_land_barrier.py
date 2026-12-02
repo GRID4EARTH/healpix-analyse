@@ -52,10 +52,10 @@ is not seen: such a pair is dropped, so a long hole then acts as a barrier.
 from __future__ import annotations
 
 import numpy as np
-
-from ._neighbourhood import _wgs84_distance
-from ._topology import nested_neighbours
 from healpix_geo import nested
+
+from healpix_analyse._neighbourhood import _wgs84_distance
+from healpix_analyse._topology import nested_neighbours
 
 # Bound of ``D0 / straight`` over the pairs of the search disc.  Measured on
 # the whole sphere, levels 3 to 7 (benchmarks/land_barrier_lattice.json): at

@@ -14,7 +14,6 @@ and optionally through `threshold` (when it is a learned tensor).
 
 import torch
 
-
 # ──────────────────────────────────────────────────────────────────────────────
 # Internal helper
 # ──────────────────────────────────────────────────────────────────────────────
@@ -263,7 +262,7 @@ def build_healpix_adjacency(
     """
     import numpy as np
 
-    from ._topology import _npix, nested_neighbours
+    from healpix_analyse._topology import _npix, nested_neighbours
 
     if isinstance(level, bool) or int(level) != level or int(level) < 0:
         raise ValueError("level must be an integer >= 0.")

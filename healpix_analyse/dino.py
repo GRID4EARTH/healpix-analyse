@@ -50,8 +50,9 @@ from __future__ import annotations
 
 import re
 import warnings
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Optional, Sequence, Tuple, Union
+from typing import Union
 
 import numpy as np
 import torch
@@ -61,8 +62,8 @@ ArrayLike = Union[np.ndarray, torch.Tensor]
 
 # DINOv3 SAT-493M normalisation constants (from the DINOv3 model card;
 # they differ from the ImageNet/LVD-1689M values used by the web models).
-SAT493M_MEAN: Tuple[float, float, float] = (0.430, 0.411, 0.296)
-SAT493M_STD: Tuple[float, float, float] = (0.213, 0.156, 0.143)
+SAT493M_MEAN: tuple[float, float, float] = (0.430, 0.411, 0.296)
+SAT493M_STD: tuple[float, float, float] = (0.213, 0.156, 0.143)
 
 # DINOv3 patch size (all released models).
 DINOV3_PATCH: int = 16
@@ -84,7 +85,7 @@ _HF_SAT_IDS = {
 # below are the only place where that convention is spelled out, so the rest of
 # the module stays readable.
 
-from healpix_geo import nested as _hpx          # noqa: E402
+from healpix_geo import nested as _hpx  # noqa: E402
 
 # Reference ellipsoid used for every cell <-> lon/lat conversion.
 #
@@ -105,6 +106,7 @@ def set_ellipsoid(name: str) -> str:
     any embedding is computed.
     """
     from healpix_geo import ellipsoid as _ell
+
     from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 
     # healpix-geo's names are case-sensitive ("WGS84"), while stores spell the
@@ -148,7 +150,7 @@ def _unmask(a, fill):
     return np.where(np.asarray(mask), fill, data)
 
 
-def _pix2ang(level: int, ids: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+def _pix2ang(level: int, ids: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Cell centres as (lon, lat) in degrees."""
     lon, lat = _hpx.healpix_to_lonlat(_as_ids(ids), int(level),
                                       ellipsoid=HEALPIX_ELLIPSOID)
@@ -180,7 +182,7 @@ def _pix2vec(level: int, ids: np.ndarray) -> np.ndarray:
 
 
 def _boundaries_lonlat(level: int, ids: np.ndarray, step: int = 4
-                       ) -> Tuple[np.ndarray, np.ndarray]:
+                       ) -> tuple[np.ndarray, np.ndarray]:
     """Cell outlines as (lon, lat) in degrees, shape ``[M, 4 * step]``."""
     lon, lat = _hpx.vertices(_as_ids(ids), int(level), step=int(step),
                              ellipsoid=HEALPIX_ELLIPSOID)
@@ -189,7 +191,7 @@ def _boundaries_lonlat(level: int, ids: np.ndarray, step: int = 4
 
 
 def _interp_weights(level: int, lon: np.ndarray, lat: np.ndarray
-                    ) -> Tuple[np.ndarray, np.ndarray]:
+                    ) -> tuple[np.ndarray, np.ndarray]:
     """
     Bilinear interpolation stencil: ids and weights, both shape ``[4, P]``.
 
@@ -214,7 +216,7 @@ def _neighbours(level: int, ids: np.ndarray) -> np.ndarray:
 # on this module never have to reach for healpy either.
 
 def cell_centres_lonlat(level: int, cell_id: np.ndarray
-                        ) -> Tuple[np.ndarray, np.ndarray]:
+                        ) -> tuple[np.ndarray, np.ndarray]:
     """Centres of NESTED cells at ``level``, as (lon, lat) in degrees."""
     return _pix2ang(level, cell_id)
 
@@ -268,7 +270,7 @@ def _spread_bits(v: np.ndarray) -> np.ndarray:
     return v
 
 
-def nested_to_xy(rel_id: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+def nested_to_xy(rel_id: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """
     Decode a *relative* NESTED index into local ``(x, y)`` coordinates.
 
@@ -302,7 +304,7 @@ def _deduplicate(
     d: np.ndarray,
     ids: np.ndarray,
     how: str = "mean",
-) -> Tuple[np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray]:
     """
     Collapse repeated cell ids.
 
@@ -351,7 +353,7 @@ def nested_to_tiles(
     *,
     fill: str = "mean",
     duplicates: str = "mean",
-) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """
     Reorder a NESTED HEALPix dataset into square tiles, one per
     ``parent_level`` cell present in ``cell_id``.
@@ -449,7 +451,7 @@ def tiles_to_nested(
     parent_ids: np.ndarray,
     parent_level: int,
     level: int,
-) -> Tuple[np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray]:
     """
     Inverse of :func:`nested_to_tiles` (full tiles, no mask).
 
@@ -526,7 +528,7 @@ def _lonlat_to_vec(lon: np.ndarray, lat: np.ndarray) -> np.ndarray:
     return np.stack([np.cos(la) * np.cos(lo), np.cos(la) * np.sin(lo), np.sin(la)], axis=-1)
 
 
-def _vec_to_lonlat(v: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+def _vec_to_lonlat(v: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     v = v / np.linalg.norm(v, axis=-1, keepdims=True)
     return np.degrees(np.arctan2(v[..., 1], v[..., 0])) % 360.0, np.degrees(
         np.arcsin(np.clip(v[..., 2], -1.0, 1.0))
@@ -539,9 +541,9 @@ def tangent_grid_lonlat(
     size: int,
     gsd_rad: float,
     *,
-    shift: Tuple[float, float] = (0.0, 0.0),
+    shift: tuple[float, float] = (0.0, 0.0),
     radius: float = EARTH_RADIUS_M,
-) -> Tuple[np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray]:
     """
     Longitude / latitude of north-up gnomonic grids centred on given points.
 
@@ -580,7 +582,7 @@ def offsets_to_lonlat(
     centre_lat: np.ndarray,
     xi: np.ndarray,
     eta: np.ndarray,
-) -> Tuple[np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray]:
     """
     Gnomonic offsets (east ``xi``, north ``eta``, in tangent units) to lon/lat.
 
@@ -610,7 +612,7 @@ def lonlat_to_offsets(
     centre_lat: np.ndarray,
     lon: np.ndarray,
     lat: np.ndarray,
-) -> Tuple[np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray]:
     """
     Inverse of :func:`offsets_to_lonlat`: lon/lat to gnomonic offsets.
 
@@ -643,7 +645,7 @@ def parent_cover_px(
     *,
     margin_px: int = 8,
     radius: float = EARTH_RADIUS_M,
-) -> Tuple[int, int]:
+) -> tuple[int, int]:
     """
     Size (rows, columns) of the smallest tangent image covering every parent cell.
 
@@ -669,7 +671,7 @@ def sample_healpix(
     lat: np.ndarray,
     *,
     interpolation: str = "bilinear",
-) -> Tuple[np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray]:
     """
     Sample a NESTED HEALPix map of a regional domain at arbitrary lon/lat.
 
@@ -738,14 +740,14 @@ def tangent_tiles(
     level: int,
     parent_level: int,
     *,
-    tile_px: Optional[Union[int, str, Tuple[int, int]]] = None,
-    gsd_m: Optional[float] = None,
-    shift: Tuple[float, float] = (0.0, 0.0),
+    tile_px: int | str | tuple[int, int] | None = None,
+    gsd_m: float | None = None,
+    shift: tuple[float, float] = (0.0, 0.0),
     interpolation: str = "bilinear",
     fill: str = "mean",
     duplicates: str = "mean",
     radius: float = EARTH_RADIUS_M,
-) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """
     Resample the data onto north-up tangent-plane images, one per tile centre.
 
@@ -815,11 +817,11 @@ def _tangent_images(
     W: int,
     gsd_rad: float,
     *,
-    shift: Tuple[float, float] = (0.0, 0.0),
+    shift: tuple[float, float] = (0.0, 0.0),
     interpolation: str = "bilinear",
     fill: str = "mean",
     keep_lonlat: bool = True,
-) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """
     North-up tangent images ``[M, C, H, W]`` centred on arbitrary points.
 
@@ -874,15 +876,15 @@ def tangent_images(
     level: int,
     centre_lon: ArrayLike,
     centre_lat: ArrayLike,
-    tile_px: Union[int, Tuple[int, int]],
+    tile_px: int | tuple[int, int],
     *,
-    gsd_m: Optional[float] = None,
-    shift: Tuple[float, float] = (0.0, 0.0),
+    gsd_m: float | None = None,
+    shift: tuple[float, float] = (0.0, 0.0),
     interpolation: str = "bilinear",
     fill: str = "mean",
     duplicates: str = "mean",
     radius: float = EARTH_RADIUS_M,
-) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """
     North-up tangent images of ``tile_px`` pixels centred on given points.
 
@@ -921,7 +923,7 @@ def stride_centres(
     parent_ids: ArrayLike,
     parent_level: int,
     stride: float = 0.5,
-) -> Tuple[np.ndarray, int, np.ndarray, np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, int, np.ndarray, np.ndarray, np.ndarray]:
     """
     Image centres of a sliding window of step ``stride`` cell over the parent cells.
 
@@ -988,11 +990,11 @@ def _fmt_range(v) -> str:
 
 def input_range_of(
     data: ArrayLike,
-    input_range: Union[str, Tuple] = "auto",
+    input_range: str | tuple = "auto",
     *,
-    percentiles: Tuple[float, float] = (1.0, 99.0),
+    percentiles: tuple[float, float] = (1.0, 99.0),
     sample: int = 2_000_000,
-) -> Tuple[Union[float, np.ndarray], Union[float, np.ndarray], str]:
+) -> tuple[float | np.ndarray, float | np.ndarray, str]:
     """
     ``(lo, hi, how)`` such that ``clip((x - lo) / (hi - lo), 0, 1)`` is what DINOv3 SAT expects.
 
@@ -1067,10 +1069,10 @@ def input_range_of(
 
 def scale_input(
     data: ArrayLike,
-    input_range: Union[str, Tuple] = "auto",
+    input_range: str | tuple = "auto",
     *,
     verbose: bool = False,
-) -> Tuple[np.ndarray, Tuple, str]:
+) -> tuple[np.ndarray, tuple, str]:
     """
     Map the data to the [0, 1] range DINOv3 SAT expects (NaN kept).
 
@@ -1109,7 +1111,7 @@ def scale_input(
 
 
 
-def _centre_window(tok_h: int, tok_w: int, cell_px: int) -> Tuple[int, int, int, int]:
+def _centre_window(tok_h: int, tok_w: int, cell_px: int) -> tuple[int, int, int, int]:
     """
     ``(row0, nrows, col0, ncols)`` of the tokens covering a centred square of ``cell_px`` px.
 
@@ -1126,11 +1128,11 @@ def _centre_window(tok_h: int, tok_w: int, cell_px: int) -> Tuple[int, int, int,
 
 def load_dinov3_sat(
     model_name: str = "dinov3_vitl16",
-    weights: Optional[str] = None,
+    weights: str | None = None,
     *,
     source: str = "auto",
     repo: str = "facebookresearch/dinov3",
-    device: Optional[Union[str, torch.device]] = None,
+    device: str | torch.device | None = None,
 ) -> nn.Module:
     """
     Load a DINOv3 SAT-493M backbone in evaluation mode.
@@ -1203,7 +1205,7 @@ def load_dinov3_sat(
     raise RuntimeError("Could not load DINOv3: " + " | ".join(errors) + hint)
 
 
-def _forward(model: nn.Module, x: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+def _forward(model: nn.Module, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     """
     Run the backbone and return ``(cls [B, D], patches [B, P, D])`` for both
     the torch-hub (``forward_features``) and the HF (``AutoModel``) APIs.
@@ -1271,27 +1273,27 @@ class DINOEmbedding:
     cell_id: np.ndarray
     parent_level: int
     coverage: np.ndarray
-    patch_embedding: Optional[np.ndarray] = None
-    patch_cell_id: Optional[np.ndarray] = None
-    patch_level: Optional[int] = None
-    patch_lon: Optional[np.ndarray] = None
-    patch_lat: Optional[np.ndarray] = None
+    patch_embedding: np.ndarray | None = None
+    patch_cell_id: np.ndarray | None = None
+    patch_level: int | None = None
+    patch_lon: np.ndarray | None = None
+    patch_lat: np.ndarray | None = None
     projection: str = "tangent"
     over_sample: int = 1
-    gsd_m: Optional[float] = None
-    tile_px: Optional[int] = None
+    gsd_m: float | None = None
+    tile_px: int | None = None
     stride: float = 1.0
-    cell_level: Optional[int] = None
-    centre_lon: Optional[np.ndarray] = None
-    centre_lat: Optional[np.ndarray] = None
-    on_parent_grid: Optional[np.ndarray] = None
-    input_range: Optional[Tuple[float, float]] = None
-    input_scaling: Optional[str] = None
-    image_embedding: Optional[np.ndarray] = None
-    image_cell_id: Optional[np.ndarray] = None
-    image_coverage: Optional[np.ndarray] = None
+    cell_level: int | None = None
+    centre_lon: np.ndarray | None = None
+    centre_lat: np.ndarray | None = None
+    on_parent_grid: np.ndarray | None = None
+    input_range: tuple[float, float] | None = None
+    input_scaling: str | None = None
+    image_embedding: np.ndarray | None = None
+    image_cell_id: np.ndarray | None = None
+    image_coverage: np.ndarray | None = None
     rotations: int = 1
-    ellipsoid: Optional[str] = None
+    ellipsoid: str | None = None
 
 
 def _percell_embeddings(
@@ -1312,7 +1314,7 @@ def _percell_embeddings(
     batch_size: int,
     dev: torch.device,
     autocast: bool,
-) -> Tuple[np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray]:
     """
     One tangent plane, and one embedding, per output cell.
 
@@ -1394,7 +1396,7 @@ def _gauge_embeddings(
     std: Sequence[float],
     pooling: str,
     batch_size: int,
-    centre_batch: Optional[int],
+    centre_batch: int | None,
     dev: torch.device,
     autocast: bool,
     verbose: bool,
@@ -1423,7 +1425,7 @@ def _gauge_embeddings(
     geometry build) so that the geometry of a whole scene never sits in
     memory at once.
     """
-    from healpix_analyse.patches import HealPixPatches      # dino <- patches import
+    from healpix_analyse.patches import HealPixPatches  # dino <- patches import
 
     N = int(tile_px)
     T = N // DINOV3_PATCH
@@ -1566,16 +1568,16 @@ def GetDINOV3SAT(
     projection: str = "gauge",
     over_sample: int = 1,
     stride: float = 1.0,
-    context_px: Optional[int] = None,
-    out_cells: Optional[ArrayLike] = None,
-    gsd_m: Optional[float] = None,
-    tile_px: Optional[int] = None,
+    context_px: int | None = None,
+    out_cells: ArrayLike | None = None,
+    gsd_m: float | None = None,
+    tile_px: int | None = None,
     interpolation: str = "bilinear",
-    model: Optional[nn.Module] = None,
-    weights: Optional[str] = None,
+    model: nn.Module | None = None,
+    weights: str | None = None,
     model_name: str = "dinov3_vitl16",
     bands: Sequence[int] = (0, 1, 2),
-    input_range: Union[str, Tuple] = "auto",
+    input_range: str | tuple = "auto",
     verbose: bool = True,
     mean: Sequence[float] = SAT493M_MEAN,
     std: Sequence[float] = SAT493M_STD,
@@ -1585,11 +1587,11 @@ def GetDINOV3SAT(
     fill: str = "mean",
     duplicates: str = "mean",
     batch_size: int = 16,
-    device: Optional[Union[str, torch.device]] = None,
+    device: str | torch.device | None = None,
     autocast: bool = True,
-    ellipsoid: Optional[str] = None,
+    ellipsoid: str | None = None,
     rotations: int = 1,
-    centre_batch: Optional[int] = None,
+    centre_batch: int | None = None,
     backend: str = "auto",
 ) -> DINOEmbedding:
     """

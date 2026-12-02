@@ -11,15 +11,13 @@ is only used on small cases.
 
 from __future__ import annotations
 
-import math
-
 import healpix_geo
 import numpy as np
 import pytest
 import torch
 
-from healpix_analyse._ellipsoid import authalic_scale
 from healpix_analyse import _conv_backend as cb
+from healpix_analyse._ellipsoid import authalic_scale
 from healpix_analyse.convol import (
     HealPixConv,
     _bind_support_batched,

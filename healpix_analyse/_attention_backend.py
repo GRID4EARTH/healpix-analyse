@@ -67,14 +67,14 @@ from __future__ import annotations
 import contextlib
 import math
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable, Optional
 
 import torch
 
 from healpix_analyse._conv_backend import (
-    BACKENDS,
     _HAS_TRITON,
+    BACKENDS,
     build_transposed_map,
     triton_available,
 )
@@ -763,7 +763,7 @@ def _na_triton_backward(qkv, bias, idx, w, valid, scale, out, lse, gout, transpo
 class _Options:
     use_triton: bool
     scale: float
-    transposed: Optional[Callable[[], tuple]]
+    transposed: Callable[[], tuple] | None
 
 
 def _split(qkv):
@@ -926,12 +926,12 @@ class WindowPlan:
     NW: int
     TQ: int
     TK: int
-    q_index: Optional[torch.Tensor] = None
-    kv_index: Optional[torch.Tensor] = None
-    kv_len: Optional[torch.Tensor] = None
-    q_inv: Optional[torch.Tensor] = None
-    kv_mask: Optional[torch.Tensor] = None
-    colours: Optional[torch.Tensor] = None
+    q_index: torch.Tensor | None = None
+    kv_index: torch.Tensor | None = None
+    kv_len: torch.Tensor | None = None
+    q_inv: torch.Tensor | None = None
+    kv_mask: torch.Tensor | None = None
+    colours: torch.Tensor | None = None
     colour_bounds: tuple = ()
 
 

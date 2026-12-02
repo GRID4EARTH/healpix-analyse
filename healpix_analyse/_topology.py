@@ -19,7 +19,6 @@ import numpy as np
 from healpix_geo import nested as healpix_geo_nested
 from numpy.typing import ArrayLike, NDArray
 
-
 # ---------------------------------------------------------------------------
 # Public type used internally by connected-component operations
 # ---------------------------------------------------------------------------

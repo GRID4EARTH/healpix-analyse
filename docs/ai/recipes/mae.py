@@ -13,7 +13,6 @@ Runs on CPU in about a second at level 4; raise the level and the widths
 on a GPU, where extraction and fold run Triton kernels.
 """
 
-import numpy as np
 import torch
 import torch.nn as nn
 

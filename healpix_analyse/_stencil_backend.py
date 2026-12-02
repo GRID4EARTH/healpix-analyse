@@ -47,7 +47,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import torch
 
-from healpix_analyse._conv_backend import _HAS_TRITON, triton, tl
+from healpix_analyse._conv_backend import _HAS_TRITON, tl, triton
 
 __all__ = [
     "BACKENDS",

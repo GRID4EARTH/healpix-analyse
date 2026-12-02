@@ -375,7 +375,7 @@ class _MeanDino(nn.Module):
 
 def _smooth_field(level, block_level, lon0=2.35, lat0=48.85):
     """A smooth, anisotropic field on a block of cells around (lon0, lat0) plus its neighbours."""
-    from healpix_analyse.dino import cell_neighbours, cells_at_lonlat, cell_centres_lonlat
+    from healpix_analyse.dino import cell_centres_lonlat, cell_neighbours, cells_at_lonlat
     b = int(cells_at_lonlat(block_level, np.array([lon0]), np.array([lat0]))[0])
     nb = cell_neighbours(block_level, np.array([b]))[:, 0]
     blocks = np.r_[b, nb[nb >= 0]]
@@ -407,7 +407,10 @@ def test_tangent_over_sample_is_a_sliding_window():
     """With an exact backbone, a finer over_sample must get closer to the true
     16-px sliding-window mean at the position of each output cell."""
     from healpix_analyse.dino import (
-        EARTH_RADIUS_M, cell_centres_lonlat, healpix_gsd_m, sample_healpix,
+        EARTH_RADIUS_M,
+        cell_centres_lonlat,
+        healpix_gsd_m,
+        sample_healpix,
         tangent_grid_lonlat,
     )
     level, parent_level = 17, 12               # cells of 32 px in 64 px images
@@ -438,7 +441,7 @@ def test_tangent_over_sample_is_a_sliding_window():
 def test_stride_centres_lattice():
     """stride=1/2: 4 centres per parent, the parent centre among them, the
     others at the midpoints / centres of four of the parent lattice."""
-    from healpix_analyse.dino import cell_centres_lonlat, stride_centres, _lonlat_to_vec
+    from healpix_analyse.dino import _lonlat_to_vec, cell_centres_lonlat, stride_centres
     P = 12
     block = 1234
     parents = (block << 4) + np.arange(16)                       # a 4 x 4 block
@@ -494,7 +497,7 @@ def test_get_dinov3sat_stride_half():
 # ---------------------------------------------------------------------------
 
 def test_scale_input_modes():
-    from healpix_analyse.dino import scale_input, REFLECTANCE_WHITE
+    from healpix_analyse.dino import REFLECTANCE_WHITE, scale_input
     x = np.array([[0.0, 0.1, 0.2], [0.3, np.nan, 0.6]], np.float32)
     out, (lo, hi), how = scale_input(x, "reflectance")
     assert how == "reflectance" and (lo, hi) == (0.0, REFLECTANCE_WHITE)
@@ -507,7 +510,7 @@ def test_scale_input_modes():
 
 
 def test_scale_input_sat493m_matches_training_statistics():
-    from healpix_analyse.dino import scale_input, SAT493M_MEAN, SAT493M_STD
+    from healpix_analyse.dino import SAT493M_MEAN, SAT493M_STD, scale_input
     rng = np.random.default_rng(0)
     x = np.stack([rng.normal(0.08, 0.02, 200000), rng.normal(0.07, 0.015, 200000),
                   rng.normal(0.05, 0.01, 200000)], 1) * 1e6           # any units

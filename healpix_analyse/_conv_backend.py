@@ -80,8 +80,8 @@ from __future__ import annotations
 import math
 import os
 import warnings
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable, Optional
 
 import torch
 
@@ -763,11 +763,11 @@ def _triton_transpose(gy, weight, bias, idx, w, k_in, deterministic, transposed)
 class _Options:
     use_triton: bool
     deterministic: bool
-    transposed: Optional[Callable[[], tuple]] = None
+    transposed: Callable[[], tuple] | None = None
     #: number of input cells (None: as many as stencil centres, stride 1)
-    k_in: Optional[int] = None
+    k_in: int | None = None
     #: map of the PyTorch gather of S^T (build_gather_map), cached by the caller
-    gather_map: Optional[Callable[[], list]] = None
+    gather_map: Callable[[], list] | None = None
 
 
 def _k_in(opts, idx):

@@ -15,8 +15,8 @@ from typing import Literal
 import numpy as np
 from healpix_geo import nested
 from pyproj import Geod
-from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 
+from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 
 NeighbourhoodMethod = Literal[
     "cell_center",

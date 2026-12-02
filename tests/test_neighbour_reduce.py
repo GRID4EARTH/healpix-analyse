@@ -5,7 +5,6 @@ import importlib
 import numpy as np
 import pytest
 import torch
-
 from healpix_geo import nested
 
 neighbour_reduce_module = importlib.import_module(
@@ -20,7 +19,6 @@ from healpix_analyse.neighbour_reduce import (
     min_filter,
     neighbour_reduce,
 )
-
 
 # ---------------------------------------------------------------------------
 # Helpers / deterministic fake geometry

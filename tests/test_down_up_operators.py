@@ -3,11 +3,11 @@ HealPixDown / HealPixUp: maxpool on regional domains (#93), reference test of
 the Gaussian matrix (#61), and the CSR operator built once (#59, point 2).
 """
 
+import healpix_geo
 import numpy as np
 import pytest
 import torch
 
-import healpix_geo
 from healpix_analyse.down import HealPixDown
 from healpix_analyse.up import HealPixUp
 

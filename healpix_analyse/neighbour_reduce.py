@@ -46,18 +46,17 @@ import numpy as np
 import torch
 
 from healpix_analyse import _neighbourhood
+from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 from healpix_analyse._neighbourhood import (
     NeighbourhoodMethod,
     build_neighbourhoods,
 )
-from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 from healpix_analyse._stencil_backend import (
     BACKENDS,
     FAST_REDUCTIONS,
     Stencil,
     stencil_reduce,
 )
-
 
 ArrayLike = np.ndarray | torch.Tensor
 

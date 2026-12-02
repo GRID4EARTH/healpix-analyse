@@ -33,25 +33,17 @@ The compute backends are in ``healpix_analyse._patches_backend``.
 from __future__ import annotations
 
 import math
-from typing import Optional
 
+import healpix_geo
 import numpy as np
 import torch
 import torch.nn as nn
 
-import healpix_geo
-from healpix_analyse.convol import (
-    _build_rotation_matrices,
-    _get_interp_weights,
-    _significant,
-    _stretch_to_ellipsoid,
-)
 from healpix_analyse._ellipsoid import (
     authalic_radius,
     authalic_scale,
     canonicalize_ellipsoid,
 )
-from healpix_analyse.dino import xy_to_nested
 from healpix_analyse._patches_backend import (
     BACKENDS,
     FOLD_NORMS,
@@ -61,6 +53,13 @@ from healpix_analyse._patches_backend import (
     _Options,
     use_triton,
 )
+from healpix_analyse.convol import (
+    _build_rotation_matrices,
+    _get_interp_weights,
+    _significant,
+    _stretch_to_ellipsoid,
+)
+from healpix_analyse.dino import xy_to_nested
 
 __all__ = ["HealPixPatches"]
 
@@ -72,7 +71,7 @@ def _cell_angle(nside: int) -> float:
     return float(np.sqrt(4 * np.pi / (12 * nside**2)))
 
 
-def _patch_grid(N: int, nside: int, step: Optional[float] = None) -> np.ndarray:
+def _patch_grid(N: int, nside: int, step: float | None = None) -> np.ndarray:
     """``N x N`` grid of unit vectors around the North Pole, ``[N*N, 3]``.
 
     Same construction as ``convol._local_kernel_grid``: the plane offsets
@@ -322,7 +321,7 @@ class HealPixPatches(nn.Module):
         dtype: torch.dtype = torch.float32,
         centre_ids=None,
         ellipsoid="sphere",
-        pixel_size: Optional[float] = None,
+        pixel_size: float | None = None,
     ):
         super().__init__()
         if isinstance(level, bool) or int(level) != level or int(level) < 0:
@@ -619,7 +618,7 @@ class HealPixPatches(nn.Module):
             y = y.view(B, y.shape[1], self.G, C, N, N)
         return self._restore(y, is_numpy, nd)
 
-    def fold(self, y, index=None, norm: Optional[str] = None):
+    def fold(self, y, index=None, norm: str | None = None):
         """
         Adjoint of :meth:`forward`: scatter-add the patches back to the cells.
 

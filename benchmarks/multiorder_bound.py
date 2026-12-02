@@ -10,10 +10,13 @@ search factor 1.5 of ``correction="lattice"``.
 
     python multiorder_bound.py [lon lat]      # default 4.0 51.4
 """
-import sys, numpy as np
+import sys
+
+import numpy as np
 from healpix_geo import nested
-from healpix_analyse.multiorder_filter import leaf_adjacency, _centres, _Graph, _dijkstra
+
 from healpix_analyse._neighbourhood import _wgs84_distance
+from healpix_analyse.multiorder_filter import _centres, _dijkstra, _Graph, leaf_adjacency
 
 lon0, lat0 = (float(sys.argv[1]), float(sys.argv[2])) if len(sys.argv) > 2 else (4.0, 51.4)
 def coast_dist(lon, lat):  # km-ish: distance to a wavy line lat = lat0 + 0.05 sin(8(lon-lon0))
@@ -58,7 +61,7 @@ lon,lat=_centres(lv,ids,"WGS84")
 length=_wgs84_distance(lon[first],lat[first],lon[second],lat[second])
 adj=_Graph(lv.size,first,second,length).lists()
 rng=np.random.default_rng(0)
-worst=0; pairs=0; 
+worst=0; pairs=0
 srcs=rng.choice(lv.size,min(lv.size,400),replace=False)
 for s in srcs:
     d=_dijkstra(adj,int(s),30_000.0)

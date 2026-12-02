@@ -14,7 +14,6 @@ no explicit tolerance; comparisons with zero (detail sums) use
 import numpy as np
 import pytest
 import torch
-
 from healpix_geo import nested
 
 from healpix_analyse.decomp import HealPixDecomp

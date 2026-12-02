@@ -1,11 +1,11 @@
 """DINO on HealPixPatches (projection="gauge"), and the HealPixPatches options it needs."""
 
+import healpix_geo
 import numpy as np
 import pytest
 import torch
 import torch.nn as nn
 
-import healpix_geo
 from healpix_analyse._ellipsoid import authalic_scale
 from healpix_analyse.dino import DINOV3_PATCH, GetDINOV3SAT
 from healpix_analyse.patches import HealPixPatches

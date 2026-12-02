@@ -73,16 +73,13 @@ from typing import Any
 import numpy as np
 import torch
 
-from ._neighbourhood import (
+from healpix_analyse._ellipsoid import canonicalize_ellipsoid
+from healpix_analyse._neighbourhood import (
     RelativeNeighbourhoodGeometry,
     build_neighbourhoods,
     relative_geometry_from_neighbourhoods,
 )
-
-from ._weighted_neighbourhood import (
-    weighted_neighbourhood_reduce,
-)
-from healpix_analyse._ellipsoid import canonicalize_ellipsoid
+from healpix_analyse._weighted_neighbourhood import weighted_neighbourhood_reduce
 
 Kernel = Callable[[np.ndarray, np.ndarray], Any]
 

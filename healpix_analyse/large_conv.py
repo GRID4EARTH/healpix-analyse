@@ -14,18 +14,17 @@ import warnings
 import weakref
 from functools import lru_cache
 from pathlib import Path
-from typing import NamedTuple, Optional, Union
+from typing import NamedTuple, Union
 
 import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from healpix_analyse.convol import HealPixConv, _DEFAULT_CACHE_DIR
+from healpix_analyse._ellipsoid import canonicalize_ellipsoid
+from healpix_analyse.convol import _DEFAULT_CACHE_DIR, HealPixConv
 from healpix_analyse.down import HealPixDown
 from healpix_analyse.up import HealPixUp
-from healpix_analyse._ellipsoid import canonicalize_ellipsoid
-
 
 ArrayLike = Union[np.ndarray, torch.Tensor]
 
@@ -46,7 +45,7 @@ def _as_int(name: str, value, minimum: int) -> int:
 def _kernel_plan(
     kernel_sz: int,
     max_compact_kernel_sz: int,
-    n_levels: Optional[int] = None,
+    n_levels: int | None = None,
 ) -> tuple[int, int]:
     """Return ``(n_levels, compact_kernel_sz)`` from fine-scale radii.
 
@@ -220,24 +219,24 @@ class LargeConv(nn.Module):
         out_channels: int,
         kernel_sz: int,
         *,
-        max_compact_kernel_sz: Optional[int] = None,
-        n_levels: Optional[int] = None,
+        max_compact_kernel_sz: int | None = None,
+        n_levels: int | None = None,
         n_gauges: int = 1,
         gauge_type: str = "phi",
-        singularity_lonlat: Optional[tuple[float, float]] = None,
+        singularity_lonlat: tuple[float, float] | None = None,
         ref_direction=None,
         cell_ids=None,
         nest: bool = True,
         ellipsoid: str = "WGS84",
-        radius_deg: Optional[float] = None,
-        sigma_deg: Optional[float] = None,
+        radius_deg: float | None = None,
+        sigma_deg: float | None = None,
         weight_norm: str = "l1",
         up_norm: str = "col_l1",
         use_norm: bool = False,
         normalization: str = "target",
         dtype: torch.dtype = torch.float32,
-        device: Optional[Union[str, torch.device]] = None,
-        cache_dir: "Path | str | None" = _DEFAULT_CACHE_DIR,
+        device: str | torch.device | None = None,
+        cache_dir: Path | str | None = _DEFAULT_CACHE_DIR,
     ) -> None:
         ellipsoid = canonicalize_ellipsoid(ellipsoid)
         super().__init__()
@@ -492,23 +491,23 @@ class LargeConv(nn.Module):
     def from_gaussian(
         cls,
         level: int,
-        sigma: Optional[float] = None,
+        sigma: float | None = None,
         cell_ids=None,
         *,
-        sigma_m: Optional[float] = None,
+        sigma_m: float | None = None,
         channels: int = 1,
-        reference_cell: Optional[int] = None,
-        max_levels: Optional[int] = None,
+        reference_cell: int | None = None,
+        max_levels: int | None = None,
         patch_depth: int = 8,
         ellipsoid: str = "WGS84",
-        radius_deg: Optional[float] = None,
-        sigma_deg: Optional[float] = None,
+        radius_deg: float | None = None,
+        sigma_deg: float | None = None,
         weight_norm: str = "l1",
         up_norm: str = "col_l1",
         dtype: torch.dtype = torch.float32,
-        device: Optional[Union[str, torch.device]] = None,
+        device: str | torch.device | None = None,
         **kwargs,
-    ) -> "LargeConv":
+    ) -> LargeConv:
         """Gaussian smoothing layer of width ``sigma`` (radians, one-axis RMS).
 
         The width is given in radians as ``sigma`` or in metres as
@@ -774,12 +773,12 @@ def down_up_blur(
     n_levels: int,
     *,
     ellipsoid: str = "WGS84",
-    radius_deg: Optional[float] = None,
-    sigma_deg: Optional[float] = None,
+    radius_deg: float | None = None,
+    sigma_deg: float | None = None,
     weight_norm: str = "l1",
     up_norm: str = "col_l1",
     patch_depth: int = 8,
-    reference_cell: Optional[int] = None,
+    reference_cell: int | None = None,
 ) -> float:
     """Narrowest response of a :class:`LargeConv` with ``n_levels`` levels.
 
@@ -896,17 +895,17 @@ def _resolve_sigma(level: int, sigma, sigma_m) -> float:
 
 def gaussian_plan(
     level: int,
-    sigma: Optional[float] = None,
+    sigma: float | None = None,
     *,
-    sigma_m: Optional[float] = None,
-    max_levels: Optional[int] = None,
+    sigma_m: float | None = None,
+    max_levels: int | None = None,
     ellipsoid: str = "WGS84",
-    radius_deg: Optional[float] = None,
-    sigma_deg: Optional[float] = None,
+    radius_deg: float | None = None,
+    sigma_deg: float | None = None,
     weight_norm: str = "l1",
     up_norm: str = "col_l1",
     patch_depth: int = 8,
-    reference_cell: Optional[int] = None,
+    reference_cell: int | None = None,
     cell_ids=None,
 ) -> GaussianPlan:
     """Levels and compact Gaussian that give a response of width ``sigma``.

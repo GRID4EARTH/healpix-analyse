@@ -16,7 +16,6 @@ from pathlib import Path
 import numpy as np
 import pytest
 import torch
-
 from healpix_geo import nested
 
 from healpix_analyse.decomp import HealPixDecomp
@@ -52,6 +51,7 @@ def test_down_module_does_not_use_scipy():
     # (the package imports scipy elsewhere, e.g. validation.py, so sys.modules
     # cannot tell: check the source of the module that implements the mode)
     import ast
+
     import healpix_analyse.down as down_module
 
     tree = ast.parse(Path(down_module.__file__).read_text())

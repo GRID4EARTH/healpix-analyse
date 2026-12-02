@@ -38,17 +38,16 @@ from healpix_analyse._neighbourhood import (
     RelativeNeighbourhoodGeometry,
     build_relative_geometry,
 )
-from healpix_analyse.neighbour_reduce import (
-    _normalise_ids,
-    _validate_refinement_level,
-)
 from healpix_analyse._stencil_backend import (
     BACKENDS,
     GradientStencil,
     lsq_gradient,
     triton_available,
 )
-
+from healpix_analyse.neighbour_reduce import (
+    _normalise_ids,
+    _validate_refinement_level,
+)
 
 ArrayLike = np.ndarray | torch.Tensor
 

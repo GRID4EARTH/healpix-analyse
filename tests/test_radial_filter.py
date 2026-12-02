@@ -40,10 +40,8 @@ from pyproj import Geod
 
 from healpix_analyse._neighbourhood import (
     CompactMetricNeighbourhoodGeometry,
-    RelativeNeighbourhoodGeometry,
 )
 from healpix_analyse.radial_filter import gaussian_filter, radial_filter
-
 
 _WGS84 = Geod(ellps="WGS84")
 

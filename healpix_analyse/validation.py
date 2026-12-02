@@ -33,10 +33,10 @@ Scope and honest limitations
 
 from __future__ import annotations
 
-from typing import Callable, Optional
+from collections.abc import Callable
 
-import numpy as np
 import healpix_geo
+import numpy as np
 
 from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 
@@ -80,7 +80,7 @@ def direct_spherical_convolution(
     level: int,
     kernel: IsoKernelFn,
     *,
-    weights: Optional[np.ndarray] = None,
+    weights: np.ndarray | None = None,
     kernel_sz: int = 5,
     ellipsoid: str = "sphere",
     eps: float = 1e-8,
@@ -172,7 +172,7 @@ def direct_reference_operator_factory(
     *,
     kernel_sz: int = 5,
     ellipsoid: str = "sphere",
-    weights: Optional[np.ndarray] = None,
+    weights: np.ndarray | None = None,
     normalize: bool = False,
 ):
     """Build a ``reference_fn(cell_ids, level) -> operator`` usable with

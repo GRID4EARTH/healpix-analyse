@@ -29,7 +29,7 @@ import numpy as np
 import scipy.sparse as sp
 from healpix_geo import nested
 
-from healpix_analyse import apply_filter_operator, gaussian_filter_operator
+from healpix_analyse import gaussian_filter_operator
 from healpix_analyse.radial_filter import _cell_size_m, _clear_filter_caches
 
 HERE = Path(__file__).parent

@@ -67,12 +67,12 @@ from __future__ import annotations
 
 import importlib.util
 import math
-from typing import Dict, List, Optional, Tuple, Union
+from typing import Union
 
+import healpix_geo
 import numpy as np
 import torch
 
-import healpix_geo
 from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 
 # Found without importing them (spherical pulls in numba).
@@ -214,9 +214,9 @@ class HEALPixSHT:
     def __init__(
         self,
         level: int,
-        lmax:      Optional[int]               = None,
+        lmax:      int | None               = None,
         dtype:     torch.dtype                 = torch.float32,
-        device:    Optional[Union[str, torch.device]] = None,
+        device:    str | torch.device | None = None,
         ellipsoid: str                         = "sphere",
     ) -> None:
         ellipsoid = canonicalize_ellipsoid(ellipsoid)
@@ -260,23 +260,23 @@ class HEALPixSHT:
         # Legendre tables for spin-0
         # _plm_ana[m]: (lmax-m+1, R)  —  sqrt(2l+1)/N × √4π·P̃_lm  (analysis)
         # _plm_syn[m]: (lmax-m+1, R)  —  sqrt(2l+1)/(4π) × √4π·P̃_lm (synthesis)
-        self._plm_ana: List[torch.Tensor] = []
-        self._plm_syn: List[torch.Tensor] = []
+        self._plm_ana: list[torch.Tensor] = []
+        self._plm_syn: list[torch.Tensor] = []
         self._build_legendre_tables()
 
         # spin-weighted harmonic tables (lazily filled by _ensure_spin)
         # _spin_Yp[s][m], _spin_Ym[s][m]       — with pixel weight (analysis)
         # _spin_Yp_syn[s][m], _spin_Ym_syn[s][m] — without (synthesis)
-        self._spin_Yp:     Dict[int, Dict[int, torch.Tensor]] = {}
-        self._spin_Ym:     Dict[int, Dict[int, torch.Tensor]] = {}
-        self._spin_Yp_syn: Dict[int, Dict[int, torch.Tensor]] = {}
-        self._spin_Ym_syn: Dict[int, Dict[int, torch.Tensor]] = {}
+        self._spin_Yp:     dict[int, dict[int, torch.Tensor]] = {}
+        self._spin_Ym:     dict[int, dict[int, torch.Tensor]] = {}
+        self._spin_Yp_syn: dict[int, dict[int, torch.Tensor]] = {}
+        self._spin_Ym_syn: dict[int, dict[int, torch.Tensor]] = {}
 
     # ------------------------------------------------------------------
     # Precomputation helpers
     # ------------------------------------------------------------------
 
-    def _build_ring_geometry(self) -> Tuple:
+    def _build_ring_geometry(self) -> tuple:
         """Compute per-ring arrays and ring ↔ nested permutations."""
         nside  = self.nside
         depth  = self._depth
@@ -462,7 +462,7 @@ class HEALPixSHT:
 
         im = im if im.is_complex() else im.to(self.cdtype)
 
-        rows: List[torch.Tensor] = []
+        rows: list[torch.Tensor] = []
         for r in range(R):
             s   = int(self._ring_start[r])
             Nr  = int(self._ring_n[r])
@@ -502,7 +502,7 @@ class HEALPixSHT:
         # Undo phase correction: × exp(+i·m·φ_0^r)
         ft_up = ft_syn * self._phase[None].conj()   # (B, R, lmax+1)
 
-        rings: List[torch.Tensor] = []
+        rings: list[torch.Tensor] = []
         for r in range(self.n_rings):
             Nr = int(self._ring_n[r])
 
@@ -720,7 +720,7 @@ class HEALPixSHT:
         U:    ArrayLike,
         spin: int  = 2,
         nest: bool = False,
-    ) -> Tuple[torch.Tensor, torch.Tensor]:
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         """
         Spin-s analysis: (Q, U) → E-mode and B-mode alm tensors.
 
@@ -817,7 +817,7 @@ class HEALPixSHT:
             Sm = torch.einsum("lr,br->bl", ym, fmm)   # (B, L)
 
             almE[:, self._alm_slice(m)] = sign_E * (-(sg * Sp + Sm)) / 2.0
-            almB[:, self._alm_slice(m)] = sign_B *  ( (sg * Sp - Sm)) / (2.0j)
+            almB[:, self._alm_slice(m)] = sign_B *  ( sg * Sp - Sm) / (2.0j)
 
         return (
             almE.reshape(leading + (K,)),
@@ -834,7 +834,7 @@ class HEALPixSHT:
         almB: ArrayLike,
         spin: int  = 2,
         nest: bool = False,
-    ) -> Tuple[torch.Tensor, torch.Tensor]:
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         """
         Spin-s synthesis: (almE, almB) → (Q, U) maps.
 
@@ -962,7 +962,7 @@ class HEALPixSHT:
 
         ft_up = ft_syn * self._phase[None].conj()   # (B, R, lmax+1)
 
-        rings: List[torch.Tensor] = []
+        rings: list[torch.Tensor] = []
         for r in range(self.n_rings):
             Nr = int(self._ring_n[r])
             H  = torch.zeros(B, Nr, dtype=self.cdtype, device=dev)
@@ -982,7 +982,7 @@ class HEALPixSHT:
     def anafast(
         self,
         im:   ArrayLike,
-        map2: Optional[ArrayLike] = None,
+        map2: ArrayLike | None = None,
         spin: int  = 0,
         nest: bool = False,
     ) -> torch.Tensor:
@@ -1107,7 +1107,7 @@ class HEALPixSHT:
         u: ArrayLike,
         v: ArrayLike,
         nest: bool = False,
-    ) -> Tuple[torch.Tensor, torch.Tensor]:
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         """
         E/B potential maps of a tangent vector field (u east, v north).
 
@@ -1149,7 +1149,7 @@ class HEALPixSHT:
         v: ArrayLike,
         nest: bool = False,
         radius: float = _EARTH_MEAN_RADIUS_M,
-    ) -> Tuple[torch.Tensor, torch.Tensor]:
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         """
         Divergence and relative vorticity of a tangent vector field on the
         full sphere.

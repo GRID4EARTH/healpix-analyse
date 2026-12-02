@@ -3,11 +3,10 @@
 Kept at a small level so the whole file runs in seconds; the accuracy claims
 are checked at the same level the notebook uses in spirit, just smaller.
 """
+import healpix_geo.nested as hgn
 import numpy as np
 import pytest
 import torch
-
-import healpix_geo.nested as hgn
 
 from healpix_analyse.wide_conv import HealPixWideConv
 

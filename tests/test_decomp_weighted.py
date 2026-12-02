@@ -6,7 +6,6 @@ import torch
 
 from healpix_analyse.decomp import HealPixDecomp, HealPixWeightedPyramid
 
-
 LEVELS = [3, 4]
 
 

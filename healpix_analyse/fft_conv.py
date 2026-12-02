@@ -10,16 +10,15 @@ from __future__ import annotations
 
 import math
 import warnings
-from typing import Optional, Union
+from typing import Union
 
 import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from healpix_analyse.fft_local import LocalFFT, _next_power_of_two
 from healpix_analyse._ellipsoid import canonicalize_ellipsoid
-
+from healpix_analyse.fft_local import LocalFFT, _next_power_of_two
 
 ArrayLike = Union[np.ndarray, torch.Tensor]
 
@@ -132,11 +131,11 @@ class HealPixFFTConv(nn.Module):
         cell_ids,
         ellipsoid: str = "sphere",
         max_patch_radius_deg: float = 10.0,
-        pixel_size_rad: Optional[float] = None,
-        grid_size: Optional[int] = None,
+        pixel_size_rad: float | None = None,
+        grid_size: int | None = None,
         use_norm: bool = False,
         dtype: torch.dtype = torch.float32,
-        device: Optional[Union[str, torch.device]] = None,
+        device: str | torch.device | None = None,
         cache_kernel_fft: bool = True,
         projection: str = "average",
     ) -> None:
@@ -210,8 +209,8 @@ class HealPixFFTConv(nn.Module):
         else:
             self.norm = None
 
-        self._cached_kernel_fft: Optional[torch.Tensor] = None
-        self._cached_weight_version: Optional[int] = None
+        self._cached_kernel_fft: torch.Tensor | None = None
+        self._cached_weight_version: int | None = None
 
     @property
     def device(self) -> torch.device:

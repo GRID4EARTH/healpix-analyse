@@ -159,6 +159,7 @@ def _package_info():
 
 def _has_backend():
     import inspect
+
     from healpix_analyse.down import HealPixDown
     return "backend" in inspect.signature(HealPixDown).parameters
 

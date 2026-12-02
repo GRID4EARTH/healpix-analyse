@@ -48,11 +48,8 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 from pyproj import Geod
 
-from ._topology import (
-    Connectivity,
-    nested_neighbours,
-)
 from healpix_analyse._ellipsoid import canonicalize_ellipsoid
+from healpix_analyse._topology import Connectivity, nested_neighbours
 
 try:
     import torch

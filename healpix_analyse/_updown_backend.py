@@ -51,7 +51,7 @@ from __future__ import annotations
 
 import math
 import os
-from typing import NamedTuple, Optional
+from typing import NamedTuple
 
 import numpy as np
 import torch
@@ -88,7 +88,7 @@ def check_backend(backend: str) -> str:
 # Contiguous NESTED blocks
 # ===========================================================================
 
-def nested_blocks(cell_ids: Optional[np.ndarray]) -> bool:
+def nested_blocks(cell_ids: np.ndarray | None) -> bool:
     """True when every group of 4 consecutive cells holds the 4 children of one
     parent, in order, and the parents increase.
 

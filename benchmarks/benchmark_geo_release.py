@@ -10,19 +10,23 @@ import gc
 import importlib.metadata
 import json
 import os
-from pathlib import Path
 import platform
 import time
+from pathlib import Path
 
 import numpy as np
+from benchmark_gaussian_filter import (
+    healpix_local_coordinates,
+    patch,
+    synthetic_scene,
+)
 from healpix_geo import nested
 
-from benchmark_gaussian_filter import (
-    healpix_local_coordinates, patch, synthetic_scene,
-)
 import healpix_analyse._neighbourhood as neighbourhood
 from healpix_analyse.radial_filter import (
-    _clear_filter_caches, configure_radial_filter_cache, gaussian_filter,
+    _clear_filter_caches,
+    configure_radial_filter_cache,
+    gaussian_filter,
     radial_filter_cache_info,
 )
 

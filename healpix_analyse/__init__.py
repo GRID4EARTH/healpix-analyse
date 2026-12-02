@@ -42,131 +42,42 @@ Connected components::
 # Multi-resolution operators
 # ---------------------------------------------------------------------------
 
-from healpix_analyse.down import HealPixDown
-from healpix_analyse.up import HealPixUp
-from healpix_analyse.large_conv import GaussianPlan, LargeConv, down_up_blur, gaussian_plan
-from healpix_analyse.fft_conv import HealPixFFTConv
-from healpix_analyse.geo_fft import HealPixGeoFFT, geo_fft_convolve
-
-from healpix_analyse.decomp import (
-    HealPixDecomp,
-    HealPixPyramid,
-    HealPixWeightedPyramid,
+from healpix_analyse.alm_latlon import (
+    alm2map_latlon,
+    anafast_latlon,
+    build_rings_from_latlon,
+    compute_weights,
+    grid_summary,
+    map2alm_latlon,
 )
-
-from healpix_analyse.kernel_pyramid import (
-    HealPixKernelPyramid,
-    kernel_gaussian,
-    kernel_exponential,
-    kernel_lorentzian,
-    kernel_beta,
-    kernel_anisotropic_gaussian,
-)
-
-from healpix_analyse.pyramid_conv import HealPixPyramidConv
-
-from healpix_analyse.wide_conv import HealPixWideConv
-
-from healpix_analyse.divcurl import (
-    HealPixDivCurl,
-    HealPixMultiScaleDivCurl,
-    HealPixDivCurlPyramid,
-)
-
-from healpix_analyse.resample import (
-    HealPixResampler,
-    resample_healpix,
-    resample_to_latlon_grid,
-)
-from healpix_analyse.healpix_interp import get_interp_val, get_interp_weights
-from healpix_analyse.convol import HealPixConv, HealPixConvTranspose
-from healpix_analyse.patches import HealPixPatches
 from healpix_analyse.attention import (
     DEFAULT_WINDOW_SHIFT,
     WINDOW_SHIFTS,
     HealPixNeighbourhoodAttention,
     HealPixWindowAttention,
 )
-from healpix_analyse.morphology import binary_dilation, binary_erosion
-
 
 # ---------------------------------------------------------------------------
-# Spherical harmonic transforms
+# Batched data augmentation (GPU, per-sample random draws)
 # ---------------------------------------------------------------------------
-
-from healpix_analyse.healpix_sht import HEALPixSHT
-from healpix_analyse.alm_latlon import (
-    build_rings_from_latlon,
-    anafast_latlon,
-    map2alm_latlon,
-    alm2map_latlon,
-    compute_weights,
-    grid_summary,
+from healpix_analyse.augment import (
+    AdditiveNoise,
+    AugmentPlan,
+    AugmentResult,
+    HealPixAugment,
+    RandomCrop,
+    RandomFlip,
+    RandomGaugeRotation,
+    RandomMask,
+    RandomRotation,
+    RandomShift,
+    RandomSO3,
+    RandomZoom,
+    Rotation3D,
+    TangentLinear,
+    gauge_rotate,
+    neighbour_mismatch,
 )
-
-
-# ---------------------------------------------------------------------------
-# Local flat-sky FFT
-# ---------------------------------------------------------------------------
-
-from healpix_analyse.fft_local import (
-    LocalFFT,
-    fft as local_fft,
-    ifft as local_ifft,
-    ps as local_ps,
-)
-
-
-# ---------------------------------------------------------------------------
-# Wavelet power spectrum (NaN- and mask-aware, differentiable)
-# ---------------------------------------------------------------------------
-
-from healpix_analyse.wavelet_spectrum import (
-    HealPixWaveletSpectrum,
-    HealPixIsotropicWaveletSpectrum,
-    wavelet_power_spectrum,
-    wavelet_morlet,
-    wavelet_morlet_isotropic,
-)
-
-
-# ---------------------------------------------------------------------------
-# Minkowski functionals
-# ---------------------------------------------------------------------------
-
-from healpix_analyse.minkowski import (
-    minkowski_functionals,
-    minkowski_curves,
-    build_healpix_adjacency,
-    minkowski_functionals_healpix,
-    minkowski_curves_healpix,
-)
-
-
-# ---------------------------------------------------------------------------
-# HEALPix physical-radius neighbourhood reductions
-#
-# These operations use physical/geodesic neighbourhood definitions rather
-# than immediate HEALPix topological adjacency.
-# ---------------------------------------------------------------------------
-
-from healpix_analyse.neighbour_reduce import (
-    HealPixNeighbourReducer,
-    neighbour_reduce,
-    median_filter,
-    mean_filter,
-    min_filter,
-    max_filter,
-)
-
-from healpix_analyse.gradient import (
-    HealPixGradient,
-    directional_derivative,
-    gradient,
-    gradient_magnitude,
-)
-
-from .directional_filter import directional_filter
 
 # ---------------------------------------------------------------------------
 # HEALPix connected components
@@ -185,25 +96,18 @@ from .directional_filter import directional_filter
 # delegates direction-preserving immediate-neighbour access to healpix-geo /
 # CDSHEALPix.
 # ---------------------------------------------------------------------------
-
 from healpix_analyse.components import (
-    connected_components,
-    component_size,
     component_area,
+    component_size,
+    connected_components,
     healpix_cell_area,
     remove_small_components,
 )
-
-from healpix_analyse.multiorder_filter import multiorder_filter_operator
-from healpix_analyse.radial_filter import (
-    FilterOperator,
-    apply_filter_operator,
-    configure_radial_filter_cache,
-    gaussian_filter,
-    gaussian_filter_operator,
-    radial_filter,
-    radial_filter_operator,
-    radial_filter_cache_info,
+from healpix_analyse.convol import HealPixConv, HealPixConvTranspose
+from healpix_analyse.decomp import (
+    HealPixDecomp,
+    HealPixPyramid,
+    HealPixWeightedPyramid,
 )
 
 # ---------------------------------------------------------------------------
@@ -213,57 +117,136 @@ from healpix_analyse.radial_filter import (
 # subject to the DINOv3 License; nothing of it is vendored here (see
 # docs/other/dino.md).
 # ---------------------------------------------------------------------------
-
 from healpix_analyse.dino import (
-    GetDINOV3SAT,
     DINOEmbedding,
+    GetDINOV3SAT,
     load_dinov3_sat,
     nested_to_tiles,
     tiles_to_nested,
 )
-
-# ---------------------------------------------------------------------------
-# Batched data augmentation (GPU, per-sample random draws)
-# ---------------------------------------------------------------------------
-
-from healpix_analyse.augment import (
-    HealPixAugment,
-    AugmentPlan,
-    AugmentResult,
-    RandomRotation,
-    RandomSO3,
-    RandomShift,
-    RandomZoom,
-    RandomFlip,
-    Rotation3D,
-    TangentLinear,
-    RandomGaugeRotation,
-    AdditiveNoise,
-    RandomMask,
-    RandomCrop,
-    gauge_rotate,
-    neighbour_mismatch,
+from healpix_analyse.directional_filter import directional_filter
+from healpix_analyse.divcurl import (
+    HealPixDivCurl,
+    HealPixDivCurlPyramid,
+    HealPixMultiScaleDivCurl,
 )
+from healpix_analyse.down import HealPixDown
+from healpix_analyse.fft_conv import HealPixFFTConv
+
+# ---------------------------------------------------------------------------
+# Local flat-sky FFT
+# ---------------------------------------------------------------------------
+from healpix_analyse.fft_local import (
+    LocalFFT,
+)
+from healpix_analyse.fft_local import (
+    fft as local_fft,
+)
+from healpix_analyse.fft_local import (
+    ifft as local_ifft,
+)
+from healpix_analyse.fft_local import (
+    ps as local_ps,
+)
+from healpix_analyse.geo_fft import HealPixGeoFFT, geo_fft_convolve
+from healpix_analyse.gradient import (
+    HealPixGradient,
+    directional_derivative,
+    gradient,
+    gradient_magnitude,
+)
+from healpix_analyse.healpix_interp import get_interp_val, get_interp_weights
+
+# ---------------------------------------------------------------------------
+# Spherical harmonic transforms
+# ---------------------------------------------------------------------------
+from healpix_analyse.healpix_sht import HEALPixSHT
+from healpix_analyse.kernel_pyramid import (
+    HealPixKernelPyramid,
+    kernel_anisotropic_gaussian,
+    kernel_beta,
+    kernel_exponential,
+    kernel_gaussian,
+    kernel_lorentzian,
+)
+from healpix_analyse.large_conv import GaussianPlan, LargeConv, down_up_blur, gaussian_plan
 
 # ---------------------------------------------------------------------------
 # AI layers: masked normalisation, pooling and positional encodings (#109)
 # ---------------------------------------------------------------------------
-
 from healpix_analyse.masked_norm import (
-    HealPixGroupNorm,
-    HealPixLayerNorm,
     HealPixBatchNorm,
     HealPixGlobalPool,
+    HealPixGroupNorm,
+    HealPixLayerNorm,
     HealPixRegionPool,
     global_pool,
     region_pool,
 )
+
+# ---------------------------------------------------------------------------
+# Minkowski functionals
+# ---------------------------------------------------------------------------
+from healpix_analyse.minkowski import (
+    build_healpix_adjacency,
+    minkowski_curves,
+    minkowski_curves_healpix,
+    minkowski_functionals,
+    minkowski_functionals_healpix,
+)
+from healpix_analyse.morphology import binary_dilation, binary_erosion
+from healpix_analyse.multiorder_filter import multiorder_filter_operator
+
+# ---------------------------------------------------------------------------
+# HEALPix physical-radius neighbourhood reductions
+#
+# These operations use physical/geodesic neighbourhood definitions rather
+# than immediate HEALPix topological adjacency.
+# ---------------------------------------------------------------------------
+from healpix_analyse.neighbour_reduce import (
+    HealPixNeighbourReducer,
+    max_filter,
+    mean_filter,
+    median_filter,
+    min_filter,
+    neighbour_reduce,
+)
+from healpix_analyse.patches import HealPixPatches
 from healpix_analyse.positional_encoding import (
     HealPixPositionalEncoding,
+    clear_positional_encoding_cache,
     healpix_positional_encoding,
     positional_encoding_cache_info,
-    clear_positional_encoding_cache,
 )
+from healpix_analyse.pyramid_conv import HealPixPyramidConv
+from healpix_analyse.radial_filter import (
+    FilterOperator,
+    apply_filter_operator,
+    configure_radial_filter_cache,
+    gaussian_filter,
+    gaussian_filter_operator,
+    radial_filter,
+    radial_filter_cache_info,
+    radial_filter_operator,
+)
+from healpix_analyse.resample import (
+    HealPixResampler,
+    resample_healpix,
+    resample_to_latlon_grid,
+)
+from healpix_analyse.up import HealPixUp
+
+# ---------------------------------------------------------------------------
+# Wavelet power spectrum (NaN- and mask-aware, differentiable)
+# ---------------------------------------------------------------------------
+from healpix_analyse.wavelet_spectrum import (
+    HealPixIsotropicWaveletSpectrum,
+    HealPixWaveletSpectrum,
+    wavelet_morlet,
+    wavelet_morlet_isotropic,
+    wavelet_power_spectrum,
+)
+from healpix_analyse.wide_conv import HealPixWideConv
 
 __all__ = [
     # ------------------------------------------------------------------

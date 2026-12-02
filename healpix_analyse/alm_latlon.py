@@ -46,7 +46,7 @@ from __future__ import annotations
 
 import math
 import warnings
-from typing import List, Optional, Tuple, Union
+from typing import Union
 
 import numpy as np
 import torch
@@ -54,7 +54,7 @@ import torch
 # ---------------------------------------------------------------------------
 # Type alias
 # ---------------------------------------------------------------------------
-ArrayLike = Union[np.ndarray, torch.Tensor, List[float]]
+ArrayLike = Union[np.ndarray, torch.Tensor, list[float]]
 
 
 # ===========================================================================
@@ -200,7 +200,7 @@ def _lmax_from_nalm(n_alm: int) -> int:
     return lmax
 
 
-def _check_uniform_phi(phi: np.ndarray, tol: float = 1e-10) -> Tuple[bool, float]:
+def _check_uniform_phi(phi: np.ndarray, tol: float = 1e-10) -> tuple[bool, float]:
     """
     Decide whether the longitudes in a ring are uniformly spaced (Δφ = 2π/N).
 
@@ -235,9 +235,9 @@ def _check_uniform_phi(phi: np.ndarray, tol: float = 1e-10) -> Tuple[bool, float
 # ===========================================================================
 
 def _parse_phi_list(
-    ring_phi_list: Union[List[np.ndarray], np.ndarray],
+    ring_phi_list: list[np.ndarray] | np.ndarray,
     ring_counts: np.ndarray,
-) -> List[np.ndarray]:
+) -> list[np.ndarray]:
     """
     Accept ring_phi_list either as a list of per-ring arrays or as a single
     flat array of length N_total, and return a list of per-ring float64 arrays.
@@ -258,7 +258,7 @@ def build_rings_from_latlon(
     lon: ArrayLike,
     atol: float = 1e-10,
     convention: str = "colatitude_rad",
-) -> Tuple[np.ndarray, List[np.ndarray], np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, list[np.ndarray], np.ndarray, np.ndarray]:
     """
     Group a flat list of N pixels into iso-latitude rings.
 
@@ -355,7 +355,7 @@ def build_rings_from_latlon(
 
 def compute_weights(
     ring_theta: np.ndarray,
-    ring_phi_list: List[np.ndarray],
+    ring_phi_list: list[np.ndarray],
     ring_counts: np.ndarray,
     quadrature: str = "trapeze",
 ) -> np.ndarray:
@@ -454,7 +454,7 @@ def compute_weights(
         )
 
     # --- longitude weights and final per-pixel weights ---
-    all_w: List[np.ndarray] = []
+    all_w: list[np.ndarray] = []
     for r in range(R):
         N_r   = int(ring_counts[r])
         phi_r = phi_list[r]
@@ -488,7 +488,7 @@ def compute_weights(
 
 def comp_tf_latlon(
     im: torch.Tensor,
-    ring_phi_list: List[np.ndarray],
+    ring_phi_list: list[np.ndarray],
     ring_counts: np.ndarray,
     pixel_weights: np.ndarray,
     mmax: int,
@@ -529,7 +529,7 @@ def comp_tf_latlon(
     R           = len(ring_counts)
     m_vec       = np.arange(mmax + 1, dtype=np.float64)
 
-    out: List[torch.Tensor] = []
+    out: list[torch.Tensor] = []
     offset = 0
 
     for r in range(R):
@@ -591,12 +591,12 @@ def comp_tf_latlon(
 # ===========================================================================
 
 def map2alm_latlon(
-    im: Union[np.ndarray, torch.Tensor],
+    im: np.ndarray | torch.Tensor,
     ring_theta: np.ndarray,
-    ring_phi_list: Union[List[np.ndarray], np.ndarray],
+    ring_phi_list: list[np.ndarray] | np.ndarray,
     ring_counts: np.ndarray,
     lmax: int = 64,
-    weights: Optional[Union[np.ndarray, str]] = None,
+    weights: np.ndarray | str | None = None,
     quadrature: str = "trapeze",
     limit_range: float = 1e10,
 ) -> torch.Tensor:
@@ -685,7 +685,7 @@ def map2alm_latlon(
     co_th = np.cos(ring_theta)   # [R]
 
     # --- step 2: Legendre projection for each m ---
-    alm_parts: List[torch.Tensor] = []
+    alm_parts: list[torch.Tensor] = []
 
     for m in range(lmax + 1):
         # Legendre polynomials at all ring colatitudes
@@ -723,9 +723,9 @@ def map2alm_latlon(
 def alm2map_latlon(
     alm: torch.Tensor,
     ring_theta: np.ndarray,
-    ring_phi_list: Union[List[np.ndarray], np.ndarray],
+    ring_phi_list: list[np.ndarray] | np.ndarray,
     ring_counts: np.ndarray,
-    lmax: Optional[int] = None,
+    lmax: int | None = None,
     limit_range: float = 1e10,
 ) -> torch.Tensor:
     """
@@ -819,7 +819,7 @@ def alm2map_latlon(
 
     # --- per-ring inverse DFT: f(θ_r, φ_j) = Re[ Σ_m ft[r,m] * exp(im φ_j) ] ---
     # (ft already carries the factor 2 of the m > 0 terms)
-    out_rings: List[torch.Tensor] = []
+    out_rings: list[torch.Tensor] = []
     m_vec = np.arange(lmax + 1, dtype=np.float64)
 
     for r in range(R):
@@ -851,12 +851,12 @@ def alm2map_latlon(
 # ===========================================================================
 
 def anafast_latlon(
-    im: Union[np.ndarray, torch.Tensor],
+    im: np.ndarray | torch.Tensor,
     ring_theta: np.ndarray,
-    ring_phi_list: Union[List[np.ndarray], np.ndarray],
+    ring_phi_list: list[np.ndarray] | np.ndarray,
     ring_counts: np.ndarray,
     lmax: int = 64,
-    weights: Optional[Union[np.ndarray, str]] = None,
+    weights: np.ndarray | str | None = None,
     quadrature: str = "trapeze",
     limit_range: float = 1e10,
 ) -> torch.Tensor:
@@ -918,7 +918,7 @@ def anafast_latlon(
 
 def grid_summary(
     ring_theta: np.ndarray,
-    ring_phi_list: Union[List[np.ndarray], np.ndarray],
+    ring_phi_list: list[np.ndarray] | np.ndarray,
     ring_counts: np.ndarray,
     lmax: int = 64,
 ) -> dict:

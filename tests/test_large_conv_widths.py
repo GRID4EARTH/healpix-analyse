@@ -5,22 +5,22 @@ from __future__ import annotations
 import math
 import warnings
 
+import healpix_geo.nested as hgn
 import numpy as np
 import pytest
 import torch
-import healpix_geo.nested as hgn
 
-from healpix_analyse import LargeConv, down_up_blur, gaussian_plan
-from healpix_analyse import large_conv
+from healpix_analyse import LargeConv, down_up_blur, gaussian_plan, large_conv
 from healpix_analyse.large_conv import (
     _blur_cached,
-    _edge_distance,
     _calibration,
+    _edge_distance,
     _impulse_width,
     _kernel_plan,
     _nominal_cell,
     _patch,
 )
+
 
 def _old_plan(kernel_sz, max_compact):
     fine_radius = (kernel_sz - 1) // 2

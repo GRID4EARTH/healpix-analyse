@@ -1,16 +1,12 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
-
-import math
-import time
-
-import numpy as np
-import torch
+from typing import Any, Union
 
 import healpix_geo
-
+import numpy as np
+import torch
 
 ArrayLike = Union[np.ndarray, torch.Tensor, Sequence[float], Sequence[int]]
 
@@ -35,7 +31,7 @@ class AlmCoeffs:
     alm: torch.Tensor
     l: torch.Tensor
     m: torch.Tensor
-    meta: Dict[str, Any]
+    meta: dict[str, Any]
 
     def __post_init__(self) -> None:
         if not torch.is_tensor(self.alm):
@@ -61,7 +57,7 @@ class AlmCoeffs:
     def is_batched(self) -> bool:
         return self.alm.ndim == 2
 
-    def clone(self) -> "AlmCoeffs":
+    def clone(self) -> AlmCoeffs:
         return AlmCoeffs(
             alm=self.alm.clone(),
             l=self.l.clone(),
@@ -71,9 +67,9 @@ class AlmCoeffs:
 
     def to(
         self,
-        device: Optional[Union[str, torch.device]] = None,
-        dtype: Optional[torch.dtype] = None,
-    ) -> "AlmCoeffs":
+        device: str | torch.device | None = None,
+        dtype: torch.dtype | None = None,
+    ) -> AlmCoeffs:
         return AlmCoeffs(
             alm=self.alm.to(device=device, dtype=dtype),
             l=self.l.to(device=device),
@@ -81,10 +77,10 @@ class AlmCoeffs:
             meta=dict(self.meta),
         )
 
-    def cpu(self) -> "AlmCoeffs":
+    def cpu(self) -> AlmCoeffs:
         return self.to(device="cpu")
 
-    def cuda(self) -> "AlmCoeffs":
+    def cuda(self) -> AlmCoeffs:
         return self.to(device="cuda")
 
 
@@ -138,7 +134,7 @@ class AlmTransform:
         ellipsoid: str = "sphere",
         method: str = "fft",
         dtype: torch.dtype = torch.float32,
-        device: Optional[Union[str, torch.device]] = None,
+        device: str | torch.device | None = None,
         debug: bool = False,
         lon: np.ndarray = None,
         lat: np.ndarray = None,
@@ -178,7 +174,7 @@ class AlmTransform:
             #self.idx_ordering = lon.argsort() # TODO: optimize knowing that it is already sorted
         else:
             raise NotImplementedError("For now, indexing_scheme must be '2D_array'")
-        
+
 
         # TODO: make more robust computaion because of possible wrap-around at the 0/360 boundary, currently assumes no wrap-around and that lons are sorted in ascending order
         lon_range = healpix_geo.ring.healpix_to_lonlat(cell_ids[0,-1], level, ellipsoid=ellipsoid)[0]
@@ -198,13 +194,13 @@ class AlmTransform:
 
         # TODO: optimize knowing that it is already sorted
         #theta_uniq, idx_ring = np.unique(lat[self.idx_ordering], return_inverse=True)
-    
+
         #self.n_rings = len(theta_uniq)
         #self.N_k = np.bincount(idx_ring)
         #self.N_max = int(np.max(self.N_k))
         #self.idx_ring = idx_ring
         #self.lon = (lon - np.min(lon))[self.idx_ordering]
-        
+
 
     # ------------------------------------------------------------------
     # Public API
@@ -254,7 +250,7 @@ class AlmTransform:
             plt.show()
 
         return phase
-        
+
     def fft(
         self,
         data_: ArrayLike,
@@ -262,7 +258,7 @@ class AlmTransform:
     ) -> ArrayLike:
         data_ = self._as_real_tensor(data_, device=self.device, dtype=self.dtype)
 
-        assert (self.pixel_shift >= 0).all() # assumes Eastern deviation only to be corrected 
+        assert (self.pixel_shift >= 0).all() # assumes Eastern deviation only to be corrected
 
         #data_shifted = torch.cat([data_[:,1:], data_[:,-1][:,None]], dim=1)  # shift data by one pixel to the right and pad by replicating the last pixel on the right
         data_shifted = torch.cat([data_[:,0][:,None], data_[:,:-1]], dim=1)  # shift data by one pixel to the right and pad by replicating the last pixel on the right
@@ -305,7 +301,7 @@ class AlmTransform:
 
         # 1D FFTs along latitudes, in parallel over longitudes
         # TODO: NUFFT or direct Legendre analysis for the second stage, currently only FFT stage implemented
-        out_fft = torch.fft.fft(out_fft, dim=0) 
+        out_fft = torch.fft.fft(out_fft, dim=0)
 
         return out_fft
 
@@ -333,7 +329,7 @@ class AlmTransform:
             "pipeline in the meantime — see docs/sht/powerspectra.md."
         )
 
-    
+
     @staticmethod
     def _infer_complex_dtype(dtype: torch.dtype) -> torch.dtype:
         if dtype == torch.float32:
@@ -343,7 +339,7 @@ class AlmTransform:
         raise ValueError("Unsupported real dtype")
 
     @staticmethod
-    def _resolve_device(device: Optional[Union[str, torch.device]]) -> torch.device:
+    def _resolve_device(device: str | torch.device | None) -> torch.device:
         if device is not None:
             return torch.device(device)
         return torch.device("cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu"))
@@ -351,7 +347,7 @@ class AlmTransform:
     @staticmethod
     def _as_long_tensor(
         x: ArrayLike,
-        device: Optional[Union[str, torch.device]] = None,
+        device: str | torch.device | None = None,
     ) -> torch.Tensor:
         if torch.is_tensor(x):
             return x.to(device=device, dtype=torch.long)
@@ -360,7 +356,7 @@ class AlmTransform:
     @staticmethod
     def _as_real_tensor(
         x: ArrayLike,
-        device: Optional[Union[str, torch.device]] = None,
+        device: str | torch.device | None = None,
         dtype: torch.dtype = torch.float32,
     ) -> torch.Tensor:
         if torch.is_tensor(x):

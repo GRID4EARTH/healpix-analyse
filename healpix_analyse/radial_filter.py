@@ -46,25 +46,24 @@ not part of this API.
 
 from __future__ import annotations
 
+import warnings
 from collections import OrderedDict
 from collections.abc import Callable
 from threading import RLock
 from typing import Any, NamedTuple
-import warnings
 
 import numpy as np
 import torch
 
-from ._neighbourhood import (
+from healpix_analyse._ellipsoid import canonicalize_ellipsoid
+from healpix_analyse._land_barrier import _SEARCH_FACTOR, barrier_pairs
+from healpix_analyse._neighbourhood import (
     _WGS84_AUTHALIC_RADIUS_M,
     CompactMetricNeighbourhoodGeometry,
     build_metric_neighbourhood_geometry,
     build_outside_domain_distances,
 )
-from ._land_barrier import _SEARCH_FACTOR, barrier_pairs
-from ._weighted_neighbourhood import compact_weighted_neighbourhood_reduce
-from healpix_analyse._ellipsoid import canonicalize_ellipsoid
-
+from healpix_analyse._weighted_neighbourhood import compact_weighted_neighbourhood_reduce
 
 ArrayLike = np.ndarray | torch.Tensor
 Kernel = Callable[[np.ndarray], Any]

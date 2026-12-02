@@ -9,17 +9,17 @@ algebraically exact up to floating-point round-off, including on masked maps.
 
 from __future__ import annotations
 
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
-from typing import Iterator, Optional, Sequence, Union
+from typing import Union
 
 import numpy as np
 import torch
 import torch.nn as nn
 
+from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 from healpix_analyse.down import HealPixDown
 from healpix_analyse.up import HealPixUp
-from healpix_analyse._ellipsoid import canonicalize_ellipsoid
-
 
 ArrayLike = Union[np.ndarray, torch.Tensor]
 
@@ -174,12 +174,12 @@ class HealPixDecomp(nn.Module):
         Jmax: int = -1,
         *,
         ellipsoid: str = "WGS84",
-        radius_deg: Optional[float] = None,
-        sigma_deg: Optional[float] = None,
+        radius_deg: float | None = None,
+        sigma_deg: float | None = None,
         weight_norm: str = "l1",
         up_norm: str = "col_l1",
         dtype: torch.dtype = torch.float32,
-        device: Optional[Union[str, torch.device]] = None,
+        device: str | torch.device | None = None,
         down_mode: str = "smooth",
     ) -> None:
         super().__init__()
@@ -399,7 +399,7 @@ class HealPixDecomp(nn.Module):
         )
 
     def compute_weighted(
-        self, data: ArrayLike, weights: Optional[ArrayLike] = None
+        self, data: ArrayLike, weights: ArrayLike | None = None
     ) -> HealPixWeightedPyramid:
         """Decompose a map that may contain NaN/missing values.
 
@@ -480,7 +480,7 @@ class HealPixDecomp(nn.Module):
 
     def _prepare_decomposition(
         self,
-        decomposition: Union[HealPixPyramid, Sequence[ArrayLike]],
+        decomposition: HealPixPyramid | Sequence[ArrayLike],
     ) -> tuple[list[torch.Tensor], tuple[int, ...], bool]:
         if isinstance(decomposition, HealPixPyramid):
             self._validate_pyramid_metadata(decomposition)
@@ -493,7 +493,7 @@ class HealPixDecomp(nn.Module):
             )
 
         prepared: list[torch.Tensor] = []
-        leading_shape: Optional[tuple[int, ...]] = None
+        leading_shape: tuple[int, ...] | None = None
         all_numpy = True
         for j, (band, size) in enumerate(zip(bands, self.sizes)):
             tensor, shape, is_numpy = self._prepare_map(
@@ -514,7 +514,7 @@ class HealPixDecomp(nn.Module):
 
     def invert(
         self,
-        decomposition: Union[HealPixPyramid, HealPixWeightedPyramid, Sequence[ArrayLike]],
+        decomposition: HealPixPyramid | HealPixWeightedPyramid | Sequence[ArrayLike],
         *,
         restore_mask: bool = True,
         eps: float = 1e-8,
@@ -573,7 +573,7 @@ class HealPixDecomp(nn.Module):
 
     def expand(
         self,
-        decomposition: Union[HealPixPyramid, Sequence[ArrayLike]],
+        decomposition: HealPixPyramid | Sequence[ArrayLike],
     ) -> tuple[ArrayLike, ...]:
         """Lift every band to the fine grid so their direct sum reconstructs.
 

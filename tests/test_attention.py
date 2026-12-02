@@ -1,6 +1,5 @@
 """Tests of healpix_analyse.attention (issue #109, section 3)."""
 
-import math
 
 import numpy as np
 import pytest
@@ -8,16 +7,16 @@ import torch
 import torch.nn.functional as F
 
 import healpix_analyse.attention as att
+from healpix_analyse._attention_backend import (
+    _HAS_TRITON,
+    neighbourhood_attention,
+    neighbourhood_attention_naive,
+)
 from healpix_analyse.attention import (
     DEFAULT_WINDOW_SHIFT,
     WINDOW_SHIFTS,
     HealPixNeighbourhoodAttention,
     HealPixWindowAttention,
-)
-from healpix_analyse._attention_backend import (
-    _HAS_TRITON,
-    neighbourhood_attention,
-    neighbourhood_attention_naive,
 )
 
 HAS_CUDA = torch.cuda.is_available()

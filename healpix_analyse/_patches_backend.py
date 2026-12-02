@@ -32,7 +32,6 @@ from __future__ import annotations
 
 import contextlib
 from dataclasses import dataclass, field
-from typing import Optional
 
 import torch
 
@@ -75,11 +74,11 @@ class PatchGeometry:
     M: int
     G: int
     P: int
-    _tmap: Optional[tuple] = field(default=None, repr=False)
+    _tmap: tuple | None = field(default=None, repr=False)
     _norms: dict = field(default_factory=dict, repr=False)
-    _idx64: Optional[torch.Tensor] = field(default=None, repr=False)
+    _idx64: torch.Tensor | None = field(default=None, repr=False)
     _wcast: dict = field(default_factory=dict, repr=False)
-    _footprint: Optional[torch.Tensor] = field(default=None, repr=False)
+    _footprint: torch.Tensor | None = field(default=None, repr=False)
 
     def footprint(self):
         """``(fp [M, F] int32, shift)``: the blocks of ``2**shift`` consecutive

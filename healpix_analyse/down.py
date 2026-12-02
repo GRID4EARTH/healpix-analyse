@@ -47,12 +47,13 @@ Dependencies: numpy, torch, healpix_geo.
 from __future__ import annotations
 
 import warnings
-from typing import Optional, Tuple, Union
+from typing import Union
 
+import healpix_geo
 import numpy as np
 import torch
 import torch.nn as nn
-import healpix_geo
+
 from healpix_analyse import _updown_backend as _ub
 from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 
@@ -77,8 +78,8 @@ def _prepare_input(
     x: ArrayLike,
     device: torch.device,
     dtype: torch.dtype,
-    keep: Tuple[torch.dtype, ...] = (),
-) -> Tuple[torch.Tensor, bool, Tuple[int, ...]]:
+    keep: tuple[torch.dtype, ...] = (),
+) -> tuple[torch.Tensor, bool, tuple[int, ...]]:
     """
     Convert an input array / tensor into a 2-D torch.Tensor [rows, N].
 
@@ -111,7 +112,7 @@ def _prepare_input(
 def _restore_output(
     t: torch.Tensor,
     is_numpy: bool,
-    lead: Tuple[int, ...],
+    lead: tuple[int, ...],
 ) -> ArrayLike:
     """
     Convert a 2-D torch.Tensor [rows, N_out] back to the original format.
@@ -224,7 +225,7 @@ class _SparseOperatorMixin:
                     and self._compute_dtype() in _ub._TRITON_DTYPES)
 
     def _register_sparse(
-        self, M: torch.Tensor, div: Optional[torch.Tensor] = None
+        self, M: torch.Tensor, div: torch.Tensor | None = None
     ) -> None:
         """
         Store ``M`` (a sparse ``[R, C]`` matrix) and the operator of the
@@ -289,8 +290,8 @@ class _SparseOperatorMixin:
     def _apply_sparse(
         self,
         t: torch.Tensor,
-        div: Optional[torch.Tensor] = None,
-        out_dtype: Optional[torch.dtype] = None,
+        div: torch.Tensor | None = None,
+        out_dtype: torch.dtype | None = None,
         csr: bool = False,
     ) -> torch.Tensor:
         """
@@ -465,11 +466,11 @@ class HealPixDown(_SparseOperatorMixin, nn.Module):
         level: int,
         mode: str = "smooth",
         ellipsoid: str = "WGS84",
-        radius_deg: Optional[float] = None,
-        sigma_deg: Optional[float] = None,
+        radius_deg: float | None = None,
+        sigma_deg: float | None = None,
         weight_norm: str = "l1",
-        cell_ids: Optional[ArrayLike] = None,
-        device: Optional[Union[str, torch.device]] = None,
+        cell_ids: ArrayLike | None = None,
+        device: str | torch.device | None = None,
         dtype: torch.dtype = torch.float32,
         skipna: bool = False,
         backend: str = "auto",
@@ -885,7 +886,7 @@ class HealPixDown(_SparseOperatorMixin, nn.Module):
         delta = torch.where(torch.isfinite(delta), delta, torch.zeros_like(delta))
         return y + delta.to(y.dtype)[:, None]
 
-    def _children(self) -> Tuple[torch.Tensor, torch.Tensor]:
+    def _children(self) -> tuple[torch.Tensor, torch.Tensor]:
         """
         ``(idx, valid)``, both ``[N_out, 4]``: positions of the 4 children
         of every output cell in the input, and whether each is present.
@@ -902,7 +903,7 @@ class HealPixDown(_SparseOperatorMixin, nn.Module):
 
     def _gather_children(
         self, t: torch.Tensor
-    ) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
+    ) -> tuple[torch.Tensor, torch.Tensor | None]:
         """
         Gather the 4 NESTED children of every output cell (``mode="mean"``).
 
@@ -1026,7 +1027,7 @@ class HealPixDown(_SparseOperatorMixin, nn.Module):
 
     def forward(
         self, x: ArrayLike
-    ) -> Tuple[ArrayLike, np.ndarray]:
+    ) -> tuple[ArrayLike, np.ndarray]:
         """
         Apply the downsampling operator.
 

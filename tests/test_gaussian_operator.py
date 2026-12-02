@@ -28,9 +28,9 @@ from healpix_analyse import (
 )
 from healpix_analyse._neighbourhood import build_outside_domain_distances
 from healpix_analyse.radial_filter import (
+    _REFERENCE_SIGMA_CELLS,
     _cell_size_m,
     _clear_filter_caches,
-    _REFERENCE_SIGMA_CELLS,
 )
 
 _WGS84 = Geod(ellps="WGS84")

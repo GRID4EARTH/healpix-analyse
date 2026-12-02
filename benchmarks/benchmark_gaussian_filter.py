@@ -14,7 +14,6 @@ from pyproj import Geod
 
 from healpix_analyse.radial_filter import _clear_filter_caches, gaussian_filter
 
-
 AUTHALIC_RADIUS_M = 6_371_007.1809
 PATCH_CENTER = (2.0, 48.0)
 WGS84 = Geod(ellps="WGS84")

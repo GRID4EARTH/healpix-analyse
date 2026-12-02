@@ -10,24 +10,24 @@ and outward-normal scalar curl.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import math
-from typing import Iterator, Optional, Sequence, Union
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
+from typing import Union
 
 import healpix_geo
 import numpy as np
 import torch
 import torch.nn as nn
 
+from healpix_analyse._ellipsoid import canonicalize_ellipsoid
+from healpix_analyse._stencil_backend import divcurl_contract, divcurl_embed
 from healpix_analyse.convol import (
-    HealPixConv,
     _DEFAULT_CACHE_DIR,
+    HealPixConv,
     _build_rotation_matrices,
 )
 from healpix_analyse.decomp import HealPixDecomp, HealPixPyramid
-from healpix_analyse._ellipsoid import canonicalize_ellipsoid
-from healpix_analyse._stencil_backend import divcurl_contract, divcurl_embed
-
 
 ArrayLike = Union[np.ndarray, torch.Tensor]
 
@@ -160,7 +160,7 @@ class HealPixDivCurl(nn.Module):
         cell_ids=None,
         *,
         kernel_sz: int = 3,
-        sigma_pix: Optional[float] = None,
+        sigma_pix: float | None = None,
         n_gauges: int = 1,
         gauge_type: str = "phi",
         gauge_reduce: str = "mean",
@@ -169,7 +169,7 @@ class HealPixDivCurl(nn.Module):
         ref_direction=None,
         ellipsoid: str = "sphere",
         dtype: torch.dtype = torch.float32,
-        device: Optional[Union[str, torch.device]] = None,
+        device: str | torch.device | None = None,
         cache_dir=_DEFAULT_CACHE_DIR,
     ) -> None:
         ellipsoid = canonicalize_ellipsoid(ellipsoid)
@@ -410,16 +410,16 @@ class HealPixMultiScaleDivCurl(nn.Module):
         decomp: HealPixDecomp,
         *,
         kernel_sz: int = 3,
-        sigma_pix: Optional[float] = None,
+        sigma_pix: float | None = None,
         n_gauges: int = 1,
         gauge_type: str = "phi",
         gauge_reduce: str = "mean",
         radius_m: float = 6_371_008.8,
         singularity_lonlat=None,
         ref_direction=None,
-        ellipsoid: Optional[str] = None,
-        dtype: Optional[torch.dtype] = None,
-        device: Optional[Union[str, torch.device]] = None,
+        ellipsoid: str | None = None,
+        dtype: torch.dtype | None = None,
+        device: str | torch.device | None = None,
         cache_dir=_DEFAULT_CACHE_DIR,
     ) -> None:
         if ellipsoid is not None:
@@ -478,7 +478,7 @@ class HealPixMultiScaleDivCurl(nn.Module):
                 raise ValueError(f"Pyramid cell_ids do not match at band {index}")
 
     def forward(
-        self, pyramid: Union[HealPixPyramid, Sequence[ArrayLike]]
+        self, pyramid: HealPixPyramid | Sequence[ArrayLike]
     ) -> HealPixDivCurlPyramid:
         """Return one divergence/curl map for every native-resolution band."""
         if isinstance(pyramid, HealPixPyramid):
@@ -499,7 +499,7 @@ class HealPixMultiScaleDivCurl(nn.Module):
         )
 
     def compute(
-        self, pyramid: Union[HealPixPyramid, Sequence[ArrayLike]]
+        self, pyramid: HealPixPyramid | Sequence[ArrayLike]
     ) -> HealPixDivCurlPyramid:
         """Alias for :meth:`forward`."""
         return self.forward(pyramid)

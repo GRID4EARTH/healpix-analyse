@@ -34,13 +34,13 @@ import argparse
 import json
 import math
 import statistics
-import sys
 import time
 
 import numpy as np
 import torch
 
 from healpix_analyse import _augment_backend as ab
+from healpix_analyse._augment_backend import fused_augment_triton
 from healpix_analyse.augment import (
     AdditiveNoise,
     HealPixAugment,
@@ -53,7 +53,6 @@ from healpix_analyse.augment import (
     RandomZoom,
 )
 from healpix_analyse.healpix_interp import get_interp_weights
-from healpix_analyse._augment_backend import fused_augment_triton
 
 
 def _peak_bw(dev):

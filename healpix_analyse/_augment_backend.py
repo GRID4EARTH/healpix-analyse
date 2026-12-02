@@ -36,7 +36,6 @@ from __future__ import annotations
 import math
 import os
 import warnings
-from typing import Optional
 
 import torch
 

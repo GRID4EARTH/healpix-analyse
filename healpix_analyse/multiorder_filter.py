@@ -55,18 +55,17 @@ import heapq
 import warnings
 
 import numpy as np
-
 from healpix_geo import nested
 
-from ._neighbourhood import _wgs84_distance
-from ._topology import nested_neighbours
-from .radial_filter import (
+from healpix_analyse._ellipsoid import canonicalize_ellipsoid
+from healpix_analyse._neighbourhood import _wgs84_distance
+from healpix_analyse._topology import nested_neighbours
+from healpix_analyse.radial_filter import (
     FilterOperator,
     _normalise,
     _validate_normalization,
     _validate_positive_finite,
 )
-from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 
 _NORMALIZATIONS = ("present", "source")
 _CORRECTIONS = ("none", "lattice")

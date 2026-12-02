@@ -1,8 +1,10 @@
 """Validate the adapted checkout against healpy, including high levels."""
 import json
 from pathlib import Path
-import numpy as np
+
 import healpy as hp
+import numpy as np
+
 from healpix_analyse._topology import nested_neighbours
 
 rng = np.random.default_rng(20260908)

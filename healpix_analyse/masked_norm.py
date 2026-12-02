@@ -49,14 +49,11 @@ of ``x``, no atomics), plain PyTorch elsewhere; both are deterministic.
 
 from __future__ import annotations
 
-import math
 import os
-from typing import Optional, Sequence
 
 import numpy as np
 import torch
 import torch.nn as nn
-import torch.nn.functional as F
 
 try:  # Triton is an optional extra
     import triton
@@ -93,7 +90,7 @@ _TRITON_DTYPES = (torch.float32, torch.float16, torch.bfloat16)
 # Inputs, masks and weights
 # ===========================================================================
 
-def _check_x(x: torch.Tensor, C: Optional[int] = None) -> torch.Tensor:
+def _check_x(x: torch.Tensor, C: int | None = None) -> torch.Tensor:
     if not isinstance(x, torch.Tensor):
         raise TypeError("x must be a torch.Tensor of shape [B, C, N].")
     if x.dim() != 3:
@@ -109,7 +106,7 @@ def _check_fill(fill: str) -> str:
     return fill
 
 
-def _mask_3d(mask, x: torch.Tensor) -> Optional[torch.Tensor]:
+def _mask_3d(mask, x: torch.Tensor) -> torch.Tensor | None:
     """The mask as a 3-D tensor ``[B|1, C|1, N]`` on the device of ``x``.
 
     Accepts ``[N]`` (every sample and channel), ``[B, N]`` (one mask per
@@ -138,7 +135,7 @@ def _compute_dtype(dtype: torch.dtype) -> torch.dtype:
     return torch.float32 if dtype in (torch.float16, torch.bfloat16) else dtype
 
 
-def _weights(x: torch.Tensor, m: Optional[torch.Tensor]) -> torch.Tensor:
+def _weights(x: torch.Tensor, m: torch.Tensor | None) -> torch.Tensor:
     """Cell weights ``[B, C, N]`` in the compute dtype: the mask clamped to
     [0, 1] (non-finite mask values count as 0) times ``isfinite(x)``."""
     cdt = _compute_dtype(x.dtype)
@@ -150,7 +147,7 @@ def _weights(x: torch.Tensor, m: Optional[torch.Tensor]) -> torch.Tensor:
     return mw * finite.to(cdt)
 
 
-def _validity(x: torch.Tensor, m: Optional[torch.Tensor]):
+def _validity(x: torch.Tensor, m: torch.Tensor | None):
     """``(valid, cov)``: ``valid`` the bool ``[B, C, N]`` of the cells of
     weight > 0; ``cov`` None for a binary mask (None or bool: the weight is
     ``valid``), else the clamped coverage ``[B|1, C|1, N]`` in the compute
@@ -1525,7 +1522,7 @@ class HealPixBatchNorm(_MaskedNormMixin, nn.BatchNorm1d):
         element-wise kernel (forward) and the matching backward.
     """
 
-    def __init__(self, num_features: int, eps: float = 1e-5, momentum: Optional[float] = 0.1,
+    def __init__(self, num_features: int, eps: float = 1e-5, momentum: float | None = 0.1,
                  affine: bool = True, track_running_stats: bool = True,
                  fill: str = "zero", backend: str = "auto", device=None, dtype=None):
         super().__init__(num_features, eps, momentum, affine, track_running_stats,
@@ -1811,7 +1808,7 @@ def _layout_to(lay, device):
 
 
 def region_pool(x, regions, mask=None, mode: str = "mean", fill: str = "zero",
-                n_regions: Optional[int] = None, return_weight: bool = False,
+                n_regions: int | None = None, return_weight: bool = False,
                 backend: str = "auto"):
     """Masked pooling of ``[B, C, N]`` HEALPix data over labelled regions.
 
@@ -1878,7 +1875,7 @@ class HealPixRegionPool(nn.Module):
     _LAYOUT_TENSORS = ("idx", "pad", "perm", "offs", "labels")
 
     def __init__(self, regions, mode: str = "mean", fill: str = "zero",
-                 n_regions: Optional[int] = None, backend: str = "auto"):
+                 n_regions: int | None = None, backend: str = "auto"):
         super().__init__()
         if mode not in POOL_MODES:
             raise ValueError(f"mode must be one of {POOL_MODES}; got {mode!r}.")

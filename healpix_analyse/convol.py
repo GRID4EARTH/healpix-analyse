@@ -19,15 +19,14 @@ import json
 import math
 import os
 from pathlib import Path
-from typing import Optional, Union
+from typing import Union
 
+import healpix_geo
 import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-import healpix_geo
-from healpix_analyse.healpix_interp import get_interp_weights
-from healpix_analyse._ellipsoid import authalic_scale, canonicalize_ellipsoid
+
 from healpix_analyse._conv_backend import (
     BACKENDS,
     build_gather_map,
@@ -36,6 +35,8 @@ from healpix_analyse._conv_backend import (
     gauge_conv_transpose,
     tap_geometry,
 )
+from healpix_analyse._ellipsoid import authalic_scale, canonicalize_ellipsoid
+from healpix_analyse.healpix_interp import get_interp_weights
 
 ArrayLike = Union[np.ndarray, torch.Tensor]
 
@@ -153,7 +154,7 @@ def _load_geometry_cache(
     cache_dir: Path,
     key: str,
     device: torch.device,
-) -> "dict | None":
+) -> dict | None:
     """
     Try to load precomputed geometry buffers from disk.
 
@@ -188,7 +189,7 @@ def _save_geometry_cache(
     tap_w:      torch.Tensor,   # [P, 4, G, K]
     sort_order: torch.Tensor,   # [K]
     inv_order:  torch.Tensor,   # [K]
-    support:    "torch.Tensor | None" = None,   # [G, K*P]
+    support:    torch.Tensor | None = None,   # [G, K*P]
 ) -> None:
     """Save geometry buffers to disk as CPU tensors (weights in their own dtype)."""
     try:
@@ -857,7 +858,7 @@ class HealPixConv(nn.Module):
         kernel_sz: int = 3,
         n_gauges: int = 1,
         gauge_type: str = "phi",
-        singularity_lonlat: Optional[tuple[float, float]] = None,
+        singularity_lonlat: tuple[float, float] | None = None,
         ref_direction=None,
         cell_ids=None,
         nest: bool = True,
@@ -865,7 +866,7 @@ class HealPixConv(nn.Module):
         device=None,
         ellipsoid: str = "WGS84",
         dtype: torch.dtype = torch.float32,
-        cache_dir: "Path | str | None" = _DEFAULT_CACHE_DIR,
+        cache_dir: Path | str | None = _DEFAULT_CACHE_DIR,
         missing: str = "centre",
         local_mean_weights=None,
         backend: str = "auto",
@@ -1716,7 +1717,7 @@ class HealPixConvTranspose(HealPixConv):
         kernel_sz: int = 3,
         n_gauges: int = 1,
         gauge_type: str = "phi",
-        singularity_lonlat: Optional[tuple[float, float]] = None,
+        singularity_lonlat: tuple[float, float] | None = None,
         ref_direction=None,
         cell_ids=None,
         nest: bool = True,
@@ -1724,7 +1725,7 @@ class HealPixConvTranspose(HealPixConv):
         device=None,
         ellipsoid: str = "WGS84",
         dtype: torch.dtype = torch.float32,
-        cache_dir: "Path | str | None" = _DEFAULT_CACHE_DIR,
+        cache_dir: Path | str | None = _DEFAULT_CACHE_DIR,
         backend: str = "auto",
         deterministic: bool = True,
         stride: int = 2,

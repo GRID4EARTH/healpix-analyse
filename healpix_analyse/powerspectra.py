@@ -1,12 +1,12 @@
 import warnings
+from collections.abc import Sequence
+from typing import Union
 
 import numpy as np
 import torch
 
-from healpix_analyse.alm import AlmTransform
-
-from typing import Generic, Tuple, Optional, Sequence, Union
 from healpix_analyse._ellipsoid import canonicalize_ellipsoid
+from healpix_analyse.alm import AlmTransform
 
 ArrayLike = Union[np.ndarray, torch.Tensor, Sequence[float], Sequence[int]]
 
@@ -62,7 +62,7 @@ def powerspectra(cell_ids,
 
         ellipsoid = canonicalize_ellipsoid(ellipsoid)
         # 2D FFT and power
-        
+
         if ltf is None:
             assert ltf is None, "If data is provided,ltf should not be provided."
             ltf = AlmTransform(cell_ids, level, ellipsoid=ellipsoid, method=method, indexing_scheme=indexing_scheme)
@@ -84,32 +84,32 @@ def powerspectra(cell_ids,
             plt.imshow(torch.fft.fftshift(P2D).detach().cpu(), norm='log')
             plt.colorbar(label='Power (log scale)', orientation='horizontal')
             plt.show()
-    
+
         # Spatial frequency grids (cycles per unit length; NOT radians)
         ny, nx = F.shape
         fx = np.fft.fftshift(np.fft.fftfreq(nx, d=dx))  # cycles per unit length (e.g., m^-1)
         fy = np.fft.fftshift(np.fft.fftfreq(ny, d=dx))  # cycles per unit length (e.g., m^-1)
         fx2d, fy2d = np.meshgrid(fx, fy, indexing="xy")
         fr = np.sqrt(fx2d**2 + fy2d**2)  # radial spatial frequency (cycles per unit length)
-    
+
         # Radial binning
         nbins = min(nx, ny) // 2
         f_bins = np.linspace(0.0, fr.max(), nbins + 1)
-    
+
         # Vectorized bin average of P2D over annuli
         fr_flat = fr.ravel()
         P_flat = P2D.detach().cpu().ravel()
         bin_idx = np.digitize(fr_flat, f_bins) - 1  # -> [0, nbins-1]
         valid = (bin_idx >= 0) & (bin_idx < nbins)
-    
+
         # Sum and count per bin, then mean
         sum_per_bin = np.bincount(bin_idx[valid], weights=P_flat[valid], minlength=nbins)
         cnt_per_bin = np.bincount(bin_idx[valid], minlength=nbins)
         with np.errstate(invalid="ignore", divide="ignore"):
             Pk = sum_per_bin / cnt_per_bin
         Pk[cnt_per_bin == 0] = np.nan  # empty bins
-    
+
         # Bin centers
         f_centers = 0.5 * (f_bins[1:] + f_bins[:-1])
-    
+
         return f_centers, Pk/(nx*ny)

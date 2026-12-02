@@ -29,13 +29,11 @@ the package; ``N`` follows the order of ``cell_ids`` (full sphere: NESTED).
 from __future__ import annotations
 
 import math
-from typing import Optional
 
+import healpix_geo
 import numpy as np
 import torch
 import torch.nn as nn
-
-import healpix_geo
 
 from healpix_analyse._attention_backend import (
     BACKENDS,
@@ -361,7 +359,7 @@ class HealPixWindowAttention(nn.Module):
         window_level: int,
         *,
         cell_ids=None,
-        shift: Optional[str] = None,
+        shift: str | None = None,
         shifted: bool = False,
         halo: float = 0.25,
         qkv_bias: bool = True,

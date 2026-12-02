@@ -127,8 +127,8 @@ WINDOW_CONFIGS = {
 
 
 def bench_window(args):
-    from healpix_analyse.attention import HealPixWindowAttention
     from healpix_analyse._attention_backend import window_attention
+    from healpix_analyse.attention import HealPixWindowAttention
     dev = torch.device(args.device)
     dtype = getattr(torch, args.dtype)
     for cfg in WINDOW_CONFIGS[args.configs]:
@@ -224,8 +224,8 @@ def _region_ids(level, radius_deg, seed=None):
 
 
 def bench_neighbourhood(args):
-    from healpix_analyse.attention import HealPixNeighbourhoodAttention
     from healpix_analyse._attention_backend import neighbourhood_attention_naive
+    from healpix_analyse.attention import HealPixNeighbourhoodAttention
     dev = torch.device(args.device)
     dtype = getattr(torch, args.dtype)
     for cfg in NA_CONFIGS[args.configs]:

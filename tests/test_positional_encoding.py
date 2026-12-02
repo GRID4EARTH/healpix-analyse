@@ -2,11 +2,10 @@
 
 import math
 
+import healpix_geo
 import numpy as np
 import pytest
 import torch
-
-import healpix_geo
 
 from healpix_analyse import (
     HealPixPositionalEncoding,
@@ -138,6 +137,7 @@ def test_input_checks():
 
 def _triton_device():
     import os
+
     from healpix_analyse import positional_encoding as pe
     if not pe._HAS_TRITON:
         return None

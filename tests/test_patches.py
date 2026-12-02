@@ -1,10 +1,10 @@
 """Tests of HealPixPatches (issue #109, section 2)."""
 
+import healpix_geo
 import numpy as np
 import pytest
 import torch
 
-import healpix_geo
 import healpix_analyse._patches_backend as pb
 from healpix_analyse.dino import nested_to_tiles
 from healpix_analyse.healpix_interp import get_interp_val

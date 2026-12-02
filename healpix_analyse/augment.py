@@ -69,8 +69,9 @@ Examples
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any
 
 import healpix_geo
 import numpy as np
@@ -81,12 +82,12 @@ from healpix_analyse._augment_backend import (
     _TRITON_DTYPES,
     GatherMap,
     apply_gather,
+    bilinear_ring,
     fused_augment_triton,
     gather_backward,
     ring_theta_table,
-    triton_on,
-    bilinear_ring,
     ring_to_nest,
+    triton_on,
 )
 
 __all__ = [
@@ -202,7 +203,7 @@ class RandomRotation(Transform):
 
     kind = "A"
 
-    def __init__(self, angles: Union[float, Tuple[float, float]] = math.pi):
+    def __init__(self, angles: float | tuple[float, float] = math.pi):
         self.angles = _as_range(angles, "angles", symmetric=True)
 
     def draw(self, B, gen, grid):
@@ -226,7 +227,7 @@ class RandomZoom(Transform):
 
     kind = "A"
 
-    def __init__(self, scales: Union[float, Tuple[float, float]] = (0.8, 1.25)):
+    def __init__(self, scales: float | tuple[float, float] = (0.8, 1.25)):
         lo, hi = _as_range(scales, "scales")
         if lo <= 0:
             raise ValueError("scales must be positive")
@@ -347,7 +348,7 @@ class RandomShift(Transform):
 
     kind = "R"
 
-    def __init__(self, max_distance: Union[float, Tuple[float, float]]):
+    def __init__(self, max_distance: float | tuple[float, float]):
         self.disc = not isinstance(max_distance, (tuple, list))
         self.max_distance = _as_range(max_distance, "max_distance") if not self.disc else (0.0, float(max_distance))
 
@@ -401,7 +402,7 @@ class AdditiveNoise(Transform):
 
     kind = "noise"
 
-    def __init__(self, std: Union[float, Tuple[float, float]] = 0.1):
+    def __init__(self, std: float | tuple[float, float] = 0.1):
         self.std = _as_range(std, "std")
 
     def draw(self, B, gen, grid):
@@ -730,11 +731,11 @@ class AugmentResult:
 
     x: torch.Tensor
     labels: Any = None
-    valid: Optional[torch.Tensor] = None
-    mask: Optional[torch.Tensor] = None
-    ids_keep: Optional[torch.Tensor] = None
-    ids_restore: Optional[torch.Tensor] = None
-    cell_ids: Optional[torch.Tensor] = None
+    valid: torch.Tensor | None = None
+    mask: torch.Tensor | None = None
+    ids_keep: torch.Tensor | None = None
+    ids_restore: torch.Tensor | None = None
+    cell_ids: torch.Tensor | None = None
 
 
 class AugmentPlan:
@@ -754,12 +755,12 @@ class AugmentPlan:
         self.device = device
 
     @property
-    def gather_maps(self) -> List[GatherMap]:
+    def gather_maps(self) -> list[GatherMap]:
         """The gather maps of the fused geometric groups (built on demand)."""
         return [s[1].gather_map() for s in self.steps if s[0] == "gather"]
 
     @property
-    def groups(self) -> List["GeometricGroup"]:
+    def groups(self) -> list[GeometricGroup]:
         """The fused geometric groups of the plan, in order."""
         return [s[1] for s in self.steps if s[0] == "gather"]
 
@@ -943,7 +944,7 @@ class HealPixAugment(nn.Module):
         fill: float = float("nan"),
         label_fill: int = -1,
         min_support: float = 1.0,
-        antialias: Optional[str] = "supersample",
+        antialias: str | None = "supersample",
         max_supersample: int = 4,
         max_pyramid: int = 4,
         geom_dtype: torch.dtype = torch.float64,
@@ -982,7 +983,7 @@ class HealPixAugment(nn.Module):
         return self.grid.xyz.device
 
     # -- drawing ------------------------------------------------------------
-    def sample(self, batch_size: int, generator: Optional[torch.Generator] = None) -> AugmentPlan:
+    def sample(self, batch_size: int, generator: torch.Generator | None = None) -> AugmentPlan:
         """Draw the per-sample parameters and build the gather maps.
 
         The parameters are drawn from ``generator`` (the global CPU generator
@@ -1041,7 +1042,7 @@ class HealPixAugment(nn.Module):
         flush()
         return AugmentPlan(self, steps, params, B, self.device)
 
-    def forward(self, x: torch.Tensor, labels=None, generator: Optional[torch.Generator] = None) -> AugmentResult:
+    def forward(self, x: torch.Tensor, labels=None, generator: torch.Generator | None = None) -> AugmentResult:
         """Draw a plan for the batch ``x`` and apply it (see :class:`AugmentResult`)."""
         if x.device != self.device:
             self.to(x.device)
@@ -1081,7 +1082,7 @@ class HealPixAugment(nn.Module):
             w[a:b] = wa
         return (pos + offset).view(*shape, 4), w.view(*shape, 4), present.view(*shape, 4)
 
-    def _build_map(self, R, A, has_r, has_a) -> "GeometricGroup":
+    def _build_map(self, R, A, has_r, has_a) -> GeometricGroup:
         g = self.grid
         dev, gd = self.device, self.geom_dtype
         B = R.shape[0]
@@ -1295,7 +1296,7 @@ class GeometricGroup:
         _, _, nn0, _ = fused_augment_triton(geo0, None, store_nn=True)
         return torch.where(scale > 0, nn0, torch.full((), -1, dtype=torch.long, device=dev))
 
-    def gather_map(self, kind: Optional[str] = None) -> GatherMap:
+    def gather_map(self, kind: str | None = None) -> GatherMap:
         """The map of the group: ``"triton"`` (fused kernel) or ``"torch"``."""
         kind = kind or ("triton" if self.triton_ok() else "torch")
         if kind not in self._maps:

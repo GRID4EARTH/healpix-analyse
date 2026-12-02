@@ -9,15 +9,15 @@ import torch
 from healpix_analyse.decomp import HealPixDecomp
 from healpix_analyse.kernel_pyramid import (
     HealPixKernelPyramid,
-    kernel_gaussian,
-    kernel_exponential,
-    kernel_lorentzian,
-    kernel_beta,
     kernel_anisotropic_gaussian,
+    kernel_beta,
+    kernel_exponential,
+    kernel_gaussian,
+    kernel_lorentzian,
 )
 from healpix_analyse.validation import (
-    direct_spherical_convolution,
     direct_reference_operator_factory,
+    direct_spherical_convolution,
     smooth_test_field,
 )
 

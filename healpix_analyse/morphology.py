@@ -36,12 +36,8 @@ from __future__ import annotations
 
 import numpy as np
 
-from ._neighbourhood import (
-    NeighbourhoodMethod,
-    build_neighbourhoods,
-)
 from healpix_analyse._ellipsoid import canonicalize_ellipsoid
-
+from healpix_analyse._neighbourhood import NeighbourhoodMethod, build_neighbourhoods
 
 
 def binary_dilation(

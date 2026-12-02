@@ -301,7 +301,7 @@ def test_mixed_levels_against_brute_force(normalization):
     levels, ids = _mixed()
     u, v = _plane(levels, ids)
     # land by absence: a bay and a block of blocked leaves
-    keep = ~((np.hypot(u + 3.0, v - 2.0) <= 1.6))
+    keep = ~(np.hypot(u + 3.0, v - 2.0) <= 1.6)
     levels, ids = levels[keep], ids[keep]
     u, v = u[keep], v[keep]
     blocked = (np.abs(u - 2.0) <= 0.6) & (np.abs(v + 1.0) <= 3.0)

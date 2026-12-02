@@ -9,8 +9,8 @@ import platform
 import random
 import statistics
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 import healpy as hp
 import numpy as np

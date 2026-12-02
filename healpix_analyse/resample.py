@@ -2,16 +2,15 @@
 
 from __future__ import annotations
 
-from typing import Optional, Union
+from typing import Union
 
 import numpy as np
 import torch
 import torch.nn as nn
 
+from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 from healpix_analyse.down import HealPixDown
 from healpix_analyse.up import HealPixUp
-from healpix_analyse._ellipsoid import canonicalize_ellipsoid
-
 
 ArrayLike = Union[np.ndarray, torch.Tensor]
 
@@ -27,7 +26,7 @@ def _validate_level(level, name: str) -> int:
     return int(level)
 
 
-def _validate_ids(cell_ids, *, level: int, name: str) -> Optional[np.ndarray]:
+def _validate_ids(cell_ids, *, level: int, name: str) -> np.ndarray | None:
     if cell_ids is None:
         return None
     if torch.is_tensor(cell_ids):
@@ -128,12 +127,12 @@ class HealPixResampler(nn.Module):
         out_cell_ids=None,
         *,
         ellipsoid: str = "WGS84",
-        radius_deg: Optional[float] = None,
-        sigma_deg: Optional[float] = None,
+        radius_deg: float | None = None,
+        sigma_deg: float | None = None,
         weight_norm: str = "l1",
         up_norm: str = "col_l1",
         dtype: torch.dtype = torch.float32,
-        device: Optional[Union[str, torch.device]] = None,
+        device: str | torch.device | None = None,
         eps: float = 1e-12,
         down_mode: str = "smooth",
     ) -> None:
@@ -379,7 +378,7 @@ class HealPixResampler(nn.Module):
         return self._dtype_anchor.device
 
     @property
-    def in_cell_ids(self) -> Optional[np.ndarray]:
+    def in_cell_ids(self) -> np.ndarray | None:
         """Input identifiers, or ``None`` for a full-sphere input."""
         return None if self._input_ids is None else self._input_ids.copy()
 
@@ -495,12 +494,12 @@ def resample_healpix(
     in_cell_ids=None,
     out_cell_ids=None,
     ellipsoid: str = "WGS84",
-    radius_deg: Optional[float] = None,
-    sigma_deg: Optional[float] = None,
+    radius_deg: float | None = None,
+    sigma_deg: float | None = None,
     weight_norm: str = "l1",
     up_norm: str = "col_l1",
     dtype: torch.dtype = torch.float32,
-    device: Optional[Union[str, torch.device]] = None,
+    device: str | torch.device | None = None,
     eps: float = 1e-12,
     down_mode: str = "smooth",
 ) -> tuple[ArrayLike, np.ndarray]:

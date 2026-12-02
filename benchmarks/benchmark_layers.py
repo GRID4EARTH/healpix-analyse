@@ -261,8 +261,13 @@ def bench_profile(args):
     """Per-kernel CUDA times of five forward + backward steps of each layer."""
     from torch.profiler import ProfilerActivity, profile
 
-    from healpix_analyse import (HealPixBatchNorm, HealPixGroupNorm, HealPixLayerNorm,
-                                 HealPixRegionPool, global_pool)
+    from healpix_analyse import (
+        HealPixBatchNorm,
+        HealPixGroupNorm,
+        HealPixLayerNorm,
+        HealPixRegionPool,
+        global_pool,
+    )
 
     device = torch.device("cuda")
     dtype = getattr(torch, args.dtype)

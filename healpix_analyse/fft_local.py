@@ -13,14 +13,14 @@ from __future__ import annotations
 
 import math
 import warnings
-from typing import Optional, Union
+from typing import Union
 
 import healpix_geo
 import numpy as np
 import torch
 import torch.nn as nn
-from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 
+from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 
 ArrayLike = Union[np.ndarray, torch.Tensor]
 
@@ -101,7 +101,7 @@ def _circular_power_spectrum_tensor(
     spectrum: torch.Tensor,
     *,
     pixel_size: float,
-    n_bins: Optional[int],
+    n_bins: int | None,
     include_corners: bool,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Azimuthally average a square 2-D Fourier power spectrum."""
@@ -247,11 +247,11 @@ class LocalFFT(nn.Module):
         *,
         ellipsoid: str = "sphere",
         max_patch_radius_deg: float = 10.0,
-        pixel_size_rad: Optional[float] = None,
-        grid_size: Optional[int] = None,
+        pixel_size_rad: float | None = None,
+        grid_size: int | None = None,
         norm: str = "ortho",
         dtype: torch.dtype = torch.float32,
-        device: Optional[Union[str, torch.device]] = None,
+        device: str | torch.device | None = None,
         projection: str = "average",
     ) -> None:
         ellipsoid = canonicalize_ellipsoid(ellipsoid)
@@ -541,7 +541,7 @@ class LocalFFT(nn.Module):
         self,
         spectrum: ArrayLike,
         *,
-        n_bins: Optional[int] = None,
+        n_bins: int | None = None,
         include_corners: bool = False,
     ) -> tuple[ArrayLike, ArrayLike]:
         """Compute a circularly averaged 1-D power spectrum from a 2-D FFT.
@@ -700,10 +700,10 @@ def fft(
 
 def ifft(
     spectrum: ArrayLike,
-    transform: Optional[LocalFFT] = None,
+    transform: LocalFFT | None = None,
     *,
-    cell_ids: Optional[ArrayLike] = None,
-    level: Optional[int] = None,
+    cell_ids: ArrayLike | None = None,
+    level: int | None = None,
     real_output: bool = True,
     **transform_kwargs,
 ) -> ArrayLike:
@@ -725,10 +725,10 @@ def ifft(
 
 def ps(
     spectrum: ArrayLike,
-    transform: Optional[LocalFFT] = None,
+    transform: LocalFFT | None = None,
     *,
-    pixel_size_rad: Optional[float] = None,
-    n_bins: Optional[int] = None,
+    pixel_size_rad: float | None = None,
+    n_bins: int | None = None,
     include_corners: bool = False,
 ) -> tuple[ArrayLike, ArrayLike]:
     """Compute a circular 1-D power spectrum from a square unshifted 2-D FFT.

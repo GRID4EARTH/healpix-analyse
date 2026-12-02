@@ -1,12 +1,17 @@
 """Tests of HealPixGeoFFT: FFT on the face lattice with a geodesically sampled kernel."""
 
+import healpix_geo.nested as hgn
 import numpy as np
 import pytest
 import torch
 
-import healpix_geo.nested as hgn
-
-from healpix_analyse.geo_fft import HealPixGeoFFT, geo_fft_convolve, lattice_geometry, make_kernel, KERNELS
+from healpix_analyse.geo_fft import (
+    KERNELS,
+    HealPixGeoFFT,
+    geo_fft_convolve,
+    lattice_geometry,
+    make_kernel,
+)
 from healpix_analyse.validation import direct_spherical_convolution
 
 LEVEL = 20

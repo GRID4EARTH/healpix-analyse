@@ -20,8 +20,8 @@ from __future__ import annotations
 
 import argparse
 import os
-import urllib.request
 import tempfile
+import urllib.request
 from pathlib import Path
 
 import numpy as np

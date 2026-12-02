@@ -36,13 +36,12 @@ import hashlib
 import math
 import os
 from collections import OrderedDict
-from typing import Optional, Sequence
+from collections.abc import Sequence
 
+import healpix_geo
 import numpy as np
 import torch
 import torch.nn as nn
-
-import healpix_geo
 
 from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 
@@ -109,7 +108,7 @@ __all__ = [
 
 GAUGE_TYPES = ("phi", "cosmo", "projected_ref", "two_ref")
 _MAX_LEVEL = 29
-_CACHE: "OrderedDict[tuple, dict]" = OrderedDict()
+_CACHE: OrderedDict[tuple, dict] = OrderedDict()
 _CACHE_MAX = 8
 _CACHE_STATS = {"hits": 0, "misses": 0}
 
@@ -234,10 +233,10 @@ def healpix_positional_encoding(
     level: int,
     cell_ids=None,
     *,
-    n_frequencies: Optional[int] = None,
-    frequencies: Optional[Sequence[float]] = None,
+    n_frequencies: int | None = None,
+    frequencies: Sequence[float] | None = None,
     include_xyz: bool = True,
-    gauge_type: Optional[str] = None,
+    gauge_type: str | None = None,
     ref_direction=None,
     include_level: bool = False,
     ellipsoid: str = "WGS84",
@@ -366,9 +365,9 @@ class HealPixPositionalEncoding(nn.Module):
     cell_ids : numpy.ndarray
     """
 
-    def __init__(self, level: int, cell_ids=None, *, n_frequencies: Optional[int] = None,
-                 frequencies: Optional[Sequence[float]] = None, include_xyz: bool = True,
-                 gauge_type: Optional[str] = None, ref_direction=None,
+    def __init__(self, level: int, cell_ids=None, *, n_frequencies: int | None = None,
+                 frequencies: Sequence[float] | None = None, include_xyz: bool = True,
+                 gauge_type: str | None = None, ref_direction=None,
                  include_level: bool = False, ellipsoid: str = "WGS84",
                  device=None, dtype: torch.dtype = torch.float32, backend: str = "auto"):
         super().__init__()
@@ -394,7 +393,7 @@ class HealPixPositionalEncoding(nn.Module):
         return (f"level={self.level}, n_cells={self.cell_ids.size}, "
                 f"num_features={self.num_features}, ellipsoid={self.ellipsoid!r}")
 
-    def forward(self, x: Optional[torch.Tensor] = None) -> torch.Tensor:
+    def forward(self, x: torch.Tensor | None = None) -> torch.Tensor:
         if x is None:
             return self.encoding
         if x.dim() != 3 or x.shape[-1] != self.encoding.shape[1]:

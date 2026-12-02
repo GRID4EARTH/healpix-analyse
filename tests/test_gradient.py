@@ -8,7 +8,6 @@ from healpix_geo import nested
 from healpix_analyse._neighbourhood import (
     build_relative_geometry,
     build_ring_neighbourhoods,
-    relative_geometry_from_neighbours,
 )
 from healpix_analyse.gradient import (
     directional_derivative,

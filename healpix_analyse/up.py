@@ -32,23 +32,22 @@ Dependencies: numpy, torch, healpix_geo.
 
 from __future__ import annotations
 
-import warnings
-from typing import Optional, Tuple, Union
+from typing import Union
 
 import numpy as np
 import torch
 import torch.nn as nn
 
 from healpix_analyse import _updown_backend as _ub
+from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 from healpix_analyse.down import (
-    HealPixDown,
     _HALF_DTYPES,
-    _SparseOperatorMixin,
-    _storage_dtype,
+    HealPixDown,
     _prepare_input,
     _restore_output,
+    _SparseOperatorMixin,
+    _storage_dtype,
 )
-from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 
 ArrayLike = Union[np.ndarray, torch.Tensor]
 
@@ -150,16 +149,16 @@ class HealPixUp(_SparseOperatorMixin, nn.Module):
     def __init__(
         self,
         level: int,
-        radius_deg: Optional[float] = None,
-        sigma_deg: Optional[float] = None,
+        radius_deg: float | None = None,
+        sigma_deg: float | None = None,
         weight_norm: str = "l1",
         up_norm: str = "col_l1",
         eps: float = 1e-12,
         ellipsoid: str = "WGS84",
-        cell_ids: Optional[ArrayLike] = None,
-        device: Optional[Union[str, torch.device]] = None,
+        cell_ids: ArrayLike | None = None,
+        device: str | torch.device | None = None,
         dtype: torch.dtype = torch.float32,
-        paired_down: Optional[HealPixDown] = None,
+        paired_down: HealPixDown | None = None,
         backend: str = "auto",
     ) -> None:
         super().__init__()
@@ -375,7 +374,7 @@ class HealPixUp(_SparseOperatorMixin, nn.Module):
 
     def forward(
         self, x: ArrayLike
-    ) -> Tuple[ArrayLike, np.ndarray]:
+    ) -> tuple[ArrayLike, np.ndarray]:
         """
         Apply the upsampling operator.
 

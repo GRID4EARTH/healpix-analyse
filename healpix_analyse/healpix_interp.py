@@ -34,8 +34,8 @@ Auteurs : Claude (Anthropic)
 import numpy as np
 from healpix_geo import ring as _hg_ring
 from healpix_geo.nested import bilinear_interpolation as _nested_bilinear_interpolation
-from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 
+from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 
 # ---------------------------------------------------------------------------
 # Portage NumPy fidèle de T_Healpix_Base<I>::get_interpol (schéma RING)

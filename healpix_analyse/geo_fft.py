@@ -54,13 +54,13 @@ from __future__ import annotations
 
 import math
 import warnings
-from typing import Callable, Dict, Optional, Union
+from collections.abc import Callable
+from typing import Union
 
+import healpix_geo.nested as hgn
 import numpy as np
 import torch
 import torch.nn as nn
-
-import healpix_geo.nested as hgn
 
 from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 
@@ -112,7 +112,7 @@ def _moffat(scale: float, beta: float = 2.5) -> KernelFn:
     return lambda rho, phi: (1.0 + (rho / scale) ** 2) ** (-beta)
 
 
-def _voigt(scale: float, gamma: Optional[float] = None) -> KernelFn:
+def _voigt(scale: float, gamma: float | None = None) -> KernelFn:
     from scipy.special import wofz
     g = scale if gamma is None else gamma
 
@@ -145,7 +145,7 @@ def _dog(scale: float, ratio: float = 2.0) -> KernelFn:
                              - np.exp(-0.5 * (rho / s2) ** 2) / s2 ** 2) * s1 ** 2
 
 
-KERNELS: Dict[str, Callable[..., KernelFn]] = {
+KERNELS: dict[str, Callable[..., KernelFn]] = {
     "gaussian": _gaussian,
     "exponential": _exponential,
     "matern": _matern,
@@ -164,7 +164,7 @@ def register_kernel(name: str, factory: Callable[..., KernelFn]) -> None:
     KERNELS[str(name)] = factory
 
 
-def make_kernel(kernel: Union[str, KernelFn], scale: Optional[float] = None, **kwargs) -> KernelFn:
+def make_kernel(kernel: str | KernelFn, scale: float | None = None, **kwargs) -> KernelFn:
     """Resolve ``kernel`` to a callable ``k(rho, phi)``.
 
     ``kernel`` is either a name of :data:`KERNELS` (then ``scale`` is required,
@@ -323,12 +323,12 @@ class HealPixGeoFFT(nn.Module):
     the normalized mode renormalizes over it).
     """
 
-    def __init__(self, level: int, cell_ids, kernel: Union[str, KernelFn], *,
-                 scale: Optional[float] = None, radius: Optional[float] = None,
-                 units: str = "m", kernel_kwargs: Optional[dict] = None,
+    def __init__(self, level: int, cell_ids, kernel: str | KernelFn, *,
+                 scale: float | None = None, radius: float | None = None,
+                 units: str = "m", kernel_kwargs: dict | None = None,
                  normalized: bool = True, support_eps: float = 1e-6,
                  ellipsoid: str = "sphere", dtype: torch.dtype = torch.float64,
-                 device: Optional[Union[str, torch.device]] = None,
+                 device: str | torch.device | None = None,
                  warn_extent_deg: float = 10.0) -> None:
         super().__init__()
         self.level = int(level)
@@ -522,7 +522,7 @@ class HealPixGeoFFT(nn.Module):
         y = self._conv(img)[:, self._rows, self._cols]
         return self._restore(y, shape, is_numpy)
 
-    def support(self, weights: Optional[ArrayLike] = None, x: Optional[ArrayLike] = None) -> ArrayLike:
+    def support(self, weights: ArrayLike | None = None, x: ArrayLike | None = None) -> ArrayLike:
         """Support map ``K*w`` at the cells (``w`` = ``weights``, or ``isfinite(x)``)."""
         if weights is None:
             if x is None:
@@ -535,7 +535,7 @@ class HealPixGeoFFT(nn.Module):
             w = torch.nan_to_num(w)
         return self._restore(self._conv(self._to_image(w))[:, self._rows, self._cols], shape, is_numpy)
 
-    def forward(self, x: ArrayLike, weights: Optional[ArrayLike] = None) -> ArrayLike:
+    def forward(self, x: ArrayLike, weights: ArrayLike | None = None) -> ArrayLike:
         """Convolve ``x`` ([N], [B, N] or [B, C, N]; numpy or torch).
 
         Normalized mode (default): ``K*(w x) / K*w`` with ``w = weights`` (or
@@ -590,7 +590,7 @@ def _fast_len(n: int) -> int:
         m += 1
 
 
-def geo_fft_convolve(x: ArrayLike, cell_ids, level: int, kernel: Union[str, KernelFn], **kwargs) -> ArrayLike:
+def geo_fft_convolve(x: ArrayLike, cell_ids, level: int, kernel: str | KernelFn, **kwargs) -> ArrayLike:
     """One-shot :class:`HealPixGeoFFT`: build the operator and apply it to ``x``.
 
     ``kwargs`` are passed to :class:`HealPixGeoFFT` (``scale``, ``radius``,

@@ -65,16 +65,14 @@ here would complicate the one thing this class is for.
 from __future__ import annotations
 
 import hashlib
-from typing import Optional, Tuple
 
+import healpix_geo.nested as hgn
 import numpy as np
 import torch
 
-import healpix_geo.nested as hgn
-
+from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 from healpix_analyse.convol import HealPixConv
 from healpix_analyse.decomp import HealPixDecomp
-from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 
 __all__ = ["HealPixWideConv"]
 
@@ -92,7 +90,7 @@ def _domain_key(cell_ids: np.ndarray) -> str:
     ).hexdigest()
 
 
-def _sort_ids(cell_ids) -> Tuple[np.ndarray, Optional[np.ndarray]]:
+def _sort_ids(cell_ids) -> tuple[np.ndarray, np.ndarray | None]:
     """``cell_ids`` as sorted ``int64``, plus the permutation that sorted them.
 
     The permutation is ``None`` when ``cell_ids`` is already sorted, so the
@@ -189,7 +187,7 @@ class HealPixWideConv:
         self.device = device
 
         self._cache: dict = {}        # domain key -> fitted state
-        self._last_key: Optional[str] = None
+        self._last_key: str | None = None
 
     # -- alternative ways of specifying the kernel ------------------------
 
@@ -259,7 +257,7 @@ class HealPixWideConv:
 
     @classmethod
     def from_function(cls, fn, level: int, n: int, lon: float, lat: float, *,
-                      r_earth: float = 6371008.8, **kwargs) -> "HealPixWideConv":
+                      r_earth: float = 6371008.8, **kwargs) -> HealPixWideConv:
         """Build from a kernel defined as ``fn(x_m, y_m)``, metres.
 
         ``fn`` is evaluated at each lattice cell's true metric offset from the
@@ -294,7 +292,7 @@ class HealPixWideConv:
 
     @classmethod
     def from_radial(cls, fn, level: int, n: int, lon: float, lat: float, *,
-                    r_earth: float = 6371008.8, **kwargs) -> "HealPixWideConv":
+                    r_earth: float = 6371008.8, **kwargs) -> HealPixWideConv:
         """Build from an isotropic kernel given as ``fn(r_m)``, metres.
 
         The common case: the kernel depends only on the distance to its own
@@ -334,7 +332,7 @@ class HealPixWideConv:
     @classmethod
     def from_grid(cls, grid, pixel_size_m, level: int, n: int, lon: float, lat: float, *,
                   fill: float = 0.0, r_earth: float = 6371008.8,
-                  **kwargs) -> "HealPixWideConv":
+                  **kwargs) -> HealPixWideConv:
         """Build from a kernel given as a **square raster in metres**.
 
         ``grid`` is a regular raster whose pixels are ``pixel_size_m`` metres
@@ -457,7 +455,7 @@ class HealPixWideConv:
             return y.to(device=in_device, dtype=in_dtype)
         return y.detach().cpu().numpy()
 
-    def kernel_as_field(self, cell_ids, centre_cell: Optional[int] = None) -> np.ndarray:
+    def kernel_as_field(self, cell_ids, centre_cell: int | None = None) -> np.ndarray:
         """The kernel image laid onto ``cell_ids``, centred on one cell.
 
         This is the reference a convolution must reproduce: convolving a

@@ -1,6 +1,5 @@
 import numpy as np
 import pytest
-
 from healpix_geo import nested
 from pyproj import Geod
 

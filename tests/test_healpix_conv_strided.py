@@ -18,6 +18,7 @@ import pytest
 import torch
 
 from healpix_analyse import _conv_backend as cb
+from healpix_analyse._ellipsoid import authalic_scale
 from healpix_analyse.convol import (
     HealPixConv,
     HealPixConvTranspose,
@@ -28,7 +29,6 @@ from healpix_analyse.convol import (
     _local_kernel_grid,
     _stretch_to_ellipsoid,
 )
-from healpix_analyse._ellipsoid import authalic_scale
 from healpix_analyse.down import HealPixDown
 
 needs_triton = pytest.mark.skipif(
