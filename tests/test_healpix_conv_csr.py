@@ -37,6 +37,7 @@ def make(C, CO, stride=1, dtype=torch.float64, k=3, G=2, cls=HealPixConv):
 
 
 def rel(a, b):
+    a, b = a.detach(), b.detach()
     return float((a - b).abs().max() / b.abs().max().clamp_min(1e-300))
 
 
