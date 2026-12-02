@@ -421,7 +421,7 @@ class CsrGeometry:
             nz = wp != 0
             r = rows.unsqueeze(0).expand(J, G, K)
             sp = torch.sparse_coo_tensor(
-                torch.stack([r[nz], src[nz]]), wp[nz], (G * K, k_in)
+                torch.stack([r[nz], src[nz]]), wp[nz], (G * K, k_in), check_invariants=False
             ).coalesce()
             crow, col, val = self._csr_parts(sp, G * K)
             self.Sp.append(self._csr(crow, col, val, (G * K, k_in), itype))
@@ -433,7 +433,10 @@ class CsrGeometry:
                 nz = wp[:, g] != 0
                 k_ids = torch.arange(K, dtype=torch.int64).expand(J, K)
                 st = torch.sparse_coo_tensor(
-                    torch.stack([src[:, g][nz], k_ids[nz]]), wp[:, g][nz], (k_in, K)
+                    torch.stack([src[:, g][nz], k_ids[nz]]),
+                    wp[:, g][nz],
+                    (k_in, K),
+                    check_invariants=False,
                 ).coalesce()
                 blocks_t.append(self._csr(*self._csr_parts(st, k_in), (k_in, K), itype))
             self.S.append(blocks)
@@ -448,9 +451,12 @@ class CsrGeometry:
 
     @staticmethod
     def _csr(crow, col, val, size, itype):
-        with torch.sparse.check_sparse_tensor_invariants(False):
+        with warnings.catch_warnings():
+            # "Sparse CSR tensor support is in beta": the products used here
+            # are tested against the tap loop
+            warnings.filterwarnings("ignore", message="Sparse CSR tensor support is in beta")
             return torch.sparse_csr_tensor(
-                crow.to(itype), col.to(itype), val.contiguous(), size=size
+                crow.to(itype), col.to(itype), val.contiguous(), size=size, check_invariants=False
             )
 
 
