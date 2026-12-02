@@ -120,6 +120,11 @@ def test_layer_uses_and_caches_csr(monkeypatch):
     y = conv(x)
     csr = conv._csr
     assert isinstance(csr, cb.CsrGeometry) and csr.dtype == torch.float32
+    # the per-gauge blocks are views of the stacked matrix, int32 indices
+    blk, full = csr.S[0][1], csr.Sp[0]
+    for get in (lambda t: t.values(), lambda t: t.col_indices()):
+        assert get(blk).untyped_storage().data_ptr() == get(full).untyped_storage().data_ptr()
+    assert full.col_indices().dtype == torch.int32
     conv(x)
     assert conv._csr is csr  # reused
     ref = cb.gauge_conv(x, conv.weight, conv.bias, conv._tap_idx, conv._tap_w, backend="torch")

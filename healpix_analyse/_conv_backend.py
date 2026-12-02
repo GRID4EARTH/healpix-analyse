@@ -424,6 +424,7 @@ class CsrGeometry:
                 torch.stack([r[nz], src[nz]]), wp[nz], (G * K, k_in), check_invariants=False
             ).coalesce()
             crow, col, val = self._csr_parts(sp, G * K)
+            col = col.to(itype)  # converted once: the row blocks below are views of it
             self.Sp.append(self._csr(crow, col, val, (G * K, k_in), itype))
             blocks, blocks_t = [], []
             for g in range(G):
