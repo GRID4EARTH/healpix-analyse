@@ -64,7 +64,13 @@ state = apply_filter_operator(state, *op)   # probability per leaf, conserved
 - **SciPy is optional.** `shortest_path="scipy"` runs
   `scipy.sparse.csgraph.dijkstra` on the same graph (install the `scipy`
   extra); it is only imported then, and the default `"builtin"` needs no
-  SciPy.
+  SciPy. `shortest_path="auto"` takes SciPy when it can be imported and the
+  built-in search otherwise; it is the default of
+  `multiorder_water_distances`, while `multiorder_filter_operator` keeps
+  `"builtin"` so that nothing depends on an optional package unless asked. The
+  two give the same pairs and distances equal to rounding (relative `1e-12` in
+  the tests), not always to the last bit; SciPy was 4 to 5 times faster on the
+  leaf sets measured below.
 - **Weights.** A leaf of level `l` has the area `4**-l`, and `wet_fraction`
   (optional, per leaf, in `(0, 1]`) multiplies it for leaves that are mostly
   land. `normalization="source"` makes the weights that leave one leaf sum to
@@ -89,3 +95,93 @@ state = apply_filter_operator(state, *op)   # probability per leaf, conserved
   nearly alone), a `domain` argument, and a proof of the
   `D0 / straight <= 1.5` bound across level steps for `correction="lattice"`
   (it is measured on sets without holes, see above, not proved).
+
+## Several widths on one leaf set
+
+A maximum-likelihood fit of the movement width (the `sigma` of a hidden Markov
+model on a leaf set) tries many values of `sigma_m` on the same leaves, and its
+backward pass needs the transposed operator. The search through water is the
+cost of `multiorder_filter_operator`, and it depends on `sigma_m` only through
+the radius `truncate * sigma_m`. So do it once, at the largest radius, and make
+the operator of each width from the result:
+
+```python
+from healpix_analyse import (
+    apply_filter_operator,
+    multiorder_filter_operator_from_distances,
+    multiorder_water_distances,
+    transpose_filter_operator,
+)
+
+distances = multiorder_water_distances(
+    levels, cell_ids,
+    max_distance_m=4.0 * sigma_max,        # truncate * the largest sigma_m
+    correction="lattice", blocked=dry,     # the options of the operator
+)
+distances.save("distances.npz")            # numpy.savez, no pickle
+# distances = MultiorderDistances.load("distances.npz")
+
+for sigma in sigmas:                       # each at most sigma_max
+    op = multiorder_filter_operator_from_distances(distances, sigma_m=sigma)
+    forward = apply_filter_operator(state, *op)
+    backward = apply_filter_operator(
+        weights_in, *transpose_filter_operator(op)    # A.T @ values
+    )
+```
+
+- **What is fixed and what is free.** The leaves, `correction`, `blocked`,
+  `area_weights`, `wet_fraction`, `water_contacts`, `ellipsoid` and
+  `shortest_path` are given to `multiorder_water_distances`; `sigma_m`,
+  `truncate` and `normalization` are given per operator, with
+  `truncate * sigma_m <= max_distance_m` (otherwise a `ValueError`). The cost
+  and the size of the distances grow with `max_distance_m` squared, so do not
+  take it much larger than the widest operator needs. `multiorder_filter_operator`
+  is these two functions called one after the other, so there is one code path.
+- **Same operator as a direct build.** The operator has the same pairs in the
+  same order and bit-identical weights as `multiorder_filter_operator` for the
+  same arguments (tested for both corrections, both normalizations, with
+  `blocked`, `wet_fraction` and `water_contacts`, on WGS84 and on the sphere).
+  The reason is that the weights are computed from the same distances with the
+  same operations. With `shortest_path="scipy"` against `"builtin"` the two
+  routes agree to rounding, as before.
+- **Holes with `correction="lattice"`.** A direct build searches up to
+  `1.5 * radius`, and up to `3 * radius` for a source that has a hole or the
+  edge of the set within reach, and drops a pair whose `D` or `D0` is longer
+  (see above). If an operator for a small `sigma_m` were cut from the pairs of
+  a large radius by distance alone, it would keep pairs across a hole whose
+  detour is longer than three small radii (the hole acts as a barrier at the
+  small width, not at the large one), and it would depend on `max_distance_m`.
+  The distances therefore keep, per pair, the path through water `D` and the
+  free path `D0`, and, per leaf, the distance to the nearest hole or edge
+  (`rim_reach`); the operator applies the limits of its own radius to them.
+  The result is exactly the direct build, including around holes (tested with
+  random holes and with a wall of absent leaves whose detour lies between three
+  small and three large radii). The cost is three more arrays of pairs with
+  `"lattice"`, and the stored search reaches up to `3 * max_distance_m`
+  around holes.
+- **Distance from one leaf.** `distances.distances_from(i)` returns the leaves
+  within `max_distance_m` of leaf `i` and the distance through water to each, in
+  metres (the distance the kernel sees, the lattice-corrected one with
+  `correction="lattice"`), for instance to interpolate a river temperature or a
+  tide along the water. The first array is sorted and includes `i` itself.
+- **Transpose.** `transpose_filter_operator(op)` returns the `FilterOperator`
+  of the transposed matrix (also for the operators of `gaussian_filter_operator`
+  and `radial_filter_operator`), so that
+  `apply_filter_operator(v, *transpose_filter_operator(op))` is `A.T @ v`.
+- **Costs measured on a user's leaf set** (not benchmarks of the library; one
+  machine, one thread). On 15789 wet leaves, `sigma = 20 km` per day at hourly
+  steps, `truncate=4`, `multiorder_filter_operator` took 71 s with the built-in
+  search and 17 s with SciPy, and 4.7 GB. With the land kept as blocked leaves
+  and `correction="lattice"` (19028 leaves) it took 109 s with SciPy and 517 s
+  with the built-in search, and 14 GB. Every new `sigma_m` paid this again
+  before; with the distances, only the cut and the weights are repeated (under a
+  second on the synthetic set below).
+- **A synthetic check** (a mixed set of levels 8 and 9, 9638 leaves with a hole
+  and a blocked strip near 45 degrees north, three widths of 2, 3 and 4 cells,
+  `truncate=4`, SciPy): three direct builds took 10.9 s with
+  `correction="none"` and 91.6 s with `"lattice"`; one distance build at the
+  widest radius plus three operators took 5.6 s and 46.1 s. The saving is the
+  smaller two radii, so it grows with the number of widths; the distances of
+  the widest radius cost as much as the widest direct build. Peak memory: 3.4
+  against 2.2 GiB (`"none"`) and 10.4 against 10.5 GiB (`"lattice"`: about the same). The built-in search took 40.9 s against
+  22.1 s with `"none"`, 4.2 times slower than SciPy for the distances.

@@ -66,6 +66,13 @@ operator built with `"present"` holds for data without `NaN`. With `renormalize_
 divided by their sum, which is what the filters do with
 `normalization="present"`.
 
+`transpose_filter_operator(op)` returns the `FilterOperator` of the transposed
+matrix, so that `apply_filter_operator(v, *transpose_filter_operator(op))` is
+`A.T @ v` (the backward pass of a smoother, or the spread of a signal back to
+the cells it came from). It is NumPy only, keeps the weights as they are and
+sorts the column indices of each row; it works for every operator of this page
+and of `multiorder_filter_operator`.
+
 xarray and dask wrappers are left to the calling package.
 
 ## Land barrier

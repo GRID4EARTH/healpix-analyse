@@ -289,7 +289,7 @@ tools:
   title: Filter operators and the land barrier
   family: A
   page: conv/filter_operators
-  symbols: [gaussian_filter_operator, radial_filter_operator, apply_filter_operator, FilterOperator]
+  symbols: [gaussian_filter_operator, radial_filter_operator, apply_filter_operator, transpose_filter_operator, FilterOperator]
   use: [gaussian_filter_operator, apply_filter_operator]
   also: [blocked_cells]
   summary: >-
@@ -337,11 +337,14 @@ tools:
   title: Multi-order (mixed-level) filtering
   family: A
   page: conv/multiorder_filter
-  symbols: [multiorder_filter_operator]
+  symbols: [multiorder_filter_operator, multiorder_water_distances, multiorder_filter_operator_from_distances, MultiorderDistances]
   summary: >-
     Build a Gaussian filter operator on leaves of different levels (a 2:1
     balanced multi-order set), with distance through water and total
-    conservation by default.
+    conservation by default. The search through water can be done once
+    (multiorder_water_distances) and reused for the operator of every width
+    (multiorder_filter_operator_from_distances), with the distance from one
+    leaf to its neighbours in water and save and load.
   tasks:
     - smooth a field held on cells of different levels (multi-order, adaptive refinement)
   keywords: [multi-order, MOC, mixed resolution, adaptive mesh, river, estuary, total conservation]
@@ -352,10 +355,11 @@ tools:
   differentiable: the build is NumPy only; the application is differentiable in the values
   gpu: application only
   nan: through apply_filter_operator
-  cost: to be measured in general; the docs give one example (22 765 leaves, builtin and SciPy shortest paths)
+  cost: to be measured in general; the docs give examples (22 765 leaves, builtin and SciPy shortest paths; 15 789 and 19 028 leaves of a user set; reuse of the distances for several widths)
   pros:
     - "Mixed levels in one operator; `normalization=\"source\"` (default) conserves the total exactly."
     - Optional land mask (`blocked`), wet fraction and water contacts.
+    - "Distances computed once give the operator of every width, bit-identical to a direct build (`multiorder_water_distances`, `multiorder_filter_operator_from_distances`)."
     - "The default shortest path (`\"builtin\"`) needs no SciPy."
   cons:
     - The leaves must be 2:1 balanced (touching leaves differ by at most one level); a ValueError is raised otherwise.
@@ -364,7 +368,7 @@ tools:
     - when: all cells have the same level
       use: gaussian_filter_operator
       page: conv/filter_operators
-  optional_deps: "SciPy only for shortest_path=\"scipy\""
+  optional_deps: "SciPy only for shortest_path=\"scipy\" (\"auto\" uses it when it can be imported)"
 
 - id: filter_cache
   title: Filter caches

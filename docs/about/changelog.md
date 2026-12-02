@@ -39,6 +39,23 @@
   figures in the documentation predate the fix.
 
 ### Added
+- `multiorder_water_distances` and `multiorder_filter_operator_from_distances`:
+  the search through water of `multiorder_filter_operator` is done once, up to
+  a maximum distance, and the operator of every `sigma_m` with
+  `truncate * sigma_m` within it is made from the result, with the same pairs
+  and bit-identical weights as a direct build, also with
+  `correction="lattice"` around holes (the stored paths and the distance to the
+  nearest hole let the cut apply the search limits of the smaller radius).
+  The result, `MultiorderDistances`, is read-only, can be saved and loaded
+  (`numpy.savez`, no pickle) and gives the distance in water from one leaf to
+  the leaves within reach (`distances_from`). `multiorder_filter_operator` is
+  now these two functions called in turn.
+- `transpose_filter_operator`: the `FilterOperator` of the transposed matrix,
+  for the backward pass of a smoother; works for every filter operator.
+- `shortest_path="auto"` for the multi-order functions: SciPy when it can be
+  imported, the built-in search otherwise. The default of
+  `multiorder_filter_operator` stays `"builtin"`; that of
+  `multiorder_water_distances` is `"auto"`. SciPy was 4 to 5 times faster.
 - `healpix_analyse.nufft`: two-dimensional non-uniform FFT of scattered
   samples, using the optional `nufft` extra (`finufft`). NumPy sign convention,
   output `(Ny, Nx)` or `(K, Ny, Nx)`, configurable periods and Tukey windows
