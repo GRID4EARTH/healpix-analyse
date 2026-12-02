@@ -65,7 +65,7 @@ from __future__ import annotations
 
 import heapq
 import warnings
-from typing import NamedTuple
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -379,6 +379,7 @@ def _water_search(
     water_contacts,
     ellipsoid,
     shortest_path="builtin",
+    warn_stacklevel=3,
 ):
     """Pairs within ``radius`` through water, with what the cut needs.
 
@@ -402,7 +403,7 @@ def _water_search(
                 f"{int((~known).sum())} pair(s) of 'water_contacts' are not "
                 "geometric neighbours and are ignored.",
                 UserWarning,
-                stacklevel=4,
+                stacklevel=warn_stacklevel,
             )
         keep = np.isin(first * n + second, listed_key)
         first, second = first[keep], second[keep]
@@ -470,39 +471,47 @@ def _water_search(
             rows_l.append(np.full(int(keep.sum()), target, np.int64))
             cols_l.append(src[keep].astype(np.int64))
             dw_l.append(dist[keep])
-            df_l.append(d_free[keep])
+            if lattice:
+                df_l.append(d_free[keep])
 
     collect(*searches(targets, limit), may_retry=True)
     if retry:
         again = np.asarray(retry, dtype=np.int64)
         collect(*searches(again, radius * _HOLE_SEARCH_FACTOR), may_retry=False)
     empty = np.empty(0)
-    rows = np.concatenate(rows_l) if rows_l else empty
-    columns = np.concatenate(cols_l) if cols_l else empty
-    d_water_list = np.concatenate(dw_l) if dw_l else empty
-    d_free_list = np.concatenate(df_l) if df_l else empty
-
-    rows_a = np.asarray(rows, dtype=np.int64)
-    columns_a = np.asarray(columns, dtype=np.int64)
-    distance_a = np.asarray(d_water_list, dtype=np.float64)
+    rows_a = np.concatenate(rows_l) if rows_l else empty.astype(np.int64)
+    columns_a = np.concatenate(cols_l) if cols_l else empty.astype(np.int64)
+    d_water = np.concatenate(dw_l) if dw_l else empty
+    for chunks in (rows_l, cols_l, dw_l):
+        chunks.clear()  # free the pieces: the concatenations hold the data
     if lattice:
-        d_free_a = np.asarray(d_free_list, dtype=np.float64)
+        d_free = np.concatenate(df_l) if df_l else empty
+        df_l.clear()
         straight = _wgs84_distance(
             lon[rows_a], lat[rows_a], lon[columns_a], lat[columns_a]
         )
         with np.errstate(invalid="ignore", divide="ignore"):
             distance_a = np.where(
-                rows_a == columns_a, 0.0, straight * distance_a / d_free_a
+                rows_a == columns_a, 0.0, straight * d_water / d_free
             )
+        del straight
+    else:
+        distance_a = d_water  # the path itself: no second copy
     keep = distance_a <= radius
-    rows_a, columns_a, distance_a = rows_a[keep], columns_a[keep], distance_a[keep]
-    water_a = np.asarray(d_water_list, dtype=np.float64)[keep]
-    free_a = d_free_a[keep] if lattice else None
+    if not keep.all():
+        rows_a, columns_a, distance_a = (
+            rows_a[keep],
+            columns_a[keep],
+            distance_a[keep],
+        )
+        if lattice:
+            d_water, d_free = d_water[keep], d_free[keep]
+    del keep
     order = np.lexsort((columns_a, rows_a))
     rows_a, columns_a, distance_a = rows_a[order], columns_a[order], distance_a[order]
     if not lattice:
         return rows_a, columns_a, distance_a, None, None, None
-    return rows_a, columns_a, distance_a, water_a[order], free_a[order], rim_reach
+    return rows_a, columns_a, distance_a, d_water[order], d_free[order], rim_reach
 
 
 def _water_pairs(*args, **kwargs):
@@ -529,21 +538,37 @@ def _resolve_shortest_path(shortest_path: str) -> str:
     return "scipy"
 
 
-def _frozen(array: np.ndarray | None) -> np.ndarray | None:
-    if array is not None:
-        array.flags.writeable = False
-    return array
+def _package_version() -> str:
+    from importlib.metadata import PackageNotFoundError, version
+
+    try:
+        return version("healpix-analyse")
+    except PackageNotFoundError:  # pragma: no cover - not installed
+        return "unknown"
 
 
-class MultiorderDistances(NamedTuple):
+_PAIR_ARRAYS = ("target", "source", "distance")
+_LEAF_ARRAYS = ("levels", "cell_ids", "leaf_weight", "blocked")
+_LATTICE_ARRAYS = ("water_path", "free_path", "rim_reach")
+
+
+@dataclass(frozen=True, eq=False)
+class MultiorderDistances:
     """Distances through water between the leaves of a mixed-level set.
 
-    Made by :func:`multiorder_water_distances`; read by
-    :func:`multiorder_filter_operator_from_distances` and by
-    :meth:`distances_from`.  The arrays are read-only.  Pairs are sorted by
-    ``(target, source)`` and hold every pair of non-blocked leaves whose
-    distance ``d`` does not exceed ``max_distance_m``, including each leaf
-    with itself (``d = 0``).
+    Made by :func:`multiorder_water_distances` (or read back with
+    :meth:`load`); read by :func:`multiorder_filter_operator_from_distances`
+    and by :meth:`distances_from`.  The object is frozen and its arrays are
+    read-only; do not build one by hand or change a copy with
+    ``dataclasses.replace``, the checks of the operator rest on the fields
+    agreeing.  Comparing two objects with ``==`` compares identity (arrays have
+    no single truth value).  The operators made from it follow the order of the
+    leaves that it was made for; :meth:`matches` tells whether a pair of arrays
+    is that leaf set.
+
+    Pairs are sorted by ``(target, source)`` and hold every pair of
+    non-blocked leaves whose distance ``d`` does not exceed
+    ``max_distance_m``, including each leaf with itself (``d = 0``).
 
     Attributes
     ----------
@@ -571,6 +596,11 @@ class MultiorderDistances(NamedTuple):
         set), ``inf`` when there is none within ``1.5 * max_distance_m``.
     max_distance_m, correction, ellipsoid
         The settings.  ``ellipsoid`` is the canonical name.
+    shortest_path, area_weights
+        What was used: the resolved search (``"builtin"`` or ``"scipy"``,
+        never ``"auto"``) and whether the area of the leaves counts.
+    version
+        Version of healpix-analyse that made the object.
 
     Notes
     -----
@@ -580,16 +610,23 @@ class MultiorderDistances(NamedTuple):
     a hole or the edge of the set lies within ``1.5 * R`` of the target
     (``rim_reach``), ``3 * R``.  Both limits for ``R`` are at most those for the
     larger radius, so everything a direct build at ``R`` can see is in this
-    object, with the same ``D`` and ``D0``; and ``water_path``, ``free_path`` and
-    ``rim_reach`` are kept so that the operator for ``R`` applies the limits of
-    ``R`` and not those of ``max_distance_m``.  Without them the larger search
-    would keep pairs that a build at ``R`` drops (a detour around a hole
-    longer than three radii of ``R`` but shorter than three of
-    ``max_distance_m``, which is then no barrier) and the operator would
-    depend on ``max_distance_m``.  The cost is three more arrays of pairs for
-    ``"lattice"``, and the object holds the pairs of the largest radius with
-    the search limits of the largest radius (up to ``3 * max_distance_m``
-    around holes).
+    object; and ``water_path``, ``free_path`` and ``rim_reach`` are kept so that
+    the operator for ``R`` applies the limits of ``R`` and not those of
+    ``max_distance_m``.  Without them the larger search would keep pairs that a
+    build at ``R`` drops (a detour around a hole longer than three radii of
+    ``R`` but shorter than three of ``max_distance_m``, which is then no
+    barrier) and the operator would depend on ``max_distance_m``.  The cost is
+    two more arrays of pairs (``water_path``, ``free_path``) and one per leaf
+    (``rim_reach``) for ``"lattice"``, and the search of the largest radius
+    reaches up to ``3 * max_distance_m`` around holes.
+
+    The equality with a direct build rests on two facts.  The shortest-path
+    distance of a node that lies within the limit does not depend on the limit
+    (the optimal path stays within it, and the minimum is taken over the same
+    floating-point sums), so ``D`` and ``D0`` of a pair are the same numbers in
+    a search at ``R`` and at ``max_distance_m``.  And both back ends compare a
+    distance with the limit using ``<=``, as the cut does, so a pair exactly at
+    the limit is kept by all of them.
     """
 
     levels: np.ndarray
@@ -605,11 +642,57 @@ class MultiorderDistances(NamedTuple):
     max_distance_m: float
     correction: str
     ellipsoid: str
+    shortest_path: str
+    area_weights: bool
+    version: str
+
+    def __post_init__(self):
+        n = self.levels.size
+        if self.correction not in _CORRECTIONS:
+            raise ValueError(f"Unknown correction {self.correction!r}.")
+        if self.shortest_path not in ("builtin", "scipy"):
+            raise ValueError(f"Unknown shortest_path {self.shortest_path!r}.")
+        for name in _LEAF_ARRAYS[1:]:
+            if getattr(self, name).shape != (n,):
+                raise ValueError(f"'{name}' must have one value per leaf.")
+        m = self.target.size
+        for name in _PAIR_ARRAYS + (
+            _LATTICE_ARRAYS[:2] if self.correction == "lattice" else ()
+        ):
+            if getattr(self, name) is None or getattr(self, name).shape != (m,):
+                raise ValueError(f"'{name}' must have one value per pair.")
+        if self.correction == "lattice" and (
+            self.rim_reach is None or self.rim_reach.shape != (n,)
+        ):
+            raise ValueError("'rim_reach' must have one value per leaf.")
+        for name in _PAIR_ARRAYS[:2]:
+            a = getattr(self, name)
+            if a.size and (a.min() < 0 or a.max() >= n):
+                raise ValueError(f"'{name}' holds positions outside the leaves.")
+        for name in _LEAF_ARRAYS + _PAIR_ARRAYS + _LATTICE_ARRAYS:
+            array = getattr(self, name)
+            if array is not None:
+                array.flags.writeable = False
 
     @property
     def n_leaves(self) -> int:
         """Number of leaves."""
         return int(self.levels.size)
+
+    def matches(self, levels: np.ndarray, cell_ids: np.ndarray) -> bool:
+        """Tell whether ``levels`` and ``cell_ids`` are the leaves of this object.
+
+        The operators made from the object follow the order of its leaves, so a
+        caller that holds another array of leaves (loaded from a file, say)
+        can check that it is the same set in the same order.
+        """
+        levels, cell_ids = np.asarray(levels), np.asarray(cell_ids)
+        return (
+            levels.shape == self.levels.shape
+            and cell_ids.shape == self.cell_ids.shape
+            and bool(np.array_equal(levels, self.levels))
+            and bool(np.array_equal(cell_ids, self.cell_ids))
+        )
 
     def distances_from(self, leaf: int) -> tuple[np.ndarray, np.ndarray]:
         """Distance through water from one leaf to the leaves within reach.
@@ -625,8 +708,11 @@ class MultiorderDistances(NamedTuple):
             Positions of the leaves within ``max_distance_m`` of ``leaf``
             (the leaf itself included, at ``0``), in increasing order, and
             the distance ``d`` to each, in metres (the one the kernel
-            sees).  Empty for a blocked leaf.  Use it to interpolate a field
-            along the water, for instance with weights ``exp(-d / L)``.
+            sees).  Empty for a blocked leaf.  With ``correction="lattice"``
+            the value across an absent hole is the corrected straight
+            distance, not the length of a path through water; use
+            ``correction="none"`` to have the path.  Use it to interpolate a
+            field along the water, for instance with weights ``exp(-d / L)``.
         """
         leaf = int(leaf)
         if not 0 <= leaf < self.n_leaves:
@@ -644,8 +730,8 @@ class MultiorderDistances(NamedTuple):
         """
         arrays = {
             name: getattr(self, name)
-            for name in self._fields
-            if isinstance(getattr(self, name), np.ndarray)
+            for name in _LEAF_ARRAYS + _PAIR_ARRAYS + _LATTICE_ARRAYS
+            if getattr(self, name) is not None
         }
         np.savez(
             path,
@@ -653,13 +739,45 @@ class MultiorderDistances(NamedTuple):
             max_distance_m=np.array(self.max_distance_m),
             correction=np.array(self.correction),
             ellipsoid=np.array(self.ellipsoid),
+            shortest_path=np.array(self.shortest_path),
+            area_weights=np.array(self.area_weights),
+            version=np.array(self.version),
             **arrays,
         )
 
     @classmethod
     def load(cls, path) -> MultiorderDistances:
-        """Read a file written by :meth:`save` (never unpickles anything)."""
-        with np.load(path, allow_pickle=False) as data:
+        """Read a file written by :meth:`save` (never unpickles anything).
+
+        ``ValueError`` when the file is not such an object or lacks an array
+        that its settings require.
+        """
+        try:
+            data = np.load(path, allow_pickle=False)
+        except ValueError as error:
+            raise ValueError(
+                f"{path!r} is not a saved MultiorderDistances: {error}"
+            ) from error
+        if not isinstance(data, np.lib.npyio.NpzFile):
+            raise ValueError(  # noqa: TRY004 - a bad file is a value error
+                f"{path!r} is not a saved MultiorderDistances."
+            )
+        with data:
+            scalars = (
+                "format",
+                "max_distance_m",
+                "correction",
+                "ellipsoid",
+                "shortest_path",
+                "area_weights",
+                "version",
+            )
+            missing = [k for k in scalars if k not in data.files]
+            if missing:
+                raise ValueError(
+                    f"{path!r} is not a saved MultiorderDistances "
+                    f"(missing {missing})."
+                )
             if int(data["format"]) != _DISTANCES_FORMAT:
                 raise ValueError(
                     "Unsupported format of a saved MultiorderDistances: "
@@ -668,15 +786,28 @@ class MultiorderDistances(NamedTuple):
             correction = str(data["correction"])
             if correction not in _CORRECTIONS:
                 raise ValueError(f"Unknown correction {correction!r} in the file.")
+            required = _LEAF_ARRAYS + _PAIR_ARRAYS
+            if correction == "lattice":
+                required = required + _LATTICE_ARRAYS
+            missing = [k for k in required if k not in data.files]
+            if missing:
+                raise ValueError(
+                    f"{path!r} lacks the arrays {missing} that a saved "
+                    f"MultiorderDistances with correction={correction!r} needs."
+                )
             fields = {
-                name: _frozen(data[name] if name in data.files else None)
-                for name in cls._fields
-                if name not in ("max_distance_m", "correction", "ellipsoid")
+                name: (data[name] if name in data.files else None)
+                for name in _LEAF_ARRAYS + _PAIR_ARRAYS + _LATTICE_ARRAYS
             }
+            if correction != "lattice":
+                fields.update({k: None for k in _LATTICE_ARRAYS})
             return cls(
                 max_distance_m=float(data["max_distance_m"]),
                 correction=correction,
                 ellipsoid=str(data["ellipsoid"]),
+                shortest_path=str(data["shortest_path"]),
+                area_weights=bool(data["area_weights"]),
+                version=str(data["version"]),
                 **fields,
             )
 
@@ -722,9 +853,9 @@ def multiorder_water_distances(
     This is the expensive part of :func:`multiorder_filter_operator`: a
     shortest-path search from every non-blocked leaf.  Do it once for the
     widest kernel and make the operator of every width from the result with
-    :func:`multiorder_filter_operator_from_distances`.  The name follows
-    ``_water_search`` of this module and the ``multiorder_`` prefix of the
-    public function.
+    :func:`multiorder_filter_operator_from_distances`.  The name keeps the
+    ``multiorder_`` prefix of the module and its word "water" for the
+    shortest path through leaves that hold water.
 
     Parameters
     ----------
@@ -751,7 +882,42 @@ def multiorder_water_distances(
     MultiorderDistances
         Read-only; see its description, also for what is kept with
         ``correction="lattice"`` so that cutting down to a smaller radius
-        gives exactly the operator of a direct build.
+        gives exactly the operator of a direct build.  An operator made from it
+        follows the order of the leaves given here (see
+        :meth:`MultiorderDistances.matches`).
+    """
+    return _water_distances(
+        levels,
+        cell_ids,
+        max_distance_m=max_distance_m,
+        correction=correction,
+        blocked=blocked,
+        shortest_path=shortest_path,
+        area_weights=area_weights,
+        wet_fraction=wet_fraction,
+        water_contacts=water_contacts,
+        ellipsoid=ellipsoid,
+    )
+
+
+def _water_distances(
+    levels,
+    cell_ids,
+    *,
+    max_distance_m,
+    correction,
+    blocked,
+    shortest_path,
+    area_weights,
+    wet_fraction,
+    water_contacts,
+    ellipsoid,
+) -> MultiorderDistances:
+    """Body of :func:`multiorder_water_distances`.
+
+    Called by it and by :func:`multiorder_filter_operator`, one frame below
+    each, so that the warning of ``_water_search`` (``warn_stacklevel=4``:
+    search, here, public caller, its caller) points at the user's code in both.
     """
     ellipsoid = canonicalize_ellipsoid(ellipsoid)
     shortest_path = _resolve_shortest_path(shortest_path)
@@ -776,24 +942,28 @@ def multiorder_water_distances(
         water_contacts,
         ellipsoid,
         shortest_path,
+        warn_stacklevel=4,
     )
     area = 4.0 ** (-levels.astype(np.float64)) if area_weights else np.ones(n)
     if wet is not None and area_weights:
         area = area * wet
     return MultiorderDistances(
-        levels=_frozen(levels),
-        cell_ids=_frozen(cell_ids),
-        target=_frozen(rows),
-        source=_frozen(columns),
-        distance=_frozen(distance),
-        leaf_weight=_frozen(area),
-        blocked=_frozen(blocked_mask.copy()),
-        water_path=_frozen(water),
-        free_path=_frozen(free),
-        rim_reach=_frozen(rim_reach),
+        levels=levels,
+        cell_ids=cell_ids,
+        target=rows,
+        source=columns,
+        distance=distance,
+        leaf_weight=area,
+        blocked=blocked_mask.copy(),
+        water_path=water,
+        free_path=free,
+        rim_reach=rim_reach,
         max_distance_m=float(max_distance_m),
         correction=correction,
         ellipsoid=ellipsoid,
+        shortest_path=shortest_path,
+        area_weights=bool(area_weights),
+        version=_package_version(),
     )
 
 
@@ -839,8 +1009,10 @@ def multiorder_filter_operator_from_distances(
     Returns
     -------
     FilterOperator
-        Rows and columns follow the input order of the leaves.  Transpose it
-        with :func:`transpose_filter_operator` for a backward pass.
+        Rows and columns follow the order of the leaves that ``distances`` was
+        made for (``distances.matches(levels, cell_ids)`` checks a pair of
+        arrays against it).  Transpose it with
+        :func:`transpose_filter_operator` for a backward pass.
     """
     normalization = _validate_normalization(normalization, _NORMALIZATIONS)
     _validate_positive_finite(sigma_m, name="sigma_m")
@@ -957,7 +1129,7 @@ def multiorder_filter_operator(
     normalization = _validate_normalization(normalization, _NORMALIZATIONS)
     _validate_positive_finite(sigma_m, name="sigma_m")
     _validate_positive_finite(truncate, name="truncate")
-    distances = multiorder_water_distances(
+    distances = _water_distances(
         levels,
         cell_ids,
         max_distance_m=truncate * sigma_m,
