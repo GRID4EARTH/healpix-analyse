@@ -179,7 +179,7 @@ class AlmTransform:
         else:
             raise NotImplementedError("For now, indexing_scheme must be '2D_array'")
 
-        # TODO: make more robust computaion because of possible wrap-around at the 0/360 boundary, currently assumes no wrap-around and that lons are sorted in ascending order
+        # TODO: make more robust computation because of possible wrap-around at the 0/360 boundary, currently assumes no wrap-around and that lons are sorted in ascending order
         lon_range = healpix_geo.ring.healpix_to_lonlat(cell_ids[0, -1], level, ellipsoid=ellipsoid)[
             0
         ]
@@ -224,10 +224,10 @@ class AlmTransform:
         Parameters
         ----------
         x0 : float or torch.Tensor
-            Décalage à appliquer dans l'espace réel.
+            Shift to apply in real space.
             Convention: f(x - x0) <-> F(k) * exp(-i 2π k x0)
         dim : int
-            Dimension correspondant à la FFT 1D.
+            Dimension of the 1-D FFT.
 
         Returns
         -------

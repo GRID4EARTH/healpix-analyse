@@ -1,0 +1,31 @@
+# Configuration of the typos spell checker (pre-commit hook).
+[files]
+extend-exclude = [
+  "*.ipynb",
+  # report written in French
+  "docs/dev/compte_rendu_convolution_pyramidale.md",
+  # comments and docstrings still in French (to translate)
+  "healpix_analyse/healpix_interp.py",
+  # the maintainer's experiment area
+  "Notebooks/",
+]
+
+[default.extend-identifiers]
+# numpy and short variable names used in the code
+arange = "arange"
+
+[default.extend-words]
+gam = "gam"           # gamma
+thr = "thr"           # threshold
+nd = "nd"             # number of dimensions
+iy = "iy"             # pixel index
+ges = "ges"           # gradient estimates (benchmarks)
+vor = "vor"           # vorticity
+hav = "hav"           # haversine
+bck = "bck"           # backend
+anc = "anc"           # ancestor
+fo = "fo"
+ba = "ba"
+mis = "mis"           # mis-placed, mis-interleaved
+Comput = "Comput"     # SIAM J. Sci. Comput.
+pyramide = "pyramide" # quoted French in a test docstring
