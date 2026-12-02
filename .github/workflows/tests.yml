@@ -7,6 +7,7 @@ on:
   pull_request:
     branches:
       - main
+      - FISH
 
 permissions:
   contents: read
