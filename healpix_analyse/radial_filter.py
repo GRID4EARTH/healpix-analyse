@@ -1350,6 +1350,46 @@ def radial_filter_operator(
     return _operator_from_pairs(cells, centre_ids, pairs, weights)
 
 
+def transpose_filter_operator(operator: FilterOperator) -> FilterOperator:
+    """Return the transpose of a :class:`FilterOperator`.
+
+    The transpose maps a signal over the ``M`` rows of ``operator`` to a
+    signal over its ``N`` columns: with ``A`` the matrix of the operator,
+    ``apply_filter_operator(values, *transpose_filter_operator(operator))``
+    is ``A.T @ values``.  It is the adjoint that the backward pass of a
+    smoother needs, and the way to spread a signal of masses back to the
+    leaves it came from.  Rows without entries stay empty.  Entries are
+    never merged: the column indices of each output row are the row numbers
+    of the input, in increasing order.
+
+    Parameters
+    ----------
+    operator
+        A :class:`FilterOperator` (``gaussian_filter_operator``,
+        ``radial_filter_operator``, ``multiorder_filter_operator``), or a
+        tuple of its four fields.
+
+    Returns
+    -------
+    FilterOperator
+        ``operator.n_columns`` rows and ``len(operator.row_offsets) - 1``
+        columns.  The weights are the same numbers, so transposing twice
+        gives back the original entries, with the column indices of each row
+        sorted.
+    """
+    row_offsets, column_indices, weights, n_columns = operator
+    row_offsets = np.asarray(row_offsets)
+    column_indices = np.asarray(column_indices)
+    weights = np.asarray(weights)
+    n_rows = row_offsets.size - 1
+    rows = np.repeat(np.arange(n_rows, dtype=np.int64), np.diff(row_offsets))
+    order = np.argsort(column_indices, kind="stable")
+    offsets = np.concatenate(
+        ([0], np.cumsum(np.bincount(column_indices, minlength=int(n_columns))))
+    ).astype(np.int64)
+    return FilterOperator(offsets, rows[order], weights[order], int(n_rows))
+
+
 def apply_filter_operator(
     values: ArrayLike,
     row_offsets: np.ndarray,
@@ -1827,4 +1867,5 @@ __all__ = [
     "radial_filter_operator",
     "radial_filter_cache_info",
     "radial_filter",
+    "transpose_filter_operator",
 ]
