@@ -466,7 +466,29 @@ build the gathered `[B, C_in, G, K, P]` tensor. With `backend="auto"`, CUDA tens
 float16 or bfloat16 run fused Triton kernels when the optional `triton`
 package is installed (16-bit data accumulate in fp32; under `torch.autocast`
 the kernels compute in the autocast dtype). Everything else (CPU, float64, no
-Triton) runs a PyTorch loop over the P taps with a hand-written backward.
+Triton) runs the PyTorch backend, with a hand-written backward.
+
+On CPU, in float32 and float64, the PyTorch backend stores each stencil tap
+as a sparse CSR matrix, `[K, K_in]` per gauge (the 4 bilinear neighbours and
+their weights). The convolution then runs as `torch.sparse.mm` products, and
+its adjoint as products by the transposed matrices.
+
+- The stencil reads whichever side has fewer channels. When `3 * C_in < C_out`
+  it gathers the input. Otherwise the channels are contracted first
+  (`x W_gp`), then the stencil reads the `C_out` output channels.
+- A training step (forward and backward) is 1.6–9× shorter than with the
+  former tap loop on 8 cores:
+  - 6.4× for 16→16 channels on a 65 536-cell regional domain;
+  - 9× for 64→8 channels.
+- The matrices are built at the first CPU call. It takes about 0.7 s for
+  65 536 cells with `kernel_sz=3`, `n_gauges=4`.
+- They are kept, at about twice the size of the stencil buffers.
+  `module.to(...)` drops them.
+- Each output row is written by one thread, so the result does not depend on
+  the number of threads.
+
+On CUDA without Triton, and in float16 or bfloat16 on CPU, the PyTorch
+backend is still a loop over the P taps.
 
 By default (`deterministic=True`), the Triton backend computes the input
 gradient by a gather on the transposed stencil map: no atomics, the same bits
@@ -482,8 +504,8 @@ needs no extra memory, but the summation order, and so the last bits, vary
 between runs. `torch.use_deterministic_algorithms(True)` selects the gather in
 either case.
 
-The PyTorch backend scatters the input gradient with `index_add_` on CPU,
-which is deterministic there. On CUDA (without Triton) `index_add_` runs with
+On CPU the input gradient is a product by the transposed CSR matrices, which
+is deterministic. On CUDA (without Triton) `index_add_` runs with
 atomics, so with `deterministic=True` the PyTorch backend gathers on the
 transposed map instead: the same bits at every run, with no
 `torch.use_deterministic_algorithms` needed. That map is also built at the

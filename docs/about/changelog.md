@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- `HealPixConv` and `HealPixConvTranspose` on CPU in float32 and float64 (#131).
+  - The PyTorch backend now runs every stencil tap as a sparse CSR matrix
+    product (`torch.sparse.mm`), with the 4 bilinear neighbours and their
+    weights in one matrix, instead of a loop of `index_select`, products by
+    the weights and `index_add_`.
+  - The stencil reads whichever side has fewer channels: the input when
+    `3 * C_in < C_out`, the output channels otherwise, after the product by
+    the weights.
+  - A training step is 1.6–9× shorter on 8 cores. For example, 16→16 channels
+    on a 65 536-cell regional domain go from 2.8 s to 0.44 s.
+  - The results are the same to within rounding (1e-12 in float64) and do not
+    depend on the number of threads.
+  - The CSR matrices are built at the first CPU call and kept, at about twice
+    the size of the stencil buffers.
+  - `gauge_conv` and `gauge_conv_transpose` take a `csr=` callable;
+    `build_csr_geometry` builds the matrices.
+
 ## 2026.12.0 (2026-12-02)
 
 ### Added

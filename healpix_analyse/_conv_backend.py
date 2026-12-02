@@ -383,7 +383,7 @@ def _torch_grad_w(x, gy, idx, w, CO):
 #: dtypes of the CSR path (the sparse CPU kernels); others run the tap loop
 _CSR_DTYPES = (torch.float32, torch.float64)
 #: the stencil gathers the input channels when ``_CSR_RATIO * C < Co``, the
-#: output channels otherwise (measured: issue #131)
+#: output channels otherwise (measured in #131)
 _CSR_RATIO = 3
 
 
