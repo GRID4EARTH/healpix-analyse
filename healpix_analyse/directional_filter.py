@@ -623,6 +623,9 @@ def directional_filter(
 
         If the effective weight sum is zero, the normalized result is NaN.
 
+        The normalized filter preserves constants, not the mean: the weights of each output cell sum to one, but the weights given away by each input cell do not, so the mean of a non-constant field drifts slightly (by up to about 0.1 K on a
+        temperature field at level 4, #65).
+
     domain
         Optional processing and output domain.
 

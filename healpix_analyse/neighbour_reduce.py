@@ -1342,7 +1342,11 @@ def mean_filter(
     include_self: bool = True,
     ellipsoid: str = "WGS84",
 ) -> ArrayLike:
-    """Apply a mean over HEALPix neighbourhoods."""
+    """Apply a mean over HEALPix neighbourhoods.
+
+    The neighbourhood mean preserves constants, not the mean: the weights of each output cell sum to one, but the weights given away by each input cell do not, so the mean of a non-constant field drifts slightly (about 0.02 K for a radius of 3
+    cells on a temperature field at level 4, #65).
+    """
     ellipsoid = canonicalize_ellipsoid(ellipsoid)
 
     return neighbour_reduce(

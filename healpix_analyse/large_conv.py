@@ -11,6 +11,7 @@ from __future__ import annotations
 import math
 import operator
 import warnings
+import weakref
 from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple, Optional, Union
@@ -178,6 +179,27 @@ class LargeConv(nn.Module):
     up_norm : {"adjoint", "col_l1", "diag_l2"}, default="col_l1"
         Upsampling normalisation.  ``col_l1`` preserves constant fields when
         paired with ``weight_norm="l1"``.
+    normalization : {"target", "source"}, default="target"
+        ``"target"``: the operator as built, whose rows sum to one with an
+        ``l1`` kernel (a constant field stays constant).  Its columns do not:
+        with Down/Up stages the total of the response to one cell is about
+        1.045 and varies from cell to cell, so the operator neither conserves
+        the mean of a field nor the total of a probability map.
+        ``"source"``: every input cell is first divided by the total weight it
+        gives away, ``s = A^T 1`` (the column sums of the linear part ``A``,
+        summed over all the output channels and gauges), so that the weights
+        leaving each cell sum to exactly one: the total of the input is
+        conserved (the transition of a probability map), a constant field is
+        then only approximately kept.  The total is conserved over all the
+        outputs together, not per output channel (with ``n_gauges=G`` each
+        gauge carries about ``1/G`` of it): use one input and one output
+        channel, one gauge, for a transition.  ``use_norm=True`` and NaN
+        inputs break the conservation, and a cell that gives away less than
+        ``1e-6`` of the largest total keeps nothing.  ``s`` is computed with one adjoint (autograd)
+        pass and cached while the kernel is unchanged; when the kernel is
+        trained it is recomputed at every call and differentiated.  On a
+        regional domain the weight that would leave the domain is given back
+        to the cells inside it.  The bias is added after the normalisation.
     use_norm : bool, default=False
         Apply GroupNorm and ReLU after the final fine-resolution upsampling.
     dtype, device, cache_dir :
@@ -212,12 +234,17 @@ class LargeConv(nn.Module):
         weight_norm: str = "l1",
         up_norm: str = "col_l1",
         use_norm: bool = False,
+        normalization: str = "target",
         dtype: torch.dtype = torch.float32,
         device: Optional[Union[str, torch.device]] = None,
         cache_dir: "Path | str | None" = _DEFAULT_CACHE_DIR,
     ) -> None:
         ellipsoid = canonicalize_ellipsoid(ellipsoid)
         super().__init__()
+        if normalization not in ("target", "source"):
+            raise ValueError("normalization must be 'target' or 'source'")
+        self.normalization = str(normalization)
+        self._source_cache = None
 
         if isinstance(level, bool) or int(level) != level or int(level) < 0:
             raise ValueError("level must be an integer >= 0")
@@ -518,17 +545,38 @@ class LargeConv(nn.Module):
         layer.gaussian_plan = plan
         return layer
 
-    def forward(self, x: ArrayLike) -> ArrayLike:
-        tensor, is_numpy, was_1d = _prepare_input(
-            x,
-            device=self.device,
-            dtype=self.dtype,
-            in_channels=self.in_channels,
-            n_pixels=self.n_pixels,
-        )
-        tensor = tensor.index_select(-1, self._input_sort)
-        batch_size, channels, _ = tensor.shape
+    def _source_sums(self) -> torch.Tensor:
+        """Column sums ``A^T 1`` of the linear part, ``[C_in, N]`` (sorted order).
 
+        One adjoint pass: the gradient of ``sum(A x)`` with respect to ``x``
+        is ``A^T 1`` whatever ``x``, since ``A`` is linear.  Cached while the
+        kernel is unchanged; recomputed and kept in the graph when the kernel
+        is trained.
+        """
+        w = self.conv.weight
+        train = torch.is_grad_enabled() and w.requires_grad
+        # the weight object (weakly held), its storage and its version: a
+        # change through .data keeps _version but the cache is then rebuilt
+        # whenever the storage or the object changes; in-place updates under
+        # no_grad, set_compact_kernel and load_state_dict bump _version
+        key = (w._version, w.data_ptr(), w.device, w.dtype)
+        cache = self._source_cache
+        if (not train and cache is not None and cache[0]() is w and cache[1] == key):
+            return cache[2]
+        with torch.inference_mode(False), torch.enable_grad():
+            probe = torch.zeros(1, self.in_channels, self.n_pixels, device=w.device,
+                                dtype=w.dtype, requires_grad=True)
+            out = self._linear(probe)
+            (s,) = torch.autograd.grad(out.sum(), probe, create_graph=train)
+        s = s[0]
+        if not train:
+            s = s.detach()
+            self._source_cache = (weakref.ref(w), key, s)
+        return s
+
+    def _linear(self, tensor: torch.Tensor) -> torch.Tensor:
+        """Down, compact convolution and Up on ``[B, C, N]`` in sorted order."""
+        batch_size, channels, _ = tensor.shape
         for down in self.down_layers:
             flattened = tensor.reshape(batch_size * channels, tensor.shape[-1])
             flattened, _ = down(flattened)
@@ -541,7 +589,24 @@ class LargeConv(nn.Module):
             flattened = tensor.reshape(batch_size * output_channels, tensor.shape[-1])
             flattened, _ = up(flattened)
             tensor = flattened.reshape(batch_size, output_channels, -1)
+        return tensor
 
+    def forward(self, x: ArrayLike) -> ArrayLike:
+        tensor, is_numpy, was_1d = _prepare_input(
+            x,
+            device=self.device,
+            dtype=self.dtype,
+            in_channels=self.in_channels,
+            n_pixels=self.n_pixels,
+        )
+        tensor = tensor.index_select(-1, self._input_sort)
+        if self.normalization == "source":
+            s = self._source_sums()
+            # a cell that gives (almost) nothing away keeps nothing to give
+            keep = s.abs() > 1e-6 * s.abs().amax()
+            tensor = tensor * torch.where(keep, 1.0 / torch.where(keep, s, torch.ones_like(s)),
+                                          torch.zeros_like(s))
+        tensor = self._linear(tensor)
         tensor = tensor.index_select(-1, self._input_unsort)
         tensor = tensor + self.bias.view(1, -1, 1)
         if self.use_norm and self.norm is not None:
@@ -553,7 +618,7 @@ class LargeConv(nn.Module):
             f"level={self.level}, nside={self.nside}, in={self.in_channels}, out={self.out_channels}, "
             f"requested_kernel={self.kernel_sz}, compact_kernel={self.compact_kernel_sz}, "
             f"levels={self.n_levels}, effective_kernel={self.effective_kernel_sz}, "
-            f"gauges={self.G}, partial={self.partial}"
+            f"gauges={self.G}, partial={self.partial}, normalization={self.normalization!r}"
         )
 
 

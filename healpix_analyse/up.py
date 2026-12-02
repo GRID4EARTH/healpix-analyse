@@ -69,7 +69,9 @@ class HealPixUp(_SparseOperatorMixin, nn.Module):
 
     - ``"adjoint"``  -- raw transpose (M^T x).
     - ``"col_l1"``   -- divide by column sums of M: preserves constant fields
-                        when ``HealPixDown`` used ``weight_norm="l1"``.
+                        when ``HealPixDown`` used ``weight_norm="l1"``, not
+                        the mean of a non-constant field (#65); after a
+                        ``mean`` downsampler it conserves it.
     - ``"diag_l2"``  -- divide by diagonal of M^T M: least-squares diagonal
                         preconditioner (local amplitude correction).
 
