@@ -1494,7 +1494,8 @@ def radial_filter(
         ``"present"``
             The sum of the weights of the cells present in the domain (and
             not NaN), as for ``normalize=True``.  A constant field stays
-            constant up to the edge of the domain.
+            constant up to the edge of the domain; the mean of a
+            non-constant field is not conserved exactly (#65).
 
         ``"full_disc"``
             The sum of the weights over the whole kernel disc, cells outside
@@ -1716,7 +1717,9 @@ def gaussian_filter(
     Gaussian smoothing is normalized by construction.  With the default
     ``normalization="present"``, constant finite fields remain constant,
     including near partial-domain boundaries after unavailable samples are
-    removed and the remaining effective weights are renormalized.
+    removed and the remaining effective weights are renormalized.  It
+    preserves constants, not the mean: the weights of each output cell sum to one, but the weights given away by each input cell do not, so the mean of a non-constant field drifts slightly (#65); :func:`gaussian_filter_operator` with
+    ``normalization="source"`` conserves it instead.
 
     The physical smoothing scale is independent of HEALPix refinement level:
     ``sigma_m=240`` always means 240 metres rather than a number of pixels.

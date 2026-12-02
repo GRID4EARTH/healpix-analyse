@@ -46,6 +46,10 @@ class HealPixPyramidConv(nn.Module):
         meaningful on fully finite input; useful for validating kernels that
         are not required to stay positive (signed kernels), where dividing
         by a synthesized weight would be the wrong operation.
+
+    Notes
+    -----
+    In ``"normalized"`` mode the operator preserves constants, not the mean: the weights of each output cell sum to one, but the weights given away by each input cell do not, so the mean of a non-constant field drifts slightly (#65).
     """
 
     def __init__(

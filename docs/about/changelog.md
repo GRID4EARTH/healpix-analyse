@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Added
+- `LargeConv(normalization="source")` (#65): every input cell is divided by
+  the total weight it gives away (`A^T 1`, one cached adjoint pass), so the
+  weights leaving each cell sum to one and the total of a field is conserved,
+  e.g. for the transition of a probability map. With Down/Up stages the
+  default operator gives away about 1.045 per cell. A constant field is then
+  kept only approximately. The default `normalization="target"` is unchanged.
+- Docstrings of the row-normalised filters (`mean_filter`,
+  `directional_filter(normalize=True)`, `radial_filter`, `gaussian_filter`,
+  `HealPixPyramidConv`, `HealPixUp(up_norm="col_l1")`) state that they keep
+  constants but not the mean (#65), and point to the conservative variants.
+
 ### Fixed
 - **`HealPixConv` with an ellipsoid (the default `ellipsoid="WGS84"`) read
   the wrong cells.** It took the stencil centres at the *geodetic* latitude
