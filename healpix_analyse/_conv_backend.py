@@ -53,7 +53,8 @@ Neither backend ever materialises the gathered tensor ``[B, C, G, K, P]``
     adjoint, with no ``index_add_``.  The stencil runs on whichever side has
     fewer channels: it gathers the input channels when ``3 * C < Co``, and
     otherwise contracts the channels first (``x W_gp``, then ``S_pg``) so
-    that it reads the ``Co`` output channels.  1.6-9x faster per training
+    that it reads the ``Co`` output channels; ``S^T`` mirrors that rule.
+    The weight gradient keeps the tap loop when ``B * min(C, Co) <= 16``.  1.6-9x faster per training
     step than the tap loop; memory: the CSR matrices, about twice the
     geometry.
 
@@ -382,9 +383,13 @@ def _torch_grad_w(x, gy, idx, w, CO):
 
 #: dtypes of the CSR path (the sparse CPU kernels); others run the tap loop
 _CSR_DTYPES = (torch.float32, torch.float64)
-#: the stencil gathers the input channels when ``_CSR_RATIO * C < Co``, the
-#: output channels otherwise (measured in #131)
+#: the stencil of S gathers the input channels when ``_CSR_RATIO * C < Co``,
+#: the output channels otherwise; S^T mirrors it (measured in #131)
 _CSR_RATIO = 3
+#: Gw runs the tap loop when the dense side of a sparse product would have
+#: at most this many columns (B*C or B*Co): the per-call cost of the sparse
+#: products dominates there (B = 1, 16 channels: 4x slower than the loop)
+_CSR_MIN_COLS = 16
 
 
 class CsrGeometry:
@@ -507,8 +512,10 @@ def _csr_transpose(gy, weight, bias, csr, k_in):
     K = csr.K
     dt = weight.dtype
     gyt = _gy_rows(gy.to(dt), G, CO, K)  # [G, K*B, CO]
-    if _gather_inputs(C, CO):
-        # gx += S_pg^T (gy_g W_gp^T): the stencil scatters C channels
+    if not _gather_inputs(CO, C):
+        # gx += S_pg^T (gy_g W_gp^T): the channels are contracted first and the
+        # stencil scatters C channels (the mirror of S: S^T is the forward
+        # pass of a convolution from CO to C channels)
         gx = gyt.new_zeros(k_in, B * C)
         h = gyt.new_empty(G, K * B, C)
         for p in range(P):
@@ -517,7 +524,7 @@ def _csr_transpose(gy, weight, bias, csr, k_in):
                 gx.add_(torch.sparse.mm(csr.ST[p][g], h[g].view(K, B * C)))
         gx = gx.view(k_in, B, C)
     else:
-        # gx += (S_pg^T gy_g) W_gp^T: the stencil scatters CO channels
+        # gx += (S_pg^T gy_g) W_gp^T: the stencil scatters the CO channels
         gx = gyt.new_zeros(k_in * B, C)
         for g in range(G):
             gg = gyt[g].view(K, B * CO)
@@ -1261,7 +1268,7 @@ def _op_gw(x, gy, idx, w, opts):
     if opts.use_triton:
         return _triton_grad_w(x, gy, idx, w, CO)
     csr = _csr_of(x.device, x.dtype, opts)
-    if csr is not None:
+    if csr is not None and x.shape[0] * min(x.shape[1], CO) > _CSR_MIN_COLS:
         return _csr_grad_w(x, gy, csr, CO)
     return _torch_grad_w(x, gy, idx, w, CO)
 

@@ -41,7 +41,9 @@ def rel(a, b):
     return float((a - b).abs().max() / b.abs().max().clamp_min(1e-300))
 
 
-CHANNELS = [(1, 8), (4, 4), (8, 2)]  # x side, output side, output side
+# x side, output side, output side; B * min(C, CO) > 16 so that Gw runs on CSR too
+CHANNELS = [(2, 8), (4, 4), (8, 2)]
+B = 9
 
 
 @pytest.mark.parametrize("C, CO", CHANNELS)
@@ -51,7 +53,7 @@ def test_csr_matches_tap_loop(C, CO, stride):
     conv = make(C, CO, stride)
     csr = cb.build_csr_geometry(conv._tap_idx, conv._tap_w, conv.K)
     idx, w = conv._tap_idx, conv._tap_w
-    x0 = torch.randn(3, C, conv.K, dtype=torch.float64)
+    x0 = torch.randn(B, C, conv.K, dtype=torch.float64)
     W0 = torch.randn_like(conv.weight)
     b0 = torch.randn_like(conv.bias)
 
@@ -72,7 +74,7 @@ def test_csr_transpose_matches_tap_loop(C, CO):
     torch.manual_seed(1)
     conv = make(C, CO, stride=2)
     csr = cb.build_csr_geometry(conv._tap_idx, conv._tap_w, conv.K)
-    y0 = torch.randn(2, conv.G * CO, conv._tap_idx.shape[-1], dtype=torch.float64)
+    y0 = torch.randn(B, conv.G * CO, conv._tap_idx.shape[-1], dtype=torch.float64)
     bT = torch.randn(C, dtype=torch.float64)
 
     def run(use_csr):
@@ -116,7 +118,7 @@ def test_layer_uses_and_caches_csr(monkeypatch):
     module.to() and pickling, and gives the tap-loop results."""
     torch.manual_seed(2)
     conv = make(4, 4, dtype=torch.float32)
-    x = torch.randn(2, 4, conv.K)
+    x = torch.randn(5, 4, conv.K)
     y = conv(x)
     csr = conv._csr
     assert isinstance(csr, cb.CsrGeometry) and csr.dtype == torch.float32
@@ -189,3 +191,23 @@ def test_transpose_layer_csr():
         backend="torch",
     )
     assert rel(out, ref) < 1e-12
+
+
+def test_narrow_grad_w_keeps_the_tap_loop(monkeypatch):
+    """Gw with B * min(C, CO) <= 16 runs the tap loop; S and S^T stay on CSR."""
+    conv = make(4, 4)
+    calls = []
+    orig = cb._torch_grad_w
+    def grad_w(*a):
+        calls.append(1)
+        return orig(*a)
+
+    def fail(*a, **k):
+        raise AssertionError("the tap loop ran for S or S^T")
+
+    monkeypatch.setattr(cb, "_torch_grad_w", grad_w)
+    for name in ("_torch_forward", "_torch_transpose"):
+        monkeypatch.setattr(cb, name, fail)
+    x = torch.randn(4, 4, conv.K, dtype=torch.float64, requires_grad=True)
+    conv(x).square().sum().backward()
+    assert calls == [1]
