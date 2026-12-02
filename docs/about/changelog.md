@@ -46,7 +46,7 @@
   and bit-identical weights as a direct build, also with
   `correction="lattice"` around holes (the stored paths and the distance to the
   nearest hole let the cut apply the search limits of the smaller radius).
-  The result, `MultiorderDistances`, is read-only, can be saved and loaded
+  The result, `MultiorderDistances` (a frozen dataclass), is read-only, can be saved and loaded
   (`numpy.savez`, no pickle) and gives the distance in water from one leaf to
   the leaves within reach (`distances_from`). `multiorder_filter_operator` is
   now these two functions called in turn.
@@ -92,6 +92,9 @@
   `centre_lonlat()`.
 
 ### Changed
+- `multiorder_filter_operator` is now built from
+  `multiorder_water_distances` and `multiorder_filter_operator_from_distances`;
+  its results are unchanged.
 - **`GetDINOV3SAT` defaults to `projection="gauge"`**, which returns one
   vector per cell of `level - 4` in `embedding` / `cell_id` (the per-image
   vector moves to `image_embedding`). Pass `projection="tangent"` for the

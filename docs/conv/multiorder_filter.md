@@ -156,32 +156,61 @@ for sigma in sigmas:                       # each at most sigma_max
   (`rim_reach`); the operator applies the limits of its own radius to them.
   The result is exactly the direct build, including around holes (tested with
   random holes and with a wall of absent leaves whose detour lies between three
-  small and three large radii). The cost is three more arrays of pairs with
-  `"lattice"`, and the stored search reaches up to `3 * max_distance_m`
-  around holes.
+  small and three large radii). The cost is two more arrays of pairs (`D` and
+  `D0`) and one per leaf (`rim_reach`) with `"lattice"`, and the stored search
+  reaches up to `3 * max_distance_m` around holes. The equality rests on two
+  facts: the shortest-path distance of a node within the limit does not depend
+  on the limit (the same floating-point sums), and both back ends compare the
+  limit with `<=`.
+- **What the object records.** The leaves (`levels`, `cell_ids`), the settings
+  (`correction`, `ellipsoid`, `max_distance_m`, `area_weights`), the search that
+  was actually used (`shortest_path`, `"builtin"` or `"scipy"`, never `"auto"`)
+  and the package `version`; `save` writes them all and `load` raises
+  `ValueError` for a file that is not such an object or lacks an array. It is a
+  frozen dataclass with read-only arrays. **An operator made from it follows the
+  order of its leaves**: `distances.matches(levels, cell_ids)` tells whether
+  two arrays are that leaf set in that order.
 - **Distance from one leaf.** `distances.distances_from(i)` returns the leaves
   within `max_distance_m` of leaf `i` and the distance through water to each, in
-  metres (the distance the kernel sees, the lattice-corrected one with
-  `correction="lattice"`), for instance to interpolate a river temperature or a
-  tide along the water. The first array is sorted and includes `i` itself.
+  metres (the distance the kernel sees), for instance to interpolate a river
+  temperature or a tide along the water. The first array is sorted and includes
+  `i` itself. With `correction="lattice"` the value across an absent hole is
+  the corrected straight distance, not a path through water; use
+  `correction="none"` for the path.
 - **Transpose.** `transpose_filter_operator(op)` returns the `FilterOperator`
   of the transposed matrix (also for the operators of `gaussian_filter_operator`
   and `radial_filter_operator`), so that
   `apply_filter_operator(v, *transpose_filter_operator(op))` is `A.T @ v`.
+  `renormalize_missing=True` on a transposed operator is meaningful for
+  `normalization="source"` (the rows of the transpose sum to one) and a
+  different operation for `"present"`.
 - **Costs measured on a user's leaf set** (not benchmarks of the library; one
   machine, one thread). On 15789 wet leaves, `sigma = 20 km` per day at hourly
   steps, `truncate=4`, `multiorder_filter_operator` took 71 s with the built-in
-  search and 17 s with SciPy, and 4.7 GB. With the land kept as blocked leaves
+  search and 17 s with SciPy, and 4.7 GB (the user's figure; how the memory was
+  read was not recorded). With the land kept as blocked leaves
   and `correction="lattice"` (19028 leaves) it took 109 s with SciPy and 517 s
   with the built-in search, and 14 GB. Every new `sigma_m` paid this again
   before; with the distances, only the cut and the weights are repeated (under a
   second on the synthetic set below).
-- **A synthetic check** (a mixed set of levels 8 and 9, 9638 leaves with a hole
-  and a blocked strip near 45 degrees north, three widths of 2, 3 and 4 cells,
-  `truncate=4`, SciPy): three direct builds took 10.9 s with
-  `correction="none"` and 91.6 s with `"lattice"`; one distance build at the
-  widest radius plus three operators took 5.6 s and 46.1 s. The saving is the
-  smaller two radii, so it grows with the number of widths; the distances of
-  the widest radius cost as much as the widest direct build. Peak memory: 3.4
-  against 2.2 GiB (`"none"`) and 10.4 against 10.5 GiB (`"lattice"`: about the same). The built-in search took 40.9 s against
-  22.1 s with `"none"`, 4.2 times slower than SciPy for the distances.
+- **A synthetic check** (not the user's set): a mixed set of levels 8 and 9
+  with 9638 leaves, a hole and a blocked strip near 45 degrees north, three
+  widths of 2, 3 and 4 cells, `truncate=4`, one thread, one machine. "Direct"
+  is three calls of `multiorder_filter_operator`; "reuse" is one
+  `multiorder_water_distances` at the widest radius (4 x 4 cells) and three
+  operators from it. Times are wall-clock seconds; memory is the peak resident
+  set of the whole process in MiB (`getrusage`, scene setup included).
+
+  | correction, search | direct, 3 builds | reuse: distances | reuse: distances + 3 operators | peak MiB, direct / reuse |
+  |---|---|---|---|---|
+  | `"none"`, SciPy | 10.1 s | 4.9 s | 5.5 s | 2523 / 1945 |
+  | `"none"`, built-in | 42.0 s | 22.4 s | 22.9 s | 2624 / 2036 |
+  | `"lattice"`, SciPy | 92.3 s | 46.4 s | 47.2 s | 9920 / 9541 |
+
+  The saving is the two smaller radii, so it grows with the number of widths,
+  and the distances at the widest radius cost about what the widest direct
+  build costs. The built-in search is 4.6 times slower than SciPy for the
+  distances with `"none"` (22.4 s against 4.9 s). Measured with a separate script
+  that only makes the three direct builds, the peak was 3340 MiB (`"none"`,
+  SciPy) and 10101 MiB (`"lattice"`, SciPy) for release 2026.11.1, and 2474
+  and 9468 MiB for the code of this page.
