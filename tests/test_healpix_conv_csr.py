@@ -41,7 +41,7 @@ def rel(a, b):
     return float((a - b).abs().max() / b.abs().max().clamp_min(1e-300))
 
 
-# x side, output side, output side; B * min(C, CO) > 16 so that Gw runs on CSR too
+# x side, output side, output side; B * min(C, CO) >= 16 so that Gw runs on CSR too
 CHANNELS = [(2, 8), (4, 4), (8, 2)]
 B = 9
 
@@ -194,7 +194,7 @@ def test_transpose_layer_csr():
 
 
 def test_narrow_grad_w_keeps_the_tap_loop(monkeypatch):
-    """Gw with B * min(C, CO) <= 16 runs the tap loop; S and S^T stay on CSR."""
+    """Gw with B == 1 or B * min(C, CO) < 16 runs the tap loop; S and S^T stay on CSR."""
     conv = make(4, 4)
     calls = []
     orig = cb._torch_grad_w
@@ -208,6 +208,7 @@ def test_narrow_grad_w_keeps_the_tap_loop(monkeypatch):
     monkeypatch.setattr(cb, "_torch_grad_w", grad_w)
     for name in ("_torch_forward", "_torch_transpose"):
         monkeypatch.setattr(cb, name, fail)
-    x = torch.randn(4, 4, conv.K, dtype=torch.float64, requires_grad=True)
-    conv(x).square().sum().backward()
-    assert calls == [1]
+    for B in (1, 3):
+        x = torch.randn(B, 4, conv.K, dtype=torch.float64, requires_grad=True)
+        conv(x).square().sum().backward()
+    assert calls == [1, 1]

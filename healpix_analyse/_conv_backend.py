@@ -54,7 +54,8 @@ Neither backend ever materialises the gathered tensor ``[B, C, G, K, P]``
     fewer channels: it gathers the input channels when ``3 * C < Co``, and
     otherwise contracts the channels first (``x W_gp``, then ``S_pg``) so
     that it reads the ``Co`` output channels; ``S^T`` mirrors that rule.
-    The weight gradient keeps the tap loop when ``B * min(C, Co) <= 16``.  1.6-9x faster per training
+    The weight gradient keeps the tap loop when ``B == 1`` or
+    ``B * min(C, Co) < 16``, where the loop was measured faster.  1.6-9x faster per training
     step than the tap loop; memory: the CSR matrices, about twice the
     geometry.
 
@@ -386,9 +387,9 @@ _CSR_DTYPES = (torch.float32, torch.float64)
 #: the stencil of S gathers the input channels when ``_CSR_RATIO * C < Co``,
 #: the output channels otherwise; S^T mirrors it (measured in #131)
 _CSR_RATIO = 3
-#: Gw runs the tap loop when the dense side of a sparse product would have
-#: at most this many columns (B*C or B*Co): the per-call cost of the sparse
-#: products dominates there (B = 1, 16 channels: 4x slower than the loop)
+#: Gw runs the tap loop for a batch of one, or when the dense side of a sparse
+#: product would have fewer columns (B*C or B*Co) than this: measured, the
+#: sparse products are up to 4x slower than the loop there (B = 1, 16 channels)
 _CSR_MIN_COLS = 16
 
 
@@ -1268,7 +1269,8 @@ def _op_gw(x, gy, idx, w, opts):
     if opts.use_triton:
         return _triton_grad_w(x, gy, idx, w, CO)
     csr = _csr_of(x.device, x.dtype, opts)
-    if csr is not None and x.shape[0] * min(x.shape[1], CO) > _CSR_MIN_COLS:
+    B, C = x.shape[0], x.shape[1]
+    if csr is not None and B > 1 and B * min(C, CO) >= _CSR_MIN_COLS:
         return _csr_grad_w(x, gy, csr, CO)
     return _torch_grad_w(x, gy, idx, w, CO)
 
