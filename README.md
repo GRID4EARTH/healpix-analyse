@@ -35,9 +35,7 @@ from healpix_geo import nested
 from healpix_analyse import gaussian_filter, gradient, resample_healpix
 
 level = 10
-cell_ids, _, _ = nested.cone_coverage(
-    (-4.5, 45.5), 1.0, level, ellipsoid="WGS84", flat=True
-)
+cell_ids, _, _ = nested.cone_coverage((-4.5, 45.5), 1.0, level, ellipsoid="WGS84", flat=True)
 cell_ids = np.asarray(cell_ids, dtype=np.uint64)
 
 # A field on those cells, e.g. a sea-surface temperature (degC).
@@ -55,8 +53,11 @@ d_east, d_north = gradient(sst_smooth, cell_ids, level)
 # the parents of the domain (in NESTED ordering, cell >> 2 per level).
 cell_ids_l8 = np.unique(cell_ids >> np.uint64(2 * (level - 8)))
 sst_l8, cell_ids_l8 = resample_healpix(
-    sst_smooth, in_level=level, out_level=8,
-    in_cell_ids=cell_ids, out_cell_ids=cell_ids_l8,
+    sst_smooth,
+    in_level=level,
+    out_level=8,
+    in_cell_ids=cell_ids,
+    out_cell_ids=cell_ids_l8,
 )
 
 print(len(cell_ids), "cells at level", level, "->", len(cell_ids_l8), "at level 8")

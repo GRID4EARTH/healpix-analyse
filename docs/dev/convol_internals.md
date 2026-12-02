@@ -92,9 +92,9 @@ In index notation: `"bcgkp, gcop -> bgok"`.
 `x_interp` is never stored whole. The PyTorch backend loops over the taps:
 
 ```python
-for p in range(P):                                 # x: [K, B, C_in]
+for p in range(P):  # x: [K, B, C_in]
     a = sum(w[p, j, :, :, None, None] * x[idx[p, j]] for j in range(4))
-    y += bmm(a.view(G, K * B, C_in), W[..., p])    # [G, K·B, C_out]
+    y += bmm(a.view(G, K * B, C_in), W[..., p])  # [G, K·B, C_out]
 ```
 
 and the Triton backend fuses the same loop into one kernel, building each

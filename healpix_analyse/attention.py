@@ -340,17 +340,29 @@ class HealPixWindowAttention(nn.Module):
     --------
     The default (overlapping windows, the same at every layer):
 
-    >>> blocks = nn.Sequential(*[
-    ...     HealPixWindowAttention(level=6, embed_dim=64, num_heads=4, window_level=3)
-    ...     for i in range(4)])
+    >>> blocks = nn.Sequential(
+    ...     *[
+    ...         HealPixWindowAttention(level=6, embed_dim=64, num_heads=4, window_level=3)
+    ...         for i in range(4)
+    ...     ]
+    ... )
     >>> y = blocks(torch.randn(2, 64, 12 * 4**6))
 
     Alternating window levels instead (``shifted`` matters only here):
 
-    >>> blocks = nn.Sequential(*[
-    ...     HealPixWindowAttention(level=6, embed_dim=64, num_heads=4, window_level=3,
-    ...                            shift="alternate_level", shifted=bool(i % 2))
-    ...     for i in range(4)])
+    >>> blocks = nn.Sequential(
+    ...     *[
+    ...         HealPixWindowAttention(
+    ...             level=6,
+    ...             embed_dim=64,
+    ...             num_heads=4,
+    ...             window_level=3,
+    ...             shift="alternate_level",
+    ...             shifted=bool(i % 2),
+    ...         )
+    ...         for i in range(4)
+    ...     ]
+    ... )
     """
 
     def __init__(
@@ -558,7 +570,7 @@ class HealPixNeighbourhoodAttention(nn.Module):
     Examples
     --------
     >>> na = HealPixNeighbourhoodAttention(level=6, embed_dim=64, num_heads=4)
-    >>> y = na(torch.randn(2, 64, 12 * 4**6))          # [2, 64, N]
+    >>> y = na(torch.randn(2, 64, 12 * 4**6))  # [2, 64, N]
     """
 
     backend = "auto"

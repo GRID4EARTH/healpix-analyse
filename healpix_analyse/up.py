@@ -130,7 +130,7 @@ class HealPixUp(_SparseOperatorMixin, nn.Module):
     >>> from healpix_analyse.up import HealPixUp
     >>> level = 5
     >>> nside = 2**level
-    >>> x = np.random.randn(12 * nside**2)      # [N_coarse]
+    >>> x = np.random.randn(12 * nside**2)  # [N_coarse]
     >>> up = HealPixUp(level=level)
     >>> y, cell_ids_out = up(x)
     >>> y.shape

@@ -52,13 +52,28 @@ Outside the domain
 Examples
 --------
 >>> import torch
->>> from healpix_analyse.augment import (HealPixAugment, RandomShift,
-...     RandomRotation, RandomZoom, RandomFlip, AdditiveNoise, RandomMask)
->>> cell_ids = torch.arange(4**6) + 3 * 4**6     # a base-cell block, level 6
+>>> from healpix_analyse.augment import (
+...     HealPixAugment,
+...     RandomShift,
+...     RandomRotation,
+...     RandomZoom,
+...     RandomFlip,
+...     AdditiveNoise,
+...     RandomMask,
+... )
+>>> cell_ids = torch.arange(4**6) + 3 * 4**6  # a base-cell block, level 6
 >>> aug = HealPixAugment(
-...     [RandomShift(0.02), RandomRotation(), RandomZoom((0.8, 1.25)),
-...      RandomFlip(), AdditiveNoise(0.01), RandomMask(0.5, block=16)],
-...     level=6, cell_ids=cell_ids)
+...     [
+...         RandomShift(0.02),
+...         RandomRotation(),
+...         RandomZoom((0.8, 1.25)),
+...         RandomFlip(),
+...         AdditiveNoise(0.01),
+...         RandomMask(0.5, block=16),
+...     ],
+...     level=6,
+...     cell_ids=cell_ids,
+... )
 >>> g = torch.Generator().manual_seed(0)
 >>> x = torch.randn(8, 2, cell_ids.numel())
 >>> out = aug(x, generator=g)

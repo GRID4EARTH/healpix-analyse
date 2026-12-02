@@ -334,8 +334,8 @@ def get_interp_val(
     >>> from healpix_interp import get_interp_val
     >>>
     >>> depth = 3
-    >>> nside  = 2**depth
-    >>> npix   = 12 * nside**2
+    >>> nside = 2**depth
+    >>> npix = 12 * nside**2
     >>> hpx_map = np.arange(npix, dtype=float)
     >>>
     >>> # Point unique

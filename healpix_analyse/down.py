@@ -459,7 +459,7 @@ class HealPixDown(_SparseOperatorMixin, nn.Module):
     >>> from healpix_analyse.down import HealPixDown
     >>> level = 6
     >>> nside = 2**level
-    >>> x = np.random.randn(12 * nside**2)          # [N]
+    >>> x = np.random.randn(12 * nside**2)  # [N]
     >>> down = HealPixDown(level=level)
     >>> y, cell_ids_out = down(x)
     >>> y.shape

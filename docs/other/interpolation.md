@@ -46,9 +46,7 @@ Concretely, for `ellipsoid="sphere"`:
 ```python
 pixels, weights = get_interp_weights(lon, lat, depth=depth)
 # is guaranteed identical to
-hp_pixels, hp_weights = healpy.get_interp_weights(
-    2**depth, lon, lat, lonlat=True, nest=True
-)
+hp_pixels, hp_weights = healpy.get_interp_weights(2**depth, lon, lat, lonlat=True, nest=True)
 ```
 
 up to floating-point rounding (the two implementations do not perform the

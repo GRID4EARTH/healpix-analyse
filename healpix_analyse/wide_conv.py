@@ -148,9 +148,9 @@ class HealPixWideConv:
     >>> from healpix_analyse.wide_conv import HealPixWideConv
     >>> level, n = 10, 8
     >>> di, dj = np.meshgrid(np.arange(-n, n + 1), np.arange(-n, n + 1))
-    >>> kernel_image = np.exp(-np.hypot(di, dj) / 3.0)          # 17x17
-    >>> conv = HealPixWideConv(kernel_image, level, Jmax=3)     # doctest: +SKIP
-    >>> y = conv(x, cell_ids)                                   # doctest: +SKIP
+    >>> kernel_image = np.exp(-np.hypot(di, dj) / 3.0)  # 17x17
+    >>> conv = HealPixWideConv(kernel_image, level, Jmax=3)  # doctest: +SKIP
+    >>> y = conv(x, cell_ids)  # doctest: +SKIP
     """
 
     def __init__(
@@ -277,9 +277,14 @@ class HealPixWideConv:
 
         Examples
         --------
-        >>> conv = HealPixWideConv.from_function(                  # doctest: +SKIP
-        ...     lambda x, y: np.exp(-np.hypot(x, y) / 500.0),      # 500 m e-folding
-        ...     level=17, n=64, lon=2.3198, lat=48.8704, Jmax=6)
+        >>> conv = HealPixWideConv.from_function(  # doctest: +SKIP
+        ...     lambda x, y: np.exp(-np.hypot(x, y) / 500.0),  # 500 m e-folding
+        ...     level=17,
+        ...     n=64,
+        ...     lon=2.3198,
+        ...     lat=48.8704,
+        ...     Jmax=6,
+        ... )
         """
         x_m, y_m = cls.lattice_offsets_m(level, lon, lat, n, r_earth=r_earth)
         kernel_image = np.asarray(fn(x_m, y_m), dtype=np.float64)
@@ -316,9 +321,14 @@ class HealPixWideConv:
 
         Examples
         --------
-        >>> conv = HealPixWideConv.from_radial(                    # doctest: +SKIP
-        ...     lambda r: np.exp(-r / 500.0),                      # 500 m e-folding
-        ...     level=17, n=64, lon=2.3198, lat=48.8704, Jmax=6)
+        >>> conv = HealPixWideConv.from_radial(  # doctest: +SKIP
+        ...     lambda r: np.exp(-r / 500.0),  # 500 m e-folding
+        ...     level=17,
+        ...     n=64,
+        ...     lon=2.3198,
+        ...     lat=48.8704,
+        ...     Jmax=6,
+        ... )
         """
         x_m, y_m = cls.lattice_offsets_m(level, lon, lat, n, r_earth=r_earth)
         r_m = np.hypot(x_m, y_m)

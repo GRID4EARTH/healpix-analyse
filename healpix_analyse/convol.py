@@ -833,15 +833,19 @@ class HealPixConv(nn.Module):
     Ocean model — singularities over Africa and its antipode (Pacific):
 
     >>> conv = HealPixConv(
-    ...     level=6, in_channels=1, out_channels=16,
+    ...     level=6,
+    ...     in_channels=1,
+    ...     out_channels=16,
     ...     gauge_type="projected_ref",
-    ...     singularity_lonlat=(20.0, 5.0),   # Gulf of Guinea coast
+    ...     singularity_lonlat=(20.0, 5.0),  # Gulf of Guinea coast
     ... )
 
     Atmosphere — singularities over the Pacific and Indian oceans:
 
     >>> conv = HealPixConv(
-    ...     level=6, in_channels=1, out_channels=16,
+    ...     level=6,
+    ...     in_channels=1,
+    ...     out_channels=16,
     ...     gauge_type="projected_ref",
     ...     singularity_lonlat=(-160.0, 0.0),  # central Pacific
     ... )
@@ -1729,8 +1733,8 @@ class HealPixConvTranspose(HealPixConv):
     >>> down = HealPixConv(6, 8, 16, n_gauges=2, stride=2)
     >>> up = HealPixConvTranspose(6, 16, 8, n_gauges=2)
     >>> x = torch.randn(4, 8, 12 * 4**6)
-    >>> h = down(x)                       # [4, 32, 12 * 4**5]
-    >>> up(h).shape                       # [4, 8, 12 * 4**6]
+    >>> h = down(x)  # [4, 32, 12 * 4**5]
+    >>> up(h).shape  # [4, 8, 12 * 4**6]
     """
 
     def __init__(

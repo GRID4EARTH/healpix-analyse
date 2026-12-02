@@ -333,8 +333,8 @@ To extract the coefficient $a_{\ell m}$ from the flat vector:
 ```python
 def alm_index(ell, m, lmax):
     """Index of a_lm in the flat alm vector."""
-    offset = sum(lmax - mp + 1 for mp in range(m))   # start of m-block
-    return offset + (ell - m)                          # position within block
+    offset = sum(lmax - mp + 1 for mp in range(m))  # start of m-block
+    return offset + (ell - m)  # position within block
 ```
 
 This layout is identical to the convention used by `healpy.map2alm`.

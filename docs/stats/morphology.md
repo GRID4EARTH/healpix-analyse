@@ -41,7 +41,7 @@ Two definitions are available.
 ### Cell-centre neighbourhood
 
 ```python
-neighbourhood="cell_center"
+neighbourhood = "cell_center"
 ```
 
 A HEALPix cell $q$ is included around a target cell $p$ when
@@ -75,7 +75,7 @@ dilated = binary_dilation(
 ### Cone-coverage neighbourhood
 
 ```python
-neighbourhood="cone_coverage"
+neighbourhood = "cone_coverage"
 ```
 
 This alternative uses:

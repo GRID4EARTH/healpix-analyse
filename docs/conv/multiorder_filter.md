@@ -13,9 +13,12 @@ and leaves listed in the optional boolean `blocked` are land inside the set.
 
 ```python
 op = multiorder_filter_operator(
-    levels, cell_ids, sigma_m=5_000.0, normalization="source",
+    levels,
+    cell_ids,
+    sigma_m=5_000.0,
+    normalization="source",
 )
-state = apply_filter_operator(state, *op)   # probability per leaf, conserved
+state = apply_filter_operator(state, *op)  # probability per leaf, conserved
 ```
 
 - **Graph.** Two leaves are neighbours when they share an edge or a corner,

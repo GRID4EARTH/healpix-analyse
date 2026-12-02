@@ -28,23 +28,27 @@ import numpy as np
 from healpix_geo import nested
 from healpix_analyse.directional_filter import directional_filter
 
-level = 14                                     # cells of about 400 m
-cell_ids = nested.cone_coverage((2.35, 48.85), 0.02, level)   # a patch over Paris
+level = 14  # cells of about 400 m
+cell_ids = nested.cone_coverage((2.35, 48.85), 0.02, level)  # a patch over Paris
 cell_ids = np.asarray(getattr(cell_ids, "data", cell_ids), dtype=np.uint64).reshape(-1)
 values = np.random.rand(cell_ids.size)
+
 
 def forward_sector(distance_m, relative_bearing_rad):
     """1 inside a ±20° sector around the requested direction, 0 outside."""
     return (np.abs(relative_bearing_rad) <= np.deg2rad(20.0)).astype(float)
 
+
 out = directional_filter(
-    values, cell_ids, level,
+    values,
+    cell_ids,
+    level,
     max_distance_m=600.0,
-    azimuth_rad=np.deg2rad(135.0),             # 135° = southeast
+    azimuth_rad=np.deg2rad(135.0),  # 135° = southeast
     kernel=forward_sector,
     normalize=True,
 )
-print(out.shape)                               # (len(cell_ids),)
+print(out.shape)  # (len(cell_ids),)
 ```
 
 ## The azimuth convention
@@ -85,7 +89,7 @@ same operation.
 Your kernel is called once, with one-dimensional NumPy arrays holding every
 valid pair, and returns a scalar or an array broadcastable to them:
 
-```python
+```text
 kernel(distance_m, relative_bearing_rad) -> weight
 ```
 
@@ -123,10 +127,13 @@ what lets you process a regional subset without inventing boundary values:
 
 ```python
 out = directional_filter(
-    values, cell_ids, level,
-    max_distance_m=300.0, azimuth_rad=np.deg2rad(90.0),
+    values,
+    cell_ids,
+    level,
+    max_distance_m=300.0,
+    azimuth_rad=np.deg2rad(90.0),
     kernel=forward_sector,
-    domain=domain,                 # subset of cell_ids; out has len(domain)
+    domain=domain,  # subset of cell_ids; out has len(domain)
 )
 ```
 
@@ -151,8 +158,7 @@ def sector(distance_m, relative_bearing_rad, half_width_deg=20.0):
 A smooth cone — Gaussian in distance and in angle:
 
 ```python
-def directional_gaussian(distance_m, relative_bearing_rad,
-                         sigma_m=200.0, sigma_deg=15.0):
+def directional_gaussian(distance_m, relative_bearing_rad, sigma_m=200.0, sigma_deg=15.0):
     radial = np.exp(-0.5 * (distance_m / sigma_m) ** 2)
     angular = np.exp(-0.5 * (relative_bearing_rad / np.deg2rad(sigma_deg)) ** 2)
     return radial * angular
@@ -162,10 +168,11 @@ An annulus at an expected displacement — "look about 400 m away, in this
 direction, ±10°", which is how a cast shadow is actually specified:
 
 ```python
-def displaced(distance_m, relative_bearing_rad,
-              target_m=400.0, tol_m=50.0, tol_deg=10.0):
-    return ((np.abs(distance_m - target_m) <= tol_m)
-            & (np.abs(relative_bearing_rad) <= np.deg2rad(tol_deg))).astype(float)
+def displaced(distance_m, relative_bearing_rad, target_m=400.0, tol_m=50.0, tol_deg=10.0):
+    return (
+        (np.abs(distance_m - target_m) <= tol_m)
+        & (np.abs(relative_bearing_rad) <= np.deg2rad(tol_deg))
+    ).astype(float)
 ```
 
 `max_distance_m` fixes the support; the kernel shapes what happens inside it.
