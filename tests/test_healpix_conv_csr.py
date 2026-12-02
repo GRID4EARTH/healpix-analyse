@@ -198,6 +198,7 @@ def test_narrow_grad_w_keeps_the_tap_loop(monkeypatch):
     conv = make(4, 4)
     calls = []
     orig = cb._torch_grad_w
+
     def grad_w(*a):
         calls.append(1)
         return orig(*a)
