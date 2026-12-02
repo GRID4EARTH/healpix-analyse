@@ -11,11 +11,11 @@ filter caches; imports, initialization and fixture loading are excluded.
 The radius is 80 m at level 19 and 100 m at level 20 (`sigma_m=20`).
 
 | Level / nominal patch size | Old batch cold (s) | New batch cold (s) | Old repeat (s) | New repeat (s) |
-|---|---:|---:|---:|---:|
-| 19 / 600 m | 0.04478 | 0.04568 | 0.00317 | 0.00311 |
-| 20 / 600 m | 0.79107 | 0.79580 | 0.06020 | 0.05959 |
-| 19 / 3600 m | 1.60426 | 1.57734 | 1.54158 | 1.55429 |
-| 20 / 1200 m | 3.44068 | 3.44049 | 3.39003 | 3.42375 |
+| -------------------------- | -----------------: | -----------------: | -------------: | -------------: |
+| 19 / 600 m                 |            0.04478 |            0.04568 |        0.00317 |        0.00311 |
+| 20 / 600 m                 |            0.79107 |            0.79580 |        0.06020 |        0.05959 |
+| 19 / 3600 m                |            1.60426 |            1.57734 |        1.54158 |        1.55429 |
+| 20 / 1200 m                |            3.44068 |            3.44049 |        3.39003 |        3.42375 |
 
 Values are medians. Cold differences range from about -2% to +2%; this small
 experiment finds no material regression, but does not establish an exact

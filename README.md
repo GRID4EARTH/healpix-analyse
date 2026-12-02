@@ -79,12 +79,12 @@ lists argument names, units, default ellipsoids and array shapes tool by tool.
 The documentation is organised by task. Each family page compares the tools
 that do the same job and gives the pros, cons and alternatives of each one.
 
-| Family | For example |
-|---|---|
-| [A. Convolution & filtering](https://grid4earth.eu/healpix-analyse/conv/index.html) | Gaussian, radial and directional filters in metres (`gaussian_filter`, `radial_filter`, `directional_filter`); learned convolutions (`HealPixConv`, `LargeConv`, `HealPixFFTConv`); wide fixed kernels (`HealPixWideConv`, `HealPixPyramidConv`, `HealPixGeoFFT`) |
-| [B. Statistics & local analysis](https://grid4earth.eu/healpix-analyse/stats/index.html) | neighbourhood median / max / count (`neighbour_reduce`), `gradient`, divergence and curl of vector fields, `connected_components`, morphology, Minkowski functionals |
-| [C. Spherical harmonics & FFT](https://grid4earth.eu/healpix-analyse/sht/index.html) | full-sphere spherical-harmonic transforms (`HEALPixSHT`, lat/lon grids), local FFT of a regional patch (`LocalFFT`), power and wavelet spectra |
-| [D. Other tools](https://grid4earth.eu/healpix-analyse/other/index.html) | coarser and finer levels (`HealPixDown`, `HealPixUp`, `resample_healpix`), exact multiscale pyramids (`HealPixDecomp`), interpolation at points, DINOv3 embeddings of Sentinel-2 tiles |
+| Family                                                                                   | For example                                                                                                                                                                                                                                                       |
+| ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [A. Convolution & filtering](https://grid4earth.eu/healpix-analyse/conv/index.html)      | Gaussian, radial and directional filters in metres (`gaussian_filter`, `radial_filter`, `directional_filter`); learned convolutions (`HealPixConv`, `LargeConv`, `HealPixFFTConv`); wide fixed kernels (`HealPixWideConv`, `HealPixPyramidConv`, `HealPixGeoFFT`) |
+| [B. Statistics & local analysis](https://grid4earth.eu/healpix-analyse/stats/index.html) | neighbourhood median / max / count (`neighbour_reduce`), `gradient`, divergence and curl of vector fields, `connected_components`, morphology, Minkowski functionals                                                                                              |
+| [C. Spherical harmonics & FFT](https://grid4earth.eu/healpix-analyse/sht/index.html)     | full-sphere spherical-harmonic transforms (`HEALPixSHT`, lat/lon grids), local FFT of a regional patch (`LocalFFT`), power and wavelet spectra                                                                                                                    |
+| [D. Other tools](https://grid4earth.eu/healpix-analyse/other/index.html)                 | coarser and finer levels (`HealPixDown`, `HealPixUp`, `resample_healpix`), exact multiscale pyramids (`HealPixDecomp`), interpolation at points, DINOv3 embeddings of Sentinel-2 tiles                                                                            |
 
 The same catalogue is published for AI assistants as
 [`llms.txt`](https://grid4earth.eu/healpix-analyse/llms.txt) and
@@ -93,13 +93,13 @@ source is [`docs/tools.yaml`](docs/tools.yaml).
 
 ## Relationship with healpix-geo and the GRID4EARTH suite
 
-- **[healpix-geo](https://healpix-geo.readthedocs.io/)** answers *where* the
+- **[healpix-geo](https://healpix-geo.readthedocs.io/)** answers _where_ the
   cells are: cell ids from longitudes and latitudes, cell centres and
   boundaries, coverage of a cone, a box or a polygon, neighbours, on the sphere
   or on an ellipsoid such as WGS84. It is a required dependency:
   `healpix-analyse` takes all its HEALPix geometry from it, and you use it to
   build the `cell_ids` of your domain.
-- **healpix-analyse** answers *what to do with the values* in those cells:
+- **healpix-analyse** answers _what to do with the values_ in those cells:
   filtering, statistics, spectra, resolution changes.
 - **healpix-ai** builds deep-learning
   models (autoencoders, U-Nets, forecasters) on top of `healpix-analyse`.

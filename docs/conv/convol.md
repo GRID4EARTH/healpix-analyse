@@ -655,4 +655,3 @@ A stencil point whose bilinear neighbours are not in `cell_ids` takes the
 neighbours of the centre point of the same stencil: at the edge of a regional
 domain the missing samples are silently replaced by the centre value. Include a
 margin around the area of interest.
-

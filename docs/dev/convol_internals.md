@@ -142,4 +142,3 @@ outside the patch (zeroed), stencil points with no valid neighbour (fall
 back to the centre pixel), and zero-sum weight columns (assign weight 1 to
 the first present neighbour). All G gauges are processed in a single
 `searchsorted` call over the full `[G · 4 · K · P]` index array.
-

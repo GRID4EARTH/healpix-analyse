@@ -222,4 +222,3 @@ This prevents artificial erosion along the edge of a regional dataset.
 ## API reference
 
 See {doc}`/autoapi/healpix_analyse/morphology/index`.
-

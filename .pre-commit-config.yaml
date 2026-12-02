@@ -13,6 +13,9 @@ repos:
     hooks:
       - id: prettier
         args: ["--cache-location=.prettier_cache/cache"]
+        # the docs are MyST, not CommonMark (definition lists, directives);
+        # the tool index and benchmark results are kept as written
+        exclude: '^(docs/.*\.md|docs/tools\.yaml|benchmarks/.*\.json)$'
   - repo: https://github.com/ComPWA/taplo-pre-commit
     rev: v0.9.3
     hooks:
