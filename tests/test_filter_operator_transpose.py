@@ -1,6 +1,7 @@
 """Tests of ``transpose_filter_operator``.
 
-The transpose is checked against SciPy's, entry by entry, and through
+The transpose is checked against SciPy's (that test is skipped without
+SciPy), entry by entry, and through
 ``apply_filter_operator`` on NumPy and Torch input, for a hand-made
 rectangular operator (with empty rows and empty columns) and for the operators
 of ``gaussian_filter_operator`` (with and without a barrier).
@@ -11,6 +12,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 import torch
+from _scenes import _dense
 from healpix_geo import nested
 
 from healpix_analyse import (
@@ -21,12 +23,11 @@ from healpix_analyse import (
 )
 from healpix_analyse.radial_filter import _cell_size_m
 
-sp = pytest.importorskip("scipy.sparse")
-
 LEVEL = 8
 
 
 def _matrix(op):
+    sp = pytest.importorskip("scipy.sparse")
     return sp.csr_matrix(
         (op.weights, op.column_indices, op.row_offsets),
         shape=(op.row_offsets.size - 1, op.n_columns),
@@ -44,17 +45,21 @@ def _patch(k=4):
     return ring[ring >= 0].astype(np.int64)
 
 
-def _rectangular():
+def _dense_rectangular():
     rng = np.random.default_rng(3)
     dense = rng.random((7, 11)) * (rng.random((7, 11)) < 0.3)
     dense[2, :] = 0  # an empty row
     dense[:, 5] = 0  # an empty column
-    matrix = sp.csr_matrix(dense)
-    matrix.sort_indices()
+    return dense
+
+
+def _rectangular():
+    dense = _dense_rectangular()
+    rows, columns = np.nonzero(dense)  # row-major: sorted within each row
     return FilterOperator(
-        matrix.indptr.astype(np.int64),
-        matrix.indices.astype(np.int64),
-        matrix.data.copy(),
+        np.concatenate(([0], np.cumsum(np.bincount(rows, minlength=7)))),
+        columns.astype(np.int64),
+        dense[rows, columns],
         11,
     )
 
@@ -72,6 +77,7 @@ def _gaussian(blocked):
 @pytest.mark.parametrize("make", [_rectangular, lambda: _gaussian(False),
                                   lambda: _gaussian(True)])
 def test_transpose_equals_scipy(make):
+    pytest.importorskip("scipy.sparse")
     op = make()
     out = transpose_filter_operator(op)
     want = _matrix(op).T.tocsr()
@@ -90,7 +96,7 @@ def test_applying_the_transpose_is_the_transposed_product(make):
     top = transpose_filter_operator(op)
     rng = np.random.default_rng(0)
     values = rng.normal(size=(3, op.row_offsets.size - 1))
-    want = values @ _matrix(op).toarray()  # (A.T @ v) for each row v
+    want = values @ _dense(op)  # (A.T @ v) for each row v
     got = apply_filter_operator(values, *top)
     np.testing.assert_allclose(got, want, rtol=1e-13, atol=1e-15)
     got_torch = apply_filter_operator(torch.from_numpy(values), *top)
@@ -109,7 +115,7 @@ def test_adjoint_identity_and_double_transpose():
     assert lhs == pytest.approx(rhs, rel=1e-12)
     back = transpose_filter_operator(transpose_filter_operator(op))
     assert np.array_equal(back.row_offsets, op.row_offsets)
-    assert np.array_equal(_matrix(back).toarray(), _matrix(op).toarray())
+    assert np.array_equal(_dense(back), _dense(op))
 
 
 def test_empty_operator():
@@ -120,3 +126,38 @@ def test_empty_operator():
     assert out.n_columns == 3
     assert np.array_equal(out.row_offsets, [0, 0, 0])
     assert out.column_indices.size == 0
+
+
+def test_a_dense_reference_of_the_rectangular_transpose():
+    op = _rectangular()
+    out = transpose_filter_operator(op)
+    assert np.array_equal(_dense(out), _dense(op).T)
+
+
+def test_empty_float_index_array_and_other_dtypes():
+    empty = FilterOperator(
+        np.zeros(3, np.int64), np.empty(0, np.float64), np.empty(0), 4
+    )
+    out = transpose_filter_operator(empty)
+    assert out.column_indices.dtype == np.int64 and out.n_columns == 2
+    op = _rectangular()
+    small = op._replace(column_indices=op.column_indices.astype(np.int32))
+    assert np.array_equal(_dense(transpose_filter_operator(small)), _dense(op).T)
+
+
+def test_invalid_operators_are_refused():
+    op = _rectangular()
+    with pytest.raises(ValueError, match="integer"):
+        transpose_filter_operator(
+            op._replace(column_indices=op.column_indices.astype(np.float64))
+        )
+    with pytest.raises(ValueError, match="n_columns"):
+        transpose_filter_operator(op._replace(n_columns=5))
+    bad = op.column_indices.copy()
+    bad[0] = -1
+    with pytest.raises(ValueError, match="n_columns"):
+        transpose_filter_operator(op._replace(column_indices=bad))
+    with pytest.raises(ValueError, match="row_offsets"):
+        transpose_filter_operator(op._replace(row_offsets=op.row_offsets[:-1]))
+    with pytest.raises(ValueError, match="inconsistent"):
+        transpose_filter_operator(op._replace(weights=op.weights[:-1]))

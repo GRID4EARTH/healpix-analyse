@@ -11,11 +11,12 @@ around holes included.  The scenes are those of ``test_multiorder_filter.py``
 
 from __future__ import annotations
 
+import dataclasses
+import re
+
 import numpy as np
 import pytest
-from healpix_geo import nested
-from pyproj import Geod
-from test_multiorder_filter import (
+from _scenes import (
     CELL,
     _dense,
     _mixed,
@@ -25,6 +26,8 @@ from test_multiorder_filter import (
     _uniform,
     _wall_scene,
 )
+from healpix_geo import nested
+from pyproj import Geod
 
 from healpix_analyse import (
     MultiorderDistances,
@@ -220,15 +223,17 @@ def test_save_and_load_round_trip(tmp_path, correction):
     with np.load(path, allow_pickle=False) as data:  # no pickled object
         assert all(data[k].dtype != object for k in data.files)
     back = MultiorderDistances.load(path)
-    assert back.max_distance_m == distances.max_distance_m
-    assert back.correction == correction and back.ellipsoid == "WGS84"
-    for name in MultiorderDistances._fields:
-        a, b = getattr(distances, name), getattr(back, name)
+    for field in dataclasses.fields(MultiorderDistances):
+        a, b = getattr(distances, field.name), getattr(back, field.name)
         if isinstance(a, np.ndarray):
-            assert np.array_equal(a, b) and a.dtype == b.dtype, name
+            assert np.array_equal(a, b) and a.dtype == b.dtype, field.name
             assert not b.flags.writeable
         else:
-            assert a == b, name
+            assert a == b and type(a) is type(b), field.name
+    assert back.correction == correction and back.ellipsoid == "WGS84"
+    assert back.shortest_path in ("builtin", "scipy")  # never "auto"
+    assert back.area_weights is True
+    assert back.version == distances.version != ""
     _same(
         multiorder_filter_operator_from_distances(distances, sigma_m=SIGMAS[0]),
         multiorder_filter_operator_from_distances(back, sigma_m=SIGMAS[0]),
@@ -243,8 +248,12 @@ def test_the_object_is_read_only():
     for name in ("target", "source", "distance", "water_path", "rim_reach"):
         with pytest.raises(ValueError):
             getattr(distances, name)[0] = 0
-    with pytest.raises(AttributeError):
+    with pytest.raises(AttributeError):  # frozen
         distances.max_distance_m = 1.0
+    with pytest.raises(AttributeError):
+        distances.distance = distances.distance
+    same = distances
+    assert distances == same  # identity: no elementwise ``==`` on arrays
 
 
 def test_distances_from_one_leaf_against_the_brute_force_path():
@@ -339,3 +348,121 @@ def test_wgs84_and_sphere_differ_only_through_the_centres():
             levels, ids, sigma_m=CELL, ellipsoid=name
         )
         np.testing.assert_allclose(_dense(op).sum(axis=0), 1.0, rtol=1e-12)
+
+
+def test_what_was_used_is_recorded():
+    levels, ids = _uniform(3)
+    auto = multiorder_water_distances(levels, ids, max_distance_m=2.0 * CELL)
+    assert auto.shortest_path in ("builtin", "scipy")
+    built = multiorder_water_distances(
+        levels, ids, max_distance_m=2.0 * CELL, shortest_path="builtin",
+        area_weights=False,
+    )
+    assert built.shortest_path == "builtin" and built.area_weights is False
+    assert built.version == auto.version
+
+
+def test_matches_tells_the_leaf_set_and_its_order():
+    levels, ids = _mixed(4)
+    distances = multiorder_water_distances(levels, ids, max_distance_m=CELL)
+    assert distances.matches(levels, ids)
+    assert distances.matches(levels.tolist(), ids.tolist())
+    assert not distances.matches(levels[::-1], ids[::-1])  # another order
+    assert not distances.matches(levels[:-1], ids[:-1])
+    other = ids.copy()
+    other[0] += 1
+    assert not distances.matches(levels, other)
+
+
+def _saved(tmp_path, correction="lattice"):
+    levels, ids = _uniform(3)
+    distances = multiorder_water_distances(
+        levels, ids, max_distance_m=2.0 * CELL, correction=correction
+    )
+    path = tmp_path / "d.npz"
+    distances.save(path)
+    return path
+
+
+def _rewrite(path, drop=(), **replace):
+    with np.load(path, allow_pickle=False) as data:
+        content = {k: data[k] for k in data.files if k not in drop}
+    content.update({k: np.asarray(v) for k, v in replace.items()})
+    np.savez(path, **content)
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["levels", "cell_ids", "target", "source", "distance", "leaf_weight", "blocked"],
+)
+def test_load_refuses_a_file_without_a_required_array(tmp_path, name):
+    path = _saved(tmp_path, "none")
+    _rewrite(path, drop=(name,))
+    with pytest.raises(ValueError, match=name):
+        MultiorderDistances.load(path)
+
+
+@pytest.mark.parametrize("name", ["water_path", "free_path", "rim_reach"])
+def test_load_refuses_a_lattice_file_without_its_arrays(tmp_path, name):
+    path = _saved(tmp_path, "lattice")
+    _rewrite(path, drop=(name,))
+    with pytest.raises(ValueError, match=name):
+        MultiorderDistances.load(path)
+
+
+@pytest.mark.parametrize(
+    "drop",
+    ["format", "max_distance_m", "correction", "ellipsoid", "shortest_path",
+     "area_weights", "version"],
+)
+def test_load_refuses_a_file_without_a_setting(tmp_path, drop):
+    path = _saved(tmp_path, "none")
+    _rewrite(path, drop=(drop,))
+    with pytest.raises(ValueError, match="not a saved MultiorderDistances"):
+        MultiorderDistances.load(path)
+
+
+def test_load_refuses_other_files(tmp_path):
+    np.save(tmp_path / "a.npy", np.arange(3))
+    with pytest.raises(ValueError, match="not a saved"):
+        MultiorderDistances.load(tmp_path / "a.npy")
+    other = tmp_path / "b.npz"
+    np.savez(other, x=np.arange(3))
+    with pytest.raises(ValueError, match="not a saved"):
+        MultiorderDistances.load(other)
+    text = tmp_path / "c.npz"
+    text.write_text("not an archive")
+    with pytest.raises(ValueError, match="not a saved"):
+        MultiorderDistances.load(text)
+    path = _saved(tmp_path, "none")
+    _rewrite(path, format=99)
+    with pytest.raises(ValueError, match="Unsupported format"):
+        MultiorderDistances.load(path)
+    path = _saved(tmp_path, "none")
+    _rewrite(path, correction="x")
+    with pytest.raises(ValueError, match="correction"):
+        MultiorderDistances.load(path)
+
+
+def test_load_refuses_arrays_that_do_not_fit_together(tmp_path):
+    path = _saved(tmp_path, "none")
+    _rewrite(path, distance=np.zeros(3))
+    with pytest.raises(ValueError, match="one value per pair"):
+        MultiorderDistances.load(path)
+
+
+@pytest.mark.parametrize("through", ["operator", "distances"])
+def test_the_contact_warning_points_at_the_caller(through):
+    levels, ids = _uniform(3)
+    bad = (np.array([0]), np.array([ids.size - 1]))  # not neighbours
+    build = {
+        "operator": lambda: multiorder_filter_operator(
+            levels, ids, sigma_m=CELL, water_contacts=bad
+        ),
+        "distances": lambda: multiorder_water_distances(
+            levels, ids, max_distance_m=4.0 * CELL, water_contacts=bad
+        ),
+    }[through]
+    with pytest.warns(UserWarning, match="water_contacts") as record:
+        build()
+    assert re.search(r"test_multiorder_distances\.py$", record[0].filename)
