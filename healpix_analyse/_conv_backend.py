@@ -55,9 +55,9 @@ Neither backend ever materialises the gathered tensor ``[B, C, G, K, P]``
     otherwise contracts the channels first (``x W_gp``, then ``S_pg``) so
     that it reads the ``Co`` output channels; ``S^T`` mirrors that rule.
     The weight gradient keeps the tap loop when ``B == 1`` or
-    ``B * min(C, Co) < 16``, where the loop was measured faster.  1.6-9x faster per training
-    step than the tap loop; memory: the CSR matrices, about twice the
-    geometry.
+    ``B * min(C, Co) < 16``, where the loop was measured faster.  A training
+    step is 2-8x shorter than with the tap loop on 8 cores; memory: the CSR
+    matrices, about twice the geometry.
 
 ``"triton"`` (CUDA, float32 / float16 / bfloat16, fp32 accumulation)
     Fused kernels.  ``S``: a gather-GEMM, one program per (batch, gauge,
@@ -1591,7 +1591,7 @@ def gauge_conv(
         Returns the CSR form of the geometry (:func:`build_csr_geometry`),
         likewise; called by the PyTorch backend on CPU for float32 and
         float64, which then runs sparse matrix products instead of the tap
-        loop (1.6-9x faster per training step).  None keeps the tap loop.
+        loop (2-8x faster per training step).  None keeps the tap loop.
 
     Returns
     -------

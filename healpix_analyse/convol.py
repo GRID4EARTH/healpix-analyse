@@ -750,7 +750,7 @@ class HealPixConv(nn.Module):
         float64, that backend runs sparse CSR products (``torch.sparse.mm``)
         on a CSR form of the stencil built at the first call and kept
         (about twice the stencil buffers; ``module.to(...)`` drops it),
-        1.6-9x faster per training step than a loop over the taps.  Can be changed after
+        2-8x faster per training step than a loop over the taps.  Can be changed after
         construction (``conv.backend = "torch"``).  ``missing="local_mean"``
         always runs the PyTorch reference path (gathered stencil + matrix
         product) and ignores this setting.  The forward pass, the input

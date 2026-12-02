@@ -476,12 +476,15 @@ its adjoint as products by the transposed matrices.
 - The stencil reads whichever side has fewer channels. When `3 * C_in < C_out`
   it gathers the input. Otherwise the channels are contracted first
   (`x W_gp`), then the stencil reads the `C_out` output channels.
-- A training step (forward and backward) is 1.6–9× shorter than with the
+- The weight gradient keeps the tap loop for a batch of one, or when
+  `B * min(C_in, C_out) < 16`: the loop was measured faster there.
+- A training step (forward and backward) is 2–8× shorter than with the
   former tap loop on 8 cores:
-  - 6.4× for 16→16 channels on a 65 536-cell regional domain;
-  - 9× for 64→8 channels.
-- The matrices are built at the first CPU call. It takes about 0.7 s for
-  65 536 cells with `kernel_sz=3`, `n_gauges=4`.
+  - 5.9× for 16→16 channels on a 65 536-cell regional domain (3.3 s to 0.56 s);
+  - 7.8× for 64→8 channels;
+  - 2.1–2.7× when `C_out` is about twice `C_in` or more.
+- The matrices are built at the first CPU call. It takes 1–2 s for 16 384–65 536
+  cells.
 - They are kept, at about twice the size of the stencil buffers.
   `module.to(...)` drops them.
 - Each output row is written by one thread, so the result does not depend on
