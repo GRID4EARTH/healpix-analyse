@@ -1954,7 +1954,7 @@ tools:
   title: Values onto leaves (mixed-level cells)
   family: A
   page: conv/multiorder_filter#values-onto-leaves
-  symbols: [aggregate_to_leaves, raster_to_leaves, field_to_leaves, FieldOnLeaves]
+  symbols: [aggregate_to_leaves, raster_to_leaves, field_to_leaves, source_ids_for_leaves, FieldOnLeaves]
   summary: >-
     Put gridded values on a set of leaves of different levels: per-leaf
     statistics (count, mean, std, min, max, shares beyond a threshold, valid
@@ -1975,13 +1975,14 @@ tools:
   gpu: no
   nan: NaN values and cells outside valid are not counted; leaves with no counted cell give count 0 and NaN
   cost: >-
-    Vectorised (sort, binary search, bincount, reduceat); 10^7 source cells and
-    20,000 leaves in 3.7 s. The nearest rule needs SciPy (k-d tree).
+    Vectorised in blocks (sort, binary search, bincount, reduceat); 10^7 source
+    cells and 20,000 leaves in 0.4 s with sorted source ids and 4.1 s shuffled.
+    The nearest rule and the fallbacks need SciPy (k-d tree).
   pros:
     - Generic, no study-specific code; geodesic distances in metres.
   cons:
-    - raster_to_leaves samples pixel centres; leaves smaller than a pixel may get none.
-    - min, max and shares are exact only from the finest source level.
+    - raster_to_leaves samples pixel centres; leaves smaller than a pixel may get none (fallback="nearest" fills only those).
+    - min, max, std, shares and valid_fraction are exact only from the finest source level.
   use_instead:
     - when: the leaves are to be smoothed
       use: multiorder_filter_operator

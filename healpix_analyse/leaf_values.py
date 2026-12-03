@@ -1,39 +1,49 @@
 """Put gridded values on a mixed-level HEALPix leaf set.
 
-This is the "leaf-set building" part of the package: it uses only the public
-leaf-set API (:mod:`healpix_analyse.leaf_set`) and ``healpix_geo``, and imports
-nothing from the convolution or filter code, so that it can move to its own
-repository as a file copy.
+This is the "leaf-set building" part of the package.  Its own code imports only
+the public leaf-set function :func:`healpix_analyse.leaf_set.leaves_containing`,
+the ellipsoid-name helper of the package and ``healpix_geo``; it has no
+convolution or filter code of its own.  (``leaf_set`` itself builds on
+``multiorder_filter``, so a separate repository would still depend on the
+leaf-set tools of the package.)
 
 Generic helpers that bring a field already on HEALPix (one fine level), a
 latitude/longitude raster or a model field regridded to HEALPix onto the
-*leaves* of a leaf set (see :mod:`healpix_analyse.leaf_set`), given as NESTED
-``(levels, cell_ids)`` or as ``zuniq``.  Typical uses: the bathymetry of a
-map on HEALPix level 14 summarised per leaf (mean, minimum, share of cells
-deeper than 20 m, wet fraction), and an ocean-model temperature at level 10
-read at each leaf.
+*leaves* of a leaf set, given as NESTED ``(levels, cell_ids)`` or as ``zuniq``.
+Typical uses: the bathymetry of a map on HEALPix level 14 summarised per leaf
+(mean, minimum, share of cells deeper than 20 m, wet fraction), and an
+ocean-model temperature at level 10 read at each leaf.
 
 * :func:`aggregate_to_leaves`: statistics of a single-level HEALPix field
   per leaf.
 * :func:`raster_to_leaves`: statistics of a lat/lon raster per leaf.
 * :func:`field_to_leaves`: the value of a single-level field at each leaf
-  (the cell that contains it, or the nearest valid cell), with leading
-  dimensions such as time.
+  (the cell that contains it, else the nearest valid cell centre), with
+  leading dimensions such as time.
+* :func:`source_ids_for_leaves`: the source cells the leaves read, so that a
+  lazy (dask/xarray) field can be subset before it is passed.
 
-All results follow the order of the leaves given.  Geometry is on
-``ellipsoid`` (``"WGS84"`` by default, passed explicitly to ``healpix_geo``);
+Results follow the order of the leaves given.  Geometry is on ``ellipsoid``
+(``"WGS84"`` by default, any case; passed explicitly to ``healpix_geo``);
 distances are geodesic lengths in metres.
 
 Using a pyramid
 ---------------
 A source available at several levels (for example a map at level 14 and its
 coarser levels) needs no special function: group the leaves by level and call
-:func:`aggregate_to_leaves` once per group with the *coarsest source level that
-is not coarser than the leaves of the group* (a source level equal to the leaf
-level, or finer, never loses information).  ``min``, ``max`` and the shares
-above a threshold are exact only from the finest level, because a coarser
-pyramid level holds means; use the finest level for them and a coarser one
-only for ``mean`` (and for ``count``-weighted combinations of means).
+:func:`aggregate_to_leaves` once per group with the coarsest source level that
+is not coarser than the leaves of the group.  Only ``mean`` (and ``count``-
+weighted combinations of means) can come from a coarser pyramid level:
+``min``, ``max``, ``std``, the shares above a threshold and ``valid_fraction``
+are exact only from the finest level, because a coarser level holds means and
+a coarser mask.
+
+Memory
+------
+Covered cells are gathered and cast leaf block by leaf block (at most
+``2**20`` cells for :func:`aggregate_to_leaves` and :func:`raster_to_leaves`,
+``2**22`` values for :func:`field_to_leaves`), so the peak is the input plus a
+few block-sized arrays, not several copies of the input.
 """
 
 from __future__ import annotations
@@ -45,26 +55,37 @@ from healpix_geo import nested
 from healpix_geo import zuniq as zuniq_codes
 from pyproj import Geod
 
+from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 from healpix_analyse.leaf_set import leaves_containing
 
 __all__ = [
     "aggregate_to_leaves",
     "raster_to_leaves",
     "field_to_leaves",
+    "source_ids_for_leaves",
     "FieldOnLeaves",
 ]
 
 _STATS = ("count", "mean", "std", "min", "max")
+_RESERVED = set(_STATS) | {
+    "valid_count",
+    "valid_fraction",
+    "pixels",
+    "from_fallback",
+    "nearest_distance_m",
+}
 _OPS = {
     ">": np.greater,
     ">=": np.greater_equal,
     "<": np.less,
     "<=": np.less_equal,
 }
+_BLOCK = 1 << 20  # covered cells per block (aggregate, raster)
+_BLOCK_FIELD = 1 << 22  # covered values per block (field)
 
 
 # ---------------------------------------------------------------------------
-# helpers
+# argument checks
 # ---------------------------------------------------------------------------
 
 
@@ -72,8 +93,8 @@ def _resolve_leaves(levels, cell_ids, *, zuniq=None):
     """``(levels, cell_ids)`` int64 arrays from either form of a leaf set.
 
     Checks integer dtype, level and id ranges, duplicates and overlap, in the
-    order of the input.  The 2:1 balance of `validate_leaves` is not
-    needed to read values and is not checked.
+    order of the input.  The 2:1 balance of ``validate_leaves`` is not needed
+    to read values and is not checked.
     """
     if zuniq is not None:
         if levels is not None or cell_ids is not None:
@@ -111,30 +132,16 @@ def _resolve_leaves(levels, cell_ids, *, zuniq=None):
 
 
 def _check_ellipsoid(ellipsoid) -> str:
+    """Canonical ellipsoid name (any case), validated against ``healpix_geo``."""
     if not isinstance(ellipsoid, str):
         raise TypeError("'ellipsoid' must be a string (for example 'WGS84' or 'sphere').")
-    return ellipsoid
-
-
-def _geodesic_m(lon1, lat1, lon2, lat2, ellipsoid) -> np.ndarray:
-    """Geodesic distance in metres between points (Karney, as in healpix-geo)."""
+    name = canonicalize_ellipsoid(ellipsoid)
     try:
-        geod = Geod(ellps=ellipsoid)
+        nested.healpix_to_lonlat(np.zeros(1, dtype=np.uint64), 0, ellipsoid=name)
+        Geod(ellps=name)
     except Exception as exc:
         raise ValueError(f"unknown ellipsoid: {ellipsoid!r}") from exc
-    return geod.inv(lon1, lat1, lon2, lat2)[2]
-
-
-def _centres(levels, cell_ids, ellipsoid):
-    lon = np.empty(levels.size)
-    lat = np.empty(levels.size)
-    for level in np.unique(levels):
-        member = levels == level
-        x, y = nested.healpix_to_lonlat(
-            cell_ids[member].astype(np.uint64), int(level), ellipsoid=ellipsoid
-        )
-        lon[member], lat[member] = np.asarray(x), np.asarray(y)
-    return lon, lat
+    return name
 
 
 def _check_stats(stats) -> tuple[str, ...]:
@@ -153,98 +160,70 @@ def _check_thresholds(thresholds) -> dict:
         return {}
     out = {}
     for name, spec in dict(thresholds).items():
+        name = str(name)
+        if name in _RESERVED:
+            raise ValueError(f"Threshold name {name!r} is reserved for an output of the same name.")
+        if isinstance(spec, str):
+            raise ValueError(
+                f"Threshold {name!r}: give a number or an (operator, value) pair such as "
+                f"('>', 20.0), not the string {spec!r}."
+            )
         if isinstance(spec, (int, float, np.integer, np.floating)):
             op, value = ">", float(spec)
         else:
-            op, value = spec
+            try:
+                op, value = spec
+            except (TypeError, ValueError) as exc:
+                raise ValueError(
+                    f"Threshold {name!r}: give a number or an (operator, value) pair."
+                ) from exc
         if op not in _OPS:
             raise ValueError(
                 f"Threshold {name!r}: operator must be one of {list(_OPS)}; got {op!r}."
             )
-        out[str(name)] = (_OPS[op], float(value))
+        out[name] = (_OPS[op], float(value))
     return out
 
 
-def _segment_stats(v, m, lens, stats, thresholds) -> dict:
-    """Statistics of the consecutive segments of ``v`` (length ``lens`` each).
-
-    ``m`` marks the values that count.  Empty segments, and segments with no
-    counted value, give ``count == 0`` and NaN elsewhere.
-    """
-    n = lens.size
-    leaf = np.repeat(np.arange(n), lens)
-    mf = m.astype(np.float64)
-    count = np.bincount(leaf, weights=mf, minlength=n)
-    has = count > 0
-    safe = np.where(has, count, 1.0)
-    out: dict[str, np.ndarray] = {}
-    mean = None
-    if "mean" in stats or "std" in stats:
-        total = np.bincount(leaf, weights=np.where(m, v, 0.0), minlength=n)
-        mean = np.where(has, total / safe, np.nan)
-    if "count" in stats:
-        out["count"] = count.astype(np.int64)
-    if "mean" in stats:
-        out["mean"] = mean
-    if "std" in stats:
-        dev = np.where(m, v - np.where(has, mean, 0.0)[leaf], 0.0)
-        out["std"] = np.where(
-            has, np.sqrt(np.bincount(leaf, weights=dev * dev, minlength=n) / safe), np.nan
+def _check_values(values, name="values") -> np.ndarray:
+    if np.ma.isMaskedArray(values):
+        raise ValueError(
+            f"'{name}' is a masked array, which is not supported: pass "
+            f"{name}.filled(numpy.nan) and the mask as valid=~{name}.mask."
         )
-    if "min" in stats or "max" in stats:
-        starts = (np.cumsum(lens) - lens)[lens > 0]
-        for name, ufunc, fill in (("min", np.minimum, np.inf), ("max", np.maximum, -np.inf)):
-            if name not in stats:
-                continue
-            res = np.full(n, np.nan)
-            if starts.size:
-                red = ufunc.reduceat(np.where(m, v, fill), starts)
-                res[lens > 0] = red
-            out[name] = np.where(has, res, np.nan)
-    for name, (op, value) in thresholds.items():
-        hit = np.bincount(leaf, weights=(m & op(v, value)).astype(np.float64), minlength=n)
-        out[name] = np.where(has, hit / safe, np.nan)
-    return out
+    arr = np.asarray(values)
+    if not (np.issubdtype(arr.dtype, np.number) or arr.dtype == bool):
+        raise ValueError(f"'{name}' must be numeric; got dtype {arr.dtype}.")
+    return arr
 
 
-def _unit_vectors(lon, lat) -> np.ndarray:
-    lo, la = np.radians(lon), np.radians(lat)
-    return np.stack((np.cos(la) * np.cos(lo), np.cos(la) * np.sin(lo), np.sin(la)), axis=-1)
+def _check_valid(valid, shape, *, allow_rows=False):
+    """Boolean mask of ``shape`` (or, with ``allow_rows``, of its last axis only)."""
+    if valid is None:
+        return None
+    if np.ma.isMaskedArray(valid):
+        raise ValueError("'valid' must be a plain boolean array, not a masked array.")
+    arr = np.asarray(valid)
+    if arr.dtype != bool:
+        raise ValueError(
+            f"'valid' must be a boolean array; got dtype {arr.dtype} "
+            "(NaN or numbers would be read as True)."
+        )
+    if arr.shape != tuple(shape) and not (allow_rows and arr.shape == tuple(shape)[-1:]):
+        raise ValueError(f"'valid' must have the shape {tuple(shape)}; got {arr.shape}.")
+    return arr
 
 
-def _nearest_valid(src_lon, src_lat, dst_lon, dst_lat, ellipsoid, candidates):
-    """Index of, and geodesic distance (m) to, the nearest source point.
-
-    A k-d tree on unit vectors proposes ``candidates`` points per target; the
-    nearest of them by exact geodesic distance wins.  Returns ``(index,
-    distance_m)`` with positions in the source arrays.
-    """
-    try:
-        from scipy.spatial import cKDTree
-    except ImportError as exc:  # pragma: no cover
-        raise ImportError("The nearest-neighbour search needs SciPy (pip install scipy).") from exc
-    if src_lon.size == 0:
-        raise ValueError("There is no valid cell or pixel to take a nearest value from.")
-    k = int(min(max(candidates, 1), src_lon.size))
-    tree = cKDTree(_unit_vectors(src_lon, src_lat))
-    _, cand = tree.query(_unit_vectors(dst_lon, dst_lat), k=k, workers=-1)
-    cand = cand.reshape(dst_lon.size, k)
-    dist = _geodesic_m(
-        np.repeat(dst_lon, k),
-        np.repeat(dst_lat, k),
-        src_lon[cand.ravel()],
-        src_lat[cand.ravel()],
-        ellipsoid,
-    ).reshape(dst_lon.size, k)
-    best = np.argmin(dist, axis=1)
-    rows = np.arange(dst_lon.size)
-    return cand[rows, best], dist[rows, best]
+def _check_level(level, name) -> int:
+    if isinstance(level, (bool, np.bool_)) or not isinstance(level, (int, np.integer)):
+        raise ValueError(f"'{name}' must be an integer; got {level!r}.")
+    if not 0 <= int(level) <= 29:
+        raise ValueError(f"'{name}' must lie between 0 and 29.")
+    return int(level)
 
 
 def _prepare_source(source_level, source_ids, n_values):
-    source_level = int(source_level)
-    if not 0 <= source_level <= 29:
-        raise ValueError("'source_level' must lie between 0 and 29.")
+    source_level = _check_level(source_level, "source_level")
     ids = np.asarray(source_ids)
     if ids.ndim != 1 or not np.issubdtype(ids.dtype, np.integer):
         raise ValueError("The source cell ids must be a one-dimensional integer array.")
@@ -252,8 +231,10 @@ def _prepare_source(source_level, source_ids, n_values):
         raise ValueError(
             f"The source has {ids.size} cell ids but the values have {n_values} cells (last axis)."
         )
+    if ids.size == 0:
+        raise ValueError("The source is empty: no cell ids.")
     ids = ids.astype(np.int64)
-    if ids.size and (ids.min() < 0 or ids.max() >= 12 * 4**source_level):
+    if ids.min() < 0 or ids.max() >= 12 * 4**source_level:
         raise ValueError(f"Source cell ids must lie in [0, 12 * 4**{source_level}).")
     order = None
     if ids.size > 1 and not np.all(ids[1:] > ids[:-1]):
@@ -263,6 +244,71 @@ def _prepare_source(source_level, source_ids, n_values):
         if dup.any():
             raise ValueError(f"The source cell ids hold duplicates (id {int(ids[1:][dup][0])}).")
     return source_level, ids, order
+
+
+# ---------------------------------------------------------------------------
+# geometry helpers
+# ---------------------------------------------------------------------------
+
+
+def _centres(levels, cell_ids, ellipsoid):
+    lon = np.empty(levels.size)
+    lat = np.empty(levels.size)
+    for level in np.unique(levels):
+        member = levels == level
+        x, y = nested.healpix_to_lonlat(
+            cell_ids[member].astype(np.uint64), int(level), ellipsoid=ellipsoid
+        )
+        lon[member], lat[member] = np.asarray(x), np.asarray(y)
+    return lon, lat
+
+
+def _ecef(lon, lat, geod) -> np.ndarray:
+    """Earth-centred Cartesian coordinates (metres) of geodetic points on ``geod``."""
+    phi, lam = np.radians(lat), np.radians(lon)
+    e2 = geod.f * (2.0 - geod.f)
+    n = geod.a / np.sqrt(1.0 - e2 * np.sin(phi) ** 2)
+    return np.stack(
+        (
+            n * np.cos(phi) * np.cos(lam),
+            n * np.cos(phi) * np.sin(lam),
+            n * (1.0 - e2) * np.sin(phi),
+        ),
+        axis=-1,
+    )
+
+
+def _nearest_points(src_lon, src_lat, dst_lon, dst_lat, ellipsoid, candidates):
+    """Index of, and geodesic distance (m) to, the nearest source point of each target.
+
+    A k-d tree on ellipsoidal Cartesian coordinates proposes the ``candidates``
+    nearest points by chord length; the nearest of them by exact geodesic
+    distance wins.  Chord ``c`` and geodesic ``s`` satisfy ``c <= s <=
+    c * (1 + (c / 2R)**2 / 6)`` (R the radius of curvature), so the order of the
+    two differs only between points whose distances agree to a relative
+    ``(s / 2R)**2 / 6`` (about 1e-4 at 500 km): the result is exact unless more
+    than ``candidates`` points lie within that margin of the nearest.
+    """
+    try:
+        from scipy.spatial import cKDTree
+    except ImportError as exc:  # pragma: no cover
+        raise ImportError(
+            "The nearest-neighbour search needs SciPy: pip install 'healpix-analyse[scipy]'."
+        ) from exc
+    geod = Geod(ellps=ellipsoid)
+    k = int(min(max(int(candidates), 1), src_lon.size))
+    tree = cKDTree(_ecef(src_lon, src_lat, geod))
+    _, cand = tree.query(_ecef(dst_lon, dst_lat, geod), k=k, workers=-1)
+    cand = cand.reshape(dst_lon.size, k)
+    dist = geod.inv(
+        np.repeat(dst_lon, k),
+        np.repeat(dst_lat, k),
+        src_lon[cand.ravel()],
+        src_lat[cand.ravel()],
+    )[2].reshape(dst_lon.size, k)
+    best = np.argmin(dist, axis=1)
+    rows = np.arange(dst_lon.size)
+    return cand[rows, best], dist[rows, best]
 
 
 def _leaf_ranges(source_level, sorted_ids, levels, cell_ids):
@@ -287,10 +333,94 @@ def _gather_positions(lo, hi):
     """Positions ``lo[i]..hi[i]-1`` of every leaf, concatenated (ranges may overlap)."""
     lens = hi - lo
     ends = np.cumsum(lens)
-    pos = (
-        np.arange(ends[-1] if ends.size else 0) - np.repeat(ends - lens, lens) + np.repeat(lo, lens)
-    )
+    total = int(ends[-1]) if ends.size else 0
+    pos = np.arange(total) - np.repeat(ends - lens, lens) + np.repeat(lo, lens)
     return pos, lens
+
+
+def _blocks(lens, budget):
+    """Leaf block boundaries, each block covering at most ``budget`` cells (>= 1 leaf)."""
+    ends = np.cumsum(lens)
+    bounds, a = [0], 0
+    while a < lens.size:
+        base = int(ends[a - 1]) if a else 0
+        b = int(np.searchsorted(ends, base + budget, side="right"))
+        a = min(max(b, a + 1), lens.size)
+        bounds.append(a)
+    return bounds
+
+
+def source_ids_for_leaves(source_level, levels=None, cell_ids=None, *, zuniq=None) -> np.ndarray:
+    """Sorted unique NESTED ids, at ``source_level``, of the cells the leaves read.
+
+    These are the source cells that ``aggregate_to_leaves`` and
+    ``field_to_leaves(rule="parent")`` use (cells inside the leaves at or above
+    the source level, the containing cell for finer leaves), so a lazy field
+    can be restricted to them before it is loaded.  The ``"nearest"`` rule and
+    the ``fallback`` may read cells outside this set.
+    """
+    source_level = _check_level(source_level, "source_level")
+    levels, cell_ids = _resolve_leaves(levels, cell_ids, zuniq=zuniq)
+    shift = 2 * (source_level - levels)
+    coarse = shift >= 0
+    first = np.where(coarse, cell_ids << np.maximum(shift, 0), cell_ids >> np.maximum(-shift, 0))
+    last = np.where(coarse, (cell_ids + 1) << np.maximum(shift, 0), first + 1)
+    pos, _ = _gather_positions(first, last)
+    return np.unique(pos)
+
+
+# ---------------------------------------------------------------------------
+# statistics of consecutive segments
+# ---------------------------------------------------------------------------
+
+
+def _segment_stats(v, ok, lens, stats, thresholds, with_valid) -> dict:
+    """Statistics of the consecutive segments of ``v`` (length ``lens`` each).
+
+    ``ok`` marks the valid cells; the cells that count are valid and finite.
+    Empty segments, and segments with no counted value, give ``count == 0`` and
+    NaN elsewhere.
+    """
+    n = lens.size
+    m = ok & np.isfinite(v)
+    leaf = np.repeat(np.arange(n), lens)
+    count = np.bincount(leaf, weights=m.astype(np.float64), minlength=n)
+    has = count > 0
+    safe = np.where(has, count, 1.0)
+    out: dict[str, np.ndarray] = {}
+    mean = None
+    if "mean" in stats or "std" in stats:
+        total = np.bincount(leaf, weights=np.where(m, v, 0.0), minlength=n)
+        mean = np.where(has, total / safe, np.nan)
+    if "count" in stats:
+        out["count"] = count.astype(np.int64)
+    if "mean" in stats:
+        out["mean"] = mean
+    if "std" in stats:
+        dev = np.where(m, v - np.where(has, mean, 0.0)[leaf], 0.0)
+        sq = np.bincount(leaf, weights=dev * dev, minlength=n)
+        out["std"] = np.where(has, np.sqrt(sq / safe), np.nan)
+    if "min" in stats or "max" in stats:
+        starts = (np.cumsum(lens) - lens)[lens > 0]
+        for name, ufunc, fill in (("min", np.minimum, np.inf), ("max", np.maximum, -np.inf)):
+            if name not in stats:
+                continue
+            res = np.full(n, np.nan)
+            if starts.size:
+                res[lens > 0] = ufunc.reduceat(np.where(m, v, fill), starts)
+            out[name] = np.where(has, res, np.nan)
+    for name, (op, value) in thresholds.items():
+        hit = np.bincount(leaf, weights=(m & op(v, value)).astype(np.float64), minlength=n)
+        out[name] = np.where(has, hit / safe, np.nan)
+    if with_valid:
+        out["valid_count"] = np.bincount(leaf, weights=ok.astype(np.float64), minlength=n).astype(
+            np.int64
+        )
+    return out
+
+
+def _concat(parts) -> dict:
+    return {key: np.concatenate([p[key] for p in parts]) for key in parts[0]}
 
 
 # ---------------------------------------------------------------------------
@@ -316,9 +446,9 @@ def aggregate_to_leaves(
     ----------
     values
         One-dimensional array on the source cells (any numeric dtype, NaN
-        allowed).
+        allowed; masked arrays are refused, pass ``filled(nan)`` and ``valid``).
     source_level
-        NESTED level of the source cells.
+        NESTED level of the source cells (an integer).
     source_ids
         NESTED ids of the source cells (same length as ``values``, any order,
         unique; the source need not be complete).
@@ -326,12 +456,15 @@ def aggregate_to_leaves(
         The leaves (NESTED), or ``zuniq`` instead.
     stats
         Any of ``"count"``, ``"mean"``, ``"std"`` (population, ``ddof=0``),
-        ``"min"``, ``"max"``.
+        ``"min"``, ``"max"``.  Means are unweighted means over source cells,
+        which have equal area.
     thresholds
         Mapping ``name -> value`` or ``name -> (op, value)`` with ``op`` in
         ``">"``, ``">="``, ``"<"``, ``"<="`` (a bare value means ``">"``).  The
         result ``name`` is the share of the counted source cells of the leaf
         that satisfy it, for example ``{"deeper_20": 20.0}`` on a depth field.
+        A name equal to a statistic or to another output
+        (``"valid_fraction"``...) raises ``ValueError``.
     valid
         Optional boolean array on the source cells (for example water).  Only
         valid, finite cells are counted in the statistics.
@@ -355,36 +488,34 @@ def aggregate_to_leaves(
     ``valid_fraction`` is 1 or 0; thresholds give 0 or 1.
 
     Cost: one sort of the source ids (skipped if already sorted), two binary
-    searches per leaf and one pass over the covered source cells, vectorised
-    with ``bincount`` and ``reduceat``; memory is a few copies of the covered
-    values.
+    searches per leaf and one pass over the covered source cells in blocks of
+    at most ``2**20`` cells, vectorised with ``bincount`` and ``reduceat``.
+    The sort dominates for a shuffled source (see the timings in the changelog).
     """
     stats = _check_stats(stats)
     thresholds = _check_thresholds(thresholds)
     levels, cell_ids = _resolve_leaves(levels, cell_ids, zuniq=zuniq)
-    values = np.asarray(values)
+    values = _check_values(values)
     if values.ndim != 1:
         raise ValueError("'values' must be one-dimensional (use field_to_leaves for extra axes).")
     source_level, ids, order = _prepare_source(source_level, source_ids, values.size)
-    if levels.max() > 29:
-        raise ValueError("Refinement levels must lie between 0 and 29.")
+    valid = _check_valid(valid, values.shape)
     lo, hi, total = _leaf_ranges(source_level, ids, levels, cell_ids)
-    pos, lens = _gather_positions(lo, hi)
-    src = pos if order is None else order[pos]
-    v = values[src].astype(np.float64)
-    ok = np.ones(v.size, dtype=bool)
+    lens = hi - lo
+    parts = []
+    bounds = _blocks(lens, _BLOCK)
+    for a, b in zip(bounds[:-1], bounds[1:]):
+        pos, ln = _gather_positions(lo[a:b], hi[a:b])
+        src = pos if order is None else order[pos]
+        ok = np.ones(src.size, dtype=bool) if valid is None else valid[src]
+        parts.append(
+            _segment_stats(
+                values[src].astype(np.float64), ok, ln, stats, thresholds, valid is not None
+            )
+        )
+    out = _concat(parts)
     if valid is not None:
-        valid = np.asarray(valid, dtype=bool)
-        if valid.shape != values.shape:
-            raise ValueError("'valid' must have the shape of 'values'.")
-        ok = valid[src]
-    m = ok & np.isfinite(v)
-    out = _segment_stats(v, m, lens, stats, thresholds)
-    if valid is not None:
-        leaf = np.repeat(np.arange(lens.size), lens)
-        vc = np.bincount(leaf, weights=ok.astype(np.float64), minlength=lens.size)
-        out["valid_count"] = vc.astype(np.int64)
-        out["valid_fraction"] = vc / total
+        out["valid_fraction"] = out["valid_count"] / total
     return out
 
 
@@ -406,6 +537,7 @@ def raster_to_leaves(
     thresholds=None,
     valid=None,
     fallback: str | None = None,
+    max_distance_m: float | None = None,
     candidates: int = 8,
 ) -> dict[str, np.ndarray]:
     """Per-leaf statistics of a latitude/longitude raster.
@@ -417,7 +549,7 @@ def raster_to_leaves(
     Parameters
     ----------
     values
-        Two-dimensional array ``(ny, nx)``.
+        Two-dimensional array ``(ny, nx)`` (masked arrays are refused).
     lon, lat
         Pixel-centre longitude and latitude in degrees: either two
         one-dimensional axes (``lon`` of length ``nx``, ``lat`` of length
@@ -425,33 +557,45 @@ def raster_to_leaves(
     levels, cell_ids, zuniq
         The leaves.
     ellipsoid
-        Ellipsoid of the HEALPix grid (and of the geodesics of ``fallback``).
+        Ellipsoid of the HEALPix grid and of the geodesics of ``fallback``
+        (any case, as in :func:`leaves_containing`).
     stats, thresholds, valid
         As in :func:`aggregate_to_leaves` (``valid`` has the shape of
         ``values``).  With ``valid``, ``valid_count`` and ``valid_fraction``
-        refer to the pixels inside the leaf.
+        refer to the pixels used for the leaf.
     fallback
-        ``None`` (default) or ``"nearest"``.  See the caveat below.
+        ``None`` (default) or ``"nearest"``: see the caveat below.
+    max_distance_m
+        With ``fallback``: a leaf whose nearest pixel centre is farther than
+        this (metres) stays without data.
     candidates
         Candidates per leaf in the nearest search of ``fallback``.
 
     Returns
     -------
     dict of numpy.ndarray
-        As :func:`aggregate_to_leaves`, plus ``pixels`` (pixels assigned to the
-        leaf) and, with ``fallback``, ``nearest_distance_m`` (0 for leaves
-        that were filled from their own pixels).
+        As :func:`aggregate_to_leaves`, plus ``pixels`` (pixels used for the
+        leaf: those whose centre lies in it, or the one fallback pixel) and,
+        with ``fallback``, ``from_fallback`` (bool) and ``nearest_distance_m``
+        (0 for leaves filled from their own pixels).  ``valid_fraction`` is
+        ``valid_count / pixels`` (0 where ``pixels`` is 0), so ``valid_count <=
+        pixels`` always.
 
     Notes
     -----
-    Sampling caveat: only pixel *centres* are tested, so a leaf smaller than a
-    pixel spacing may hold no pixel, and a leaf holds a count of pixels that
-    approximates, not equals, its area share.  A leaf with no counted pixel
-    gives ``count`` 0 and NaN.  With ``fallback="nearest"`` such a leaf takes
-    the value of the nearest valid, finite pixel (by geodesic distance from the
-    leaf centre, searched among the pixels inside any leaf or not): ``count`` is
-    1, ``mean``, ``min`` and ``max`` are that value, ``std`` is 0, thresholds are
-    0 or 1, and ``nearest_distance_m`` says how far the pixel is.
+    Statistics are unweighted means over the pixel centres in the leaf: for a
+    raster that is not equal-area they are not area means, and only pixel
+    *centres* are tested, so a leaf holds a count of pixels that approximates
+    its area share.  A leaf with no pixel centre inside (smaller than the pixel
+    spacing) has ``pixels == 0`` and gives ``count`` 0 and NaN.
+
+    ``fallback="nearest"`` applies **only to such leaves** (``pixels == 0``).
+    Such a leaf takes the pixel whose centre is nearest to the leaf centre
+    (the pixel that contains it, for a regular raster), *whatever its validity*,
+    and then ``valid`` and NaN apply to that pixel: a leaf of land whose pixels
+    are all invalid never gets a value.  A valid pixel gives ``count`` 1,
+    ``mean``, ``min`` and ``max`` equal to its value, ``std`` 0 and thresholds 0
+    or 1; an invalid one gives ``count`` 0, ``valid_count`` 0 and NaN.
     """
     stats = _check_stats(stats)
     thresholds = _check_thresholds(thresholds)
@@ -459,57 +603,81 @@ def raster_to_leaves(
         raise ValueError("'fallback' must be None or 'nearest'.")
     levels, cell_ids = _resolve_leaves(levels, cell_ids, zuniq=zuniq)
     ellipsoid = _check_ellipsoid(ellipsoid)
-    values = np.asarray(values)
+    values = _check_values(values)
     if values.ndim != 2:
         raise ValueError("'values' must be a two-dimensional (ny, nx) array.")
-    lon = np.asarray(lon, dtype=np.float64)
-    lat = np.asarray(lat, dtype=np.float64)
+    lon = _check_values(lon, "lon").astype(np.float64)
+    lat = _check_values(lat, "lat").astype(np.float64)
     if lon.ndim == 1 and lat.ndim == 1:
         if (lat.size, lon.size) != values.shape:
             raise ValueError("1-D 'lat' and 'lon' must have the lengths ny and nx of 'values'.")
         lon, lat = np.meshgrid(lon, lat)
     if lon.shape != values.shape or lat.shape != values.shape:
         raise ValueError("'lon' and 'lat' must be axes of the raster or have its shape.")
-    lon, lat, v = lon.ravel(), lat.ravel(), values.ravel().astype(np.float64)
-    ok = np.ones(v.size, dtype=bool)
-    if valid is not None:
-        valid = np.asarray(valid, dtype=bool)
-        if valid.shape != values.shape:
-            raise ValueError("'valid' must have the shape of 'values'.")
-        ok = valid.ravel()
-    leaf_of = leaves_containing(lon, lat, levels, cell_ids, ellipsoid=ellipsoid)
+    valid = _check_valid(valid, values.shape)
+    lon, lat, vflat = lon.ravel(), lat.ravel(), values.ravel()
+    okflat = None if valid is None else valid.ravel()
+    nl = levels.size
+
+    leaf_of = np.empty(lon.size, dtype=np.int64)
+    for s in range(0, lon.size, _BLOCK):
+        leaf_of[s : s + _BLOCK] = leaves_containing(
+            lon[s : s + _BLOCK], lat[s : s + _BLOCK], levels, cell_ids, ellipsoid=ellipsoid
+        )
     inside = np.flatnonzero(leaf_of >= 0)
     order = inside[np.argsort(leaf_of[inside], kind="stable")]
-    lens = np.bincount(leaf_of[order], minlength=levels.size)
-    vs, oks = v[order], ok[order]
-    out = _segment_stats(vs, oks & np.isfinite(vs), lens, stats, thresholds)
-    out["pixels"] = lens.astype(np.int64)
-    if valid is not None:
-        leaf = leaf_of[order]
-        vc = np.bincount(leaf, weights=oks.astype(np.float64), minlength=levels.size)
-        out["valid_count"] = vc.astype(np.int64)
-        out["valid_fraction"] = np.divide(vc, lens, out=np.zeros(levels.size), where=lens > 0)
-    if fallback == "nearest":
-        good = ok & np.isfinite(v)
-        need = np.flatnonzero(
-            _segment_stats(vs, oks & np.isfinite(vs), lens, ("count",), {})["count"] == 0
+    lens = np.bincount(leaf_of[order], minlength=nl)
+    starts = np.cumsum(lens) - lens
+    parts = []
+    bounds = _blocks(lens, _BLOCK)
+    for a, b in zip(bounds[:-1], bounds[1:]):
+        src = order[starts[a] : starts[b - 1] + lens[b - 1]]
+        ok = np.ones(src.size, dtype=bool) if okflat is None else okflat[src]
+        parts.append(
+            _segment_stats(
+                vflat[src].astype(np.float64), ok, lens[a:b], stats, thresholds, valid is not None
+            )
         )
-        dist = np.zeros(levels.size)
+    out = _concat(parts)
+    pixels = lens.astype(np.int64)
+    from_fb = np.zeros(nl, dtype=bool)
+    dist = np.zeros(nl)
+    if fallback == "nearest":
+        need = np.flatnonzero(lens == 0)
         if need.size:
             clon, clat = _centres(levels[need], cell_ids[need], ellipsoid)
-            gi = np.flatnonzero(good)
-            idx, d = _nearest_valid(lon[gi], lat[gi], clon, clat, ellipsoid, candidates)
-            val = v[gi[idx]]
+            usable = np.flatnonzero(np.isfinite(lon) & np.isfinite(lat))
+            if usable.size == 0:
+                raise ValueError("The raster has no finite pixel centre.")
+            idx, d = _nearest_points(lon[usable], lat[usable], clon, clat, ellipsoid, candidates)
+            pix = usable[idx]
+            use = np.ones(need.size, dtype=bool) if max_distance_m is None else d <= max_distance_m
+            val = vflat[pix].astype(np.float64)
+            pok = np.ones(need.size, dtype=bool) if okflat is None else okflat[pix]
+            good = use & pok & np.isfinite(val)
+            n_use = need[use]
             dist[need] = d
+            from_fb[n_use] = True
+            pixels[n_use] = 1
+            n_good = need[good]
             for name in ("mean", "min", "max"):
                 if name in out:
-                    out[name][need] = val
+                    out[name][n_good] = val[good]
             if "std" in out:
-                out["std"][need] = 0.0
+                out["std"][n_good] = 0.0
             if "count" in out:
-                out["count"][need] = 1
+                out["count"][n_good] = 1
             for name, (op, value) in thresholds.items():
-                out[name][need] = op(val, value).astype(np.float64)
+                out[name][n_good] = op(val[good], value).astype(np.float64)
+            if valid is not None:
+                out["valid_count"][n_use] = pok[use].astype(np.int64)
+    out["pixels"] = pixels
+    if valid is not None:
+        out["valid_fraction"] = np.divide(
+            out["valid_count"], pixels, out=np.zeros(nl), where=pixels > 0
+        )
+    if fallback == "nearest":
+        out["from_fallback"] = from_fb
         out["nearest_distance_m"] = dist
     return out
 
@@ -523,19 +691,24 @@ def raster_to_leaves(
 class FieldOnLeaves:
     """Result of :func:`field_to_leaves`.
 
+    All three arrays have the leading axes of the input followed by the leaf
+    axis, ``(..., n_leaves)``.
+
     Attributes
     ----------
     values
-        ``(..., n_leaves)`` values on the leaves (the leading axes of the input).
+        Values on the leaves, NaN where the leaf has none.
     distance_m
-        ``(n_leaves,)`` geodesic distance in metres from the leaf centre to the
-        field cell used for ``"nearest"``; for ``"parent"`` it is 0 where the
-        leaf got a value and NaN where it did not.
+        Geodesic distance in metres from the leaf centre to the field cell
+        centre used when the value came from a nearest search (``"nearest"``
+        rule or ``fallback``); 0 where the value came from the leaf's own cell
+        or cells (``"parent"``); NaN where the leaf has no value.  Where the
+        distance is greater than ``max_distance_m`` the value is NaN and the
+        distance is kept.
     source_index
-        ``(n_leaves,)`` position in ``field_ids`` of the field cell the leaf
-        took its value from (``"nearest"`` and, for leaves at or finer than the
-        field level, ``"parent"``); ``-1`` where there is none or, for leaves
-        coarser than the field, where the value is a mean over several cells.
+        Position in ``source_ids`` of the single field cell the value came from;
+        ``-1`` where there is none, where the value is a mean over several cells
+        (leaves coarser than the field) or where the leaf has no value.
     """
 
     values: np.ndarray
@@ -543,17 +716,27 @@ class FieldOnLeaves:
     source_index: np.ndarray
 
 
+def _group_rows(ok):
+    """Group identical rows of a boolean ``(T, n)`` matrix: ``(first_row, inverse)``."""
+    packed = np.ascontiguousarray(np.packbits(ok, axis=1))
+    rows = packed.view(np.dtype((np.void, packed.shape[1]))).ravel()
+    _, first, inverse = np.unique(rows, return_index=True, return_inverse=True)
+    return first, inverse.ravel()
+
+
 def field_to_leaves(
     values,
-    field_level,
-    field_ids,
+    source_level,
+    source_ids,
     levels=None,
     cell_ids=None,
     *,
     zuniq=None,
     rule: str = "parent",
+    fallback: str | None = None,
     valid=None,
     ellipsoid: str = "WGS84",
+    max_distance_m: float | None = None,
     candidates: int = 8,
 ) -> FieldOnLeaves:
     """Read a single-level HEALPix field at each leaf of a leaf set.
@@ -561,9 +744,10 @@ def field_to_leaves(
     Parameters
     ----------
     values
-        Array ``(..., n_cells)`` on the field cells; leading axes (for example
-        time) are carried through without a Python loop over them.
-    field_level, field_ids
+        Array ``(..., n_cells)`` on the source cells; leading axes (time,
+        depth...) are carried through without a Python loop over them.  Masked
+        arrays are refused.
+    source_level, source_ids
         NESTED level and ids of the field cells (any order, unique).
     levels, cell_ids, zuniq
         The leaves.
@@ -572,80 +756,153 @@ def field_to_leaves(
         of the field cell that contains it; a leaf *coarser* than the field
         level takes the **mean of the valid field cells inside it**, per leading
         index.  A leaf whose cell is absent, invalid or NaN gets NaN (and a
-        coarse leaf with no valid cell inside, NaN).
-        ``"nearest"``: the nearest valid field cell to the leaf centre by
-        geodesic distance on ``ellipsoid`` (leaves of any level; a coarse leaf
-        is represented by its centre, not by the cells inside it).
+        coarse leaf with no valid cell inside, NaN), unless ``fallback`` is set.
+        ``"nearest"``: the nearest valid field cell *centre* to the leaf
+        centre by geodesic distance (not the cell that contains the leaf: a
+        leaf inside a valid cell may take another cell if that centre is nearer;
+        a coarse leaf is represented by its centre, not by the cells inside it).
+    fallback
+        ``None`` or ``"nearest"``, with ``rule="parent"`` only: a leaf that
+        would get NaN at some leading index takes, at that index, the nearest
+        valid cell centre at that index ("parent, else nearest": coastal and
+        river leaves).  The distance is returned per index.
     valid
-        Boolean ``(n_cells,)`` mask of the usable field cells.  Default: for
-        ``"parent"`` the finite values (per leading index); for ``"nearest"``
-        the cells finite at every leading index, so one match serves all of
-        them (pass ``valid`` to choose otherwise).
+        Boolean mask of the usable field cells, shape ``(n_cells,)`` or the
+        shape of ``values``.  A cell is usable at an index when it is ``valid``
+        **and finite there**: validity is per leading index (a ``(time, depth,
+        cells)`` model that is NaN below the seabed has a different usable set
+        at each depth), so the nearest cell is searched among the cells usable
+        at that index, never among cells that are NaN there.
     ellipsoid
-        Ellipsoid of the grid and of the distances.
+        Ellipsoid of the grid and of the distances (any case).
+    max_distance_m
+        A value taken by the nearest search from farther than this (metres) is
+        replaced by NaN (the distance is still reported).
     candidates
-        ``"nearest"``: candidates per leaf proposed by a k-d tree on unit
-        vectors before the exact geodesic comparison.  The result is exact when
-        the true nearest cell is among them, which holds for 8 away from
-        degenerate ties; raise it to be safer.  Needs SciPy.
+        Candidates per leaf proposed by a k-d tree on ellipsoidal Cartesian
+        coordinates before the exact geodesic comparison; see the bound in the
+        notes.  Needs SciPy (``healpix-analyse[scipy]``).
 
     Returns
     -------
     FieldOnLeaves
-        ``values``, ``distance_m`` (so the caller can refuse far matches, for
-        example ``np.where(result.distance_m > 20e3, np.nan, result.values)``)
-        and ``source_index``.
+        ``values``, ``distance_m`` (so the caller can refuse far matches) and
+        ``source_index``, each ``(..., n_leaves)``.  ``distance_m`` and
+        ``source_index`` are ``(T, n_leaves)`` arrays for ``T`` leading
+        combinations: mind the memory for a long time axis.
+
+    Notes
+    -----
+    The nearest search builds one k-d tree per distinct usable-cell pattern
+    (rows of the ``(T, n_cells)`` mask), not per leading index.  Candidates
+    are the ``candidates`` nearest cells by chord length; the nearest by
+    geodesic distance among them is returned, which is the true nearest unless
+    more than ``candidates`` cells are within a relative ``(s / 2R)**2 / 6`` of
+    its distance ``s`` (R the radius of curvature, about 1e-4 at 500 km).
+
+    Memory: only the covered cells are gathered and cast, in blocks of at most
+    ``2**22`` values; :func:`source_ids_for_leaves` gives the cells the
+    ``"parent"`` rule reads, to subset a lazy field.
     """
     if rule not in ("parent", "nearest"):
         raise ValueError("'rule' must be 'parent' or 'nearest'.")
+    if fallback not in (None, "nearest"):
+        raise ValueError("'fallback' must be None or 'nearest'.")
+    if fallback is not None and rule != "parent":
+        raise ValueError("'fallback' goes with rule='parent'; rule='nearest' already searches.")
     levels, cell_ids = _resolve_leaves(levels, cell_ids, zuniq=zuniq)
     ellipsoid = _check_ellipsoid(ellipsoid)
-    values = np.asarray(values)
+    values = _check_values(values)
     if values.ndim < 1:
         raise ValueError("'values' must have at least one axis (the cells).")
-    field_level, ids, order = _prepare_source(field_level, field_ids, values.shape[-1])
-    if valid is not None:
-        valid = np.asarray(valid, dtype=bool)
-        if valid.shape != (values.shape[-1],):
-            raise ValueError("'valid' must be one-dimensional with one entry per field cell.")
-    n = levels.size
+    n_cells = values.shape[-1]
+    if n_cells == 0:
+        raise ValueError("The field is empty: no cells on the last axis.")
+    source_level, ids, order = _prepare_source(source_level, source_ids, n_cells)
+    valid = _check_valid(valid, values.shape, allow_rows=True)
     lead = values.shape[:-1]
-    flat = values.reshape((-1, values.shape[-1])).astype(np.float64, copy=False)
-    if rule == "parent":
-        if order is not None:
-            flat = flat[:, order]
+    t_n = int(np.prod(lead)) if lead else 1
+    flat = values.reshape(t_n, n_cells)
+    vmask = None
+    if valid is not None:
+        vmask = valid if valid.ndim == 1 else valid.reshape(t_n, n_cells)
+    nl = levels.size
+
+    def usable():
+        """Finite and valid at each (index, cell): bool ``(T, n_cells)``."""
         ok = np.isfinite(flat)
-        if valid is not None:
-            ok = ok & (valid if order is None else valid[order])
-        lo, hi, _ = _leaf_ranges(field_level, ids, levels, cell_ids)
-        pos, lens = _gather_positions(lo, hi)
-        v = np.where(ok, flat, 0.0)[:, pos]
-        c = ok[:, pos].astype(np.float64)
-        starts = (np.cumsum(lens) - lens)[lens > 0]
-        s = np.zeros((flat.shape[0], n))
-        k = np.zeros((flat.shape[0], n))
-        if starts.size:
-            s[:, lens > 0] = np.add.reduceat(v, starts, axis=1)
-            k[:, lens > 0] = np.add.reduceat(c, starts, axis=1)
-        out = np.divide(s, k, out=np.full_like(s, np.nan), where=k > 0)
-        fine = (levels >= field_level) & (lens == 1)
-        src = np.full(n, -1, dtype=np.int64)
-        src[fine] = lo[fine] if order is None else order[lo[fine]]
-        got = k.any(axis=0)
-        return FieldOnLeaves(
-            out.reshape(lead + (n,)),
-            np.where(got, 0.0, np.nan),
-            src,
+        if vmask is not None:
+            ok &= vmask
+        return ok
+
+    out = np.full((t_n, nl), np.nan)
+    src_idx = np.full((t_n, nl), -1, dtype=np.intp)
+    dist = np.full((t_n, nl), np.nan)
+
+    if rule == "parent":
+        lo, hi, _ = _leaf_ranges(source_level, ids, levels, cell_ids)
+        lens = hi - lo
+        single = (levels >= source_level) & (lens == 1)
+        own = np.full(nl, -1, dtype=np.intp)
+        own[single] = lo[single] if order is None else order[lo[single]]
+        bounds = _blocks(lens * t_n, _BLOCK_FIELD)
+        for a, b in zip(bounds[:-1], bounds[1:]):
+            pos, ln = _gather_positions(lo[a:b], hi[a:b])
+            srcpos = pos if order is None else order[pos]
+            v = flat[:, srcpos].astype(np.float64)
+            ok = np.isfinite(v)
+            if vmask is not None:
+                ok &= vmask[srcpos] if vmask.ndim == 1 else vmask[:, srcpos]
+            nz = ln > 0
+            starts = (np.cumsum(ln) - ln)[nz]
+            if starts.size:
+                s = np.add.reduceat(np.where(ok, v, 0.0), starts, axis=1)
+                k = np.add.reduceat(ok.astype(np.float64), starts, axis=1)
+                blk = out[:, a:b]
+                blk[:, nz] = np.divide(s, k, out=np.full_like(s, np.nan), where=k > 0)
+        got = np.isfinite(out)
+        dist[got] = 0.0
+        src_idx[:] = np.where(got & single[None, :], own[None, :], -1)
+        need = ~got if fallback == "nearest" else None
+    else:
+        need = np.ones((t_n, nl), dtype=bool)
+        if not usable().any():
+            raise ValueError("There is no valid cell to take a nearest value from.")
+
+    if need is not None and need.any():
+        cell_lon, cell_lat = (
+            np.asarray(c)
+            for c in nested.healpix_to_lonlat(
+                np.asarray(source_ids).astype(np.uint64), source_level, ellipsoid=ellipsoid
+            )
         )
-    mask = np.isfinite(flat).all(axis=0) if valid is None else valid
-    cells = np.flatnonzero(mask)
-    clon, clat = nested.healpix_to_lonlat(
-        np.asarray(field_ids).astype(np.uint64)[cells], field_level, ellipsoid=ellipsoid
-    )
-    llon, llat = _centres(levels, cell_ids, ellipsoid)
-    idx, dist = _nearest_valid(
-        np.asarray(clon), np.asarray(clat), llon, llat, ellipsoid, candidates
-    )
-    src = cells[idx]
-    out = flat[:, src].reshape(lead + (n,))
-    return FieldOnLeaves(out, dist, src.astype(np.int64))
+        leaf_lon, leaf_lat = _centres(levels, cell_ids, ellipsoid)
+        ok_all = usable()
+        first, inverse = _group_rows(ok_all)
+        for g, row0 in enumerate(first):
+            rows = np.flatnonzero(inverse == g)
+            cells = np.flatnonzero(ok_all[row0])
+            leaves = np.flatnonzero(need[rows].any(axis=0))
+            if cells.size == 0 or leaves.size == 0:
+                continue
+            idx, d = _nearest_points(
+                cell_lon[cells],
+                cell_lat[cells],
+                leaf_lon[leaves],
+                leaf_lat[leaves],
+                ellipsoid,
+                candidates,
+            )
+            chosen = cells[idx]
+            within = (
+                np.ones(leaves.size, dtype=bool) if max_distance_m is None else d <= max_distance_m
+            )
+            sel = np.ix_(rows, leaves)
+            take = need[sel] & within[None, :]
+            vals = flat[np.ix_(rows, chosen)].astype(np.float64)
+            out[sel] = np.where(take, vals, out[sel])
+            src_idx[sel] = np.where(take, chosen[None, :], src_idx[sel])
+            dist[sel] = np.where(need[sel], d[None, :], dist[sel])
+
+    shape = lead + (nl,)
+    return FieldOnLeaves(out.reshape(shape), dist.reshape(shape), src_idx.reshape(shape))

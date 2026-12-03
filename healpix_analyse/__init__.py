@@ -181,6 +181,7 @@ from healpix_analyse.leaf_values import (
     aggregate_to_leaves,
     field_to_leaves,
     raster_to_leaves,
+    source_ids_for_leaves,
 )
 
 # ---------------------------------------------------------------------------
@@ -379,6 +380,7 @@ __all__ = [
     "aggregate_to_leaves",
     "raster_to_leaves",
     "field_to_leaves",
+    "source_ids_for_leaves",
     "FieldOnLeaves",
     "radial_filter_operator",
     "configure_radial_filter_cache",

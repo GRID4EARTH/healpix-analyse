@@ -13,7 +13,13 @@ import pytest
 from healpix_geo import nested
 from pyproj import Geod
 
-from healpix_analyse import aggregate_to_leaves, field_to_leaves, raster_to_leaves
+import healpix_analyse.leaf_values as lvmod
+from healpix_analyse import (
+    aggregate_to_leaves,
+    field_to_leaves,
+    raster_to_leaves,
+    source_ids_for_leaves,
+)
 
 _GEOD = Geod(ellps="WGS84")
 SRC = 10
@@ -293,9 +299,10 @@ def test_parent_rule_with_time(scene):
     field = _field(scene)
     res = field_to_leaves(field, SRC, ids, lv, ci, rule="parent")
     assert res.values.shape == (3, lv.size)
-    got = np.isfinite(res.values).any(axis=0)
+    got = np.isfinite(res.values)
     np.testing.assert_array_equal(res.distance_m == 0, got)
     assert np.isnan(res.distance_m[~got]).all()
+    assert res.distance_m.shape == res.source_index.shape == res.values.shape
     pos = _brute(ids, val, None, lv, ci)
     where = {int(i): k for k, i in enumerate(ids)}
     for k, p in enumerate(pos):
@@ -308,9 +315,10 @@ def test_parent_rule_with_time(scene):
                 assert np.isnan(res.values[t, k])
         if lv[k] >= SRC:
             c = int(ci[k]) >> (2 * (lv[k] - SRC))
-            assert res.source_index[k] == where[c]
+            expect = np.where(np.isfinite(field[:, where[c]]), where[c], -1)
+            np.testing.assert_array_equal(res.source_index[:, k], expect)
         else:
-            assert res.source_index[k] == -1
+            assert (res.source_index[:, k] == -1).all()
 
 
 def test_parent_rule_valid_mask_and_missing_cells(scene):
@@ -341,7 +349,6 @@ def test_nearest_rule_matches_brute_force(scene):
     lon, lat = nested.healpix_to_lonlat(ids.astype(np.uint64), SRC, ellipsoid="WGS84")
     lon, lat = np.asarray(lon), np.asarray(lat)
     field = field.copy()
-    field[:, np.nan_to_num(val) > 1500] = np.nan  # no-op guard
     land = (lon > np.median(lon)) & (lat > np.median(lat))
     field[:, land] = np.nan
     field[:, np.isnan(val)] = np.nan
@@ -356,15 +363,17 @@ def test_nearest_rule_matches_brute_force(scene):
         cy.append(float(y[0]))
     one = field_to_leaves(field, SRC, ids, lv, ci, rule="nearest", candidates=1)
     np.testing.assert_allclose(one.distance_m, res.distance_m, rtol=1e-9, atol=1e-6)
+    assert res.distance_m.shape == (3, lv.size)
     far = 0
     for k in range(lv.size):
         d = _GEOD.inv(np.full(good.size, cx[k]), np.full(good.size, cy[k]), lon[good], lat[good])[2]
-        assert res.distance_m[k] == pytest.approx(d.min(), rel=1e-9, abs=1e-6)
+        np.testing.assert_allclose(res.distance_m[:, k], d.min(), rtol=1e-9, atol=1e-6)
         # centres of coarse leaves can sit exactly between cells: accept any tied cell
-        chosen = res.source_index[k]
-        assert chosen in good
+        chosen = res.source_index[0, k]
+        assert (res.source_index[:, k] == chosen).all() and chosen in good
         assert d[np.searchsorted(good, chosen)] == pytest.approx(d.min(), rel=1e-9, abs=1e-6)
         np.testing.assert_array_equal(res.values[:, k], field[:, chosen])
+        assert res.values.shape == (3, lv.size)
         far += d.min() > 5000
     assert far > 0 and far < lv.size  # the mask matters, and not for every leaf
     assert np.isfinite(res.values).all()
@@ -410,14 +419,21 @@ def test_raster_valid_mask_and_fallback_respects_it(scene):
     own = _containing_brute(lon.ravel(), lat.ravel(), lv, ci)
     for k in range(lv.size):
         w = wet.ravel()[own == k]
-        assert res["valid_count"][k] == w.sum()
-        assert res["valid_fraction"][k] == (w.mean() if w.size else 0)
-    empty = res["pixels"] == 0
+        if w.size:  # leaves without a pixel are filled by the fallback (one pixel)
+            assert res["valid_count"][k] == w.sum()
+            assert res["valid_fraction"][k] == w.mean()
+        else:
+            assert res["pixels"][k] == 1 and res["from_fallback"][k]
+            assert res["valid_fraction"][k] == res["valid_count"][k] <= 1
+    empty = res["from_fallback"]
     assert empty.any()
     # the fallback value comes from a valid pixel only
     allowed = set(np.round(val[wet], 12))
     for k in np.flatnonzero(res["nearest_distance_m"] > 0):
-        assert round(float(res["mean"][k]), 12) in allowed
+        if res["count"][k]:
+            assert round(float(res["mean"][k]), 12) in allowed
+        else:
+            assert np.isnan(res["mean"][k])
 
 
 def test_overlapping_leaves_refused(scene):
@@ -426,3 +442,276 @@ def test_overlapping_leaves_refused(scene):
     bad_c = np.append(ci, ci[lv == 6][0] * 4)  # a child of a level-6 leaf
     with pytest.raises(ValueError, match="overlap"):
         aggregate_to_leaves(val, SRC, ids, bad_l, bad_c)
+
+
+# ---------------------------------------------------------------------------
+# review follow-ups
+# ---------------------------------------------------------------------------
+
+
+def _centre(level, cell):
+    x, y = nested.healpix_to_lonlat(
+        np.array([cell], dtype=np.uint64), int(level), ellipsoid="WGS84"
+    )
+    return float(x[0]), float(y[0])
+
+
+def _cell_lonlat(ids):
+    lon, lat = nested.healpix_to_lonlat(ids.astype(np.uint64), SRC, ellipsoid="WGS84")
+    return np.asarray(lon), np.asarray(lat)
+
+
+def test_parent_with_nearest_fallback_per_time(scene):
+    """A leaf NaN at time t takes the nearest cell valid at t, nothing else changes."""
+    _, lv, ci, ids, val = scene
+    lon, lat = _cell_lonlat(ids)
+    field = np.stack([np.nan_to_num(val, nan=1.0)] * 3) + np.arange(3)[:, None]
+    rng = np.random.default_rng(8)
+    holes = rng.random(field.shape) < 0.3
+    holes[0] = False
+    holes[:, rng.random(ids.size) < 0.1] = False
+    field[holes] = np.nan
+    plain = field_to_leaves(field, SRC, ids, lv, ci, rule="parent")
+    res = field_to_leaves(field, SRC, ids, lv, ci, rule="parent", fallback="nearest")
+    own = np.isfinite(plain.values)
+    np.testing.assert_array_equal(res.values[own], plain.values[own])
+    assert (res.distance_m[own] == 0).all()
+    assert (~own).any() and np.isfinite(res.values[~own]).all()
+    for t in range(3):
+        good = np.flatnonzero(np.isfinite(field[t]))
+        for k in np.flatnonzero(~own[t])[:12]:
+            cx, cy = _centre(lv[k], ci[k])
+            d = _GEOD.inv(np.full(good.size, cx), np.full(good.size, cy), lon[good], lat[good])[2]
+            assert res.distance_m[t, k] == pytest.approx(d.min(), rel=1e-9, abs=1e-6)
+            chosen = res.source_index[t, k]
+            assert np.isfinite(field[t, chosen])
+            assert res.values[t, k] == field[t, chosen]
+    # max_distance_m: far fallbacks become NaN, distance kept
+    cut = field_to_leaves(
+        field, SRC, ids, lv, ci, rule="parent", fallback="nearest", max_distance_m=1.0
+    )
+    far = ~own & (cut.distance_m > 1.0)
+    assert far.any() and np.isnan(cut.values[far]).all() and (cut.source_index[far] == -1).all()
+
+
+def test_nearest_validity_is_per_index(scene):
+    """(time, depth, cells) with NaN below a depth-dependent seabed: no 'finite everywhere'."""
+    _, lv, ci, ids, val = scene
+    lon, lat = _cell_lonlat(ids)
+    depth_cut = np.array([np.inf, 0.25, -0.25])  # shallower levels lose more cells
+    z = (lon - lon.min()) / (lon.max() - lon.min()) - 0.5
+    field = np.empty((2, 3, ids.size))
+    for d_i, cut in enumerate(depth_cut):
+        base = np.where(z < cut, np.nan_to_num(val), np.nan)
+        field[:, d_i] = base[None, :] + np.arange(2)[:, None]
+    res = field_to_leaves(field, SRC, ids, lv, ci, rule="nearest")
+    assert res.values.shape == (2, 3, lv.size)
+    for d_i in range(3):
+        good = np.flatnonzero(np.isfinite(field[0, d_i]))
+        for k in range(0, lv.size, 7):
+            cx, cy = _centre(lv[k], ci[k])
+            dd = _GEOD.inv(np.full(good.size, cx), np.full(good.size, cy), lon[good], lat[good])[2]
+            for t in range(2):
+                assert res.distance_m[t, d_i, k] == pytest.approx(dd.min(), rel=1e-9, abs=1e-6)
+                assert np.isfinite(res.values[t, d_i, k])
+                assert np.isfinite(field[t, d_i, res.source_index[t, d_i, k]])
+    # the deepest layer (most NaN) matches farther cells than the surface one
+    assert res.distance_m[0, 2].max() > res.distance_m[0, 0].max()
+
+
+def test_parent_source_index_minus_one_when_never_valid(scene):
+    _, lv, ci, ids, val = scene
+    wet = np.ones(ids.size, bool)
+    k = np.flatnonzero(lv == 11)[0]
+    cell = int(ci[k]) >> 2
+    wet[np.flatnonzero(ids == cell)[0]] = False
+    res = field_to_leaves(np.nan_to_num(val), SRC, ids, lv, ci, valid=wet)
+    assert res.source_index[k] == -1 and np.isnan(res.values[k]) and np.isnan(res.distance_m[k])
+
+
+def test_nearest_means_cell_centre_not_containing_cell(scene):
+    _, lv, ci, ids, val = scene
+    k = np.flatnonzero(lv == 12)[0]
+    cell = int(ci[k]) >> 4
+    pos = int(np.flatnonzero(ids == cell)[0])
+    res = field_to_leaves(np.nan_to_num(val), SRC, ids, lv, ci, rule="nearest")
+    lon, lat = _cell_lonlat(ids)
+    cx, cy = _centre(lv[k], ci[k])
+    d = _GEOD.inv(np.full(ids.size, cx), np.full(ids.size, cy), lon, lat)[2]
+    assert res.distance_m[k] == pytest.approx(d.min(), rel=1e-9, abs=1e-6)
+    assert d[res.source_index[k]] <= d[pos] + 1e-6  # never worse than the containing cell
+
+
+def test_reserved_threshold_names_and_bad_specs(scene):
+    _, lv, ci, ids, val = scene
+    for name in ("mean", "count", "valid_fraction", "valid_count", "pixels", "nearest_distance_m"):
+        with pytest.raises(ValueError, match="reserved"):
+            aggregate_to_leaves(val, SRC, ids, lv, ci, thresholds={name: 1.0})
+    with pytest.raises(ValueError, match="not the string"):
+        aggregate_to_leaves(val, SRC, ids, lv, ci, thresholds={"deep": ">20"})
+    with pytest.raises(ValueError, match="reserved"):
+        raster_to_leaves(np.zeros((2, 2)), [8.0, 9.0], [44.0, 45.0], lv, ci, thresholds={"std": 1})
+
+
+def test_argument_refusals(scene):
+    _, lv, ci, ids, val = scene
+    with pytest.raises(ValueError, match="masked"):
+        aggregate_to_leaves(np.ma.masked_invalid(val), SRC, ids, lv, ci)
+    with pytest.raises(ValueError, match="integer"):
+        aggregate_to_leaves(val, 10.0, ids, lv, ci)
+    with pytest.raises(ValueError, match="boolean"):
+        aggregate_to_leaves(val, SRC, ids, lv, ci, valid=np.where(np.isnan(val), np.nan, 1.0))
+    with pytest.raises(ValueError, match="field is empty"):
+        field_to_leaves(np.zeros((2, 0)), SRC, np.zeros(0, np.int64), lv, ci)
+    with pytest.raises(ValueError, match="fallback"):
+        field_to_leaves(val, SRC, ids, lv, ci, rule="nearest", fallback="nearest")
+    with pytest.raises(ValueError, match="fallback"):
+        raster_to_leaves(np.zeros((2, 2)), [8.0, 9.0], [44.0, 45.0], lv, ci, fallback="linear")
+
+
+@pytest.mark.parametrize("name", ["wgs84", "Wgs84", "WGS84"])
+def test_ellipsoid_case_insensitive(scene, name):
+    _, lv, ci, ids, val = scene
+    ref = field_to_leaves(np.nan_to_num(val), SRC, ids, lv, ci, rule="nearest")
+    res = field_to_leaves(np.nan_to_num(val), SRC, ids, lv, ci, rule="nearest", ellipsoid=name)
+    np.testing.assert_array_equal(res.distance_m, ref.distance_m)
+    r1 = raster_to_leaves(np.ones((3, 3)), [9, 10, 11], [44, 45, 46], lv, ci, ellipsoid=name)
+    r0 = raster_to_leaves(np.ones((3, 3)), [9, 10, 11], [44, 45, 46], lv, ci)
+    np.testing.assert_array_equal(r1["count"], r0["count"])
+
+
+def test_ellipsoid_sphere_differs_and_unknown_refused(scene):
+    _, lv, ci, ids, val = scene
+    f = np.nan_to_num(val)
+    a = field_to_leaves(f, SRC, ids, lv, ci, rule="nearest", ellipsoid="WGS84")
+    b = field_to_leaves(f, SRC, ids, lv, ci, rule="nearest", ellipsoid="SPHERE")
+    assert not np.array_equal(a.distance_m, b.distance_m)
+    with pytest.raises(ValueError, match="unknown ellipsoid"):
+        field_to_leaves(f, SRC, ids, lv, ci, rule="parent", ellipsoid="nowhere")
+    with pytest.raises(ValueError, match="unknown ellipsoid"):
+        raster_to_leaves(np.ones((2, 2)), [9, 10], [44, 45], lv, ci, ellipsoid="nowhere")
+
+
+def test_raster_fallback_only_for_leaves_without_pixel(scene):
+    """Land leaves (pixels present, all invalid) stay without data; tiny leaves get a pixel."""
+    _, lv, ci, _, _ = scene
+    lon1 = np.linspace(8.0, 12.5, 41)
+    lat1 = np.linspace(43.5, 46.5, 31)
+    lon, lat = np.meshgrid(lon1, lat1)
+    val = np.sin(lon) + np.cos(2 * lat)
+    wet = lon < 10.5  # land east of 10.5
+    plain = raster_to_leaves(val, lon1, lat1, lv, ci, valid=wet)
+    fb = raster_to_leaves(val, lon1, lat1, lv, ci, valid=wet, fallback="nearest")
+    land = (plain["pixels"] > 0) & (plain["count"] == 0)
+    assert land.any()
+    assert np.isnan(fb["mean"][land]).all() and (fb["count"][land] == 0).all()
+    assert not fb["from_fallback"][land].any()
+    empty = plain["pixels"] == 0
+    assert fb["from_fallback"][empty].all() and (fb["pixels"][empty] == 1).all()
+    assert (fb["valid_count"] <= fb["pixels"]).all()
+    assert (fb["count"] <= fb["valid_count"]).all()
+    # a fallback leaf whose nearest pixel is land stays without data, valid_fraction 0
+    east = empty & (fb["nearest_distance_m"] > 0)
+    wet_pixel = fb["count"][east] == 1
+    assert (fb["valid_fraction"][east][wet_pixel] == 1).all()
+    assert (fb["valid_fraction"][east][~wet_pixel] == 0).all()
+    assert np.isnan(fb["mean"][east][~wet_pixel]).all()
+    # max_distance_m
+    cut = raster_to_leaves(
+        val, lon1, lat1, lv, ci, valid=wet, fallback="nearest", max_distance_m=1.0
+    )
+    assert not cut["from_fallback"].any() and (cut["pixels"][empty] == 0).all()
+
+
+def test_blocks_do_not_change_results(scene, monkeypatch):
+    _, lv, ci, ids, val = scene
+    a = aggregate_to_leaves(val, SRC, ids, lv, ci, valid=np.isfinite(val), thresholds={"t": 1370.0})
+    f = np.stack([val, val + 1])
+    p = field_to_leaves(f, SRC, ids, lv, ci)
+    lon1 = np.linspace(8.0, 12.5, 83)
+    lat1 = np.linspace(43.5, 46.5, 61)
+    r = raster_to_leaves(np.sin(lon1)[None, :] + lat1[:, None], lon1, lat1, lv, ci)
+    monkeypatch.setattr(lvmod, "_BLOCK", 37)
+    monkeypatch.setattr(lvmod, "_BLOCK_FIELD", 91)
+    b = aggregate_to_leaves(val, SRC, ids, lv, ci, valid=np.isfinite(val), thresholds={"t": 1370.0})
+    q = field_to_leaves(f, SRC, ids, lv, ci)
+    s = raster_to_leaves(np.sin(lon1)[None, :] + lat1[:, None], lon1, lat1, lv, ci)
+    for key in a:
+        np.testing.assert_allclose(a[key], b[key], rtol=1e-12, equal_nan=True)
+    for key in r:
+        np.testing.assert_allclose(r[key], s[key], rtol=1e-12, equal_nan=True)
+    np.testing.assert_allclose(p.values, q.values, rtol=1e-12, equal_nan=True)
+    assert len(lvmod._blocks(np.full(100, 5), 37)) > 5
+
+
+def test_source_ids_for_leaves(scene):
+    _, lv, ci, ids, val = scene
+    need = source_ids_for_leaves(SRC, lv, ci)
+    pos = _brute(ids, val, None, lv, ci)
+    expect = np.unique(np.concatenate([ids[np.asarray(p, dtype=int)] for p in pos]))
+    np.testing.assert_array_equal(need, expect)
+    sub = np.isin(ids, need)
+    full = aggregate_to_leaves(val, SRC, ids, lv, ci)
+    part = aggregate_to_leaves(val[sub], SRC, ids[sub], lv, ci)
+    np.testing.assert_array_equal(full["count"], part["count"])
+
+
+def _ring_leaves(level, lon, lat):
+    cell = np.unique(
+        np.asarray(nested.lonlat_to_healpix(lon, lat, level, ellipsoid="WGS84")).astype(np.int64)
+    )
+    return np.full(cell.size, level), cell
+
+
+@pytest.mark.parametrize(
+    "lon0,lat0", [(180.0, 0.0), (180.0, 60.0), (0.0, 89.7), (45.0, -89.7), (359.9, 10.0)]
+)
+def test_poles_and_antimeridian(lon0, lat0):
+    """Aggregation, raster and nearest across the antimeridian and at the poles."""
+    pts_lon = lon0 + np.linspace(-6, 6, 25) / np.cos(np.radians(min(abs(lat0), 80)))
+    if abs(lat0) > 85:
+        pts_lon = np.linspace(0, 360, 49)  # all longitudes at the pole
+    pts_lat = np.clip(lat0 + np.linspace(-1.2, 1.2, 25), -89.99, 89.99)
+    gl, ga = np.meshgrid(pts_lon, pts_lat)
+    lv, ci = _ring_leaves(5, gl.ravel(), ga.ravel())
+    assert ci.size > 3
+    sids = (ci[:, None] * 4**5 + np.arange(4**5)).ravel()  # level-10 source
+    slon, slat = nested.healpix_to_lonlat(sids.astype(np.uint64), 10, ellipsoid="WGS84")
+    slon, slat = np.asarray(slon), np.asarray(slat)
+    val = np.cos(np.radians(slat)) * 100 + np.sin(np.radians(slon))
+    agg = aggregate_to_leaves(val, 10, sids, lv, ci)
+    for k in range(ci.size):
+        inside = (sids >> 10) == ci[k]
+        assert agg["count"][k] == 4**5
+        np.testing.assert_allclose(agg["mean"][k], val[inside].mean(), rtol=1e-12)
+        assert agg["min"][k] == val[inside].min() and agg["max"][k] == val[inside].max()
+    # raster straddling the line (longitudes written in 0..360)
+    lon1 = np.mod(np.linspace(lon0 - 3, lon0 + 3, 61), 360.0)
+    lat1 = np.clip(np.linspace(lat0 - 0.8, lat0 + 0.8, 41), -89.9, 89.9)
+    lonm, latm = np.meshgrid(lon1, lat1)
+    rv = np.cos(np.radians(latm))
+    res = raster_to_leaves(rv, lon1, lat1, lv, ci)
+    own = _containing_brute(lonm.ravel(), latm.ravel(), lv, ci)
+    for k in range(ci.size):
+        x = rv.ravel()[own == k]
+        assert res["pixels"][k] == x.size
+        if x.size:
+            np.testing.assert_allclose(res["mean"][k], x.mean(), rtol=1e-12)
+    # nearest: leave out the cells of one leaf, the nearest centre comes from a neighbour
+    keep = (sids >> 10) != ci[0]
+    near = field_to_leaves(val[keep], 10, sids[keep], lv, ci, rule="nearest")
+    g = np.flatnonzero(keep)
+    cx, cy = _centre(lv[0], ci[0])
+    d = _GEOD.inv(np.full(g.size, cx), np.full(g.size, cy), slon[g], slat[g])[2]
+    assert near.distance_m[0] == pytest.approx(d.min(), rel=1e-9, abs=1e-6)
+
+
+def test_ecef_points_lie_on_the_ellipsoid():
+    lon = np.array([0.0, 90.0, 179.9, -45.0, 10.0])
+    lat = np.array([0.0, 89.9, -45.0, 60.0, -89.9])
+    for name in ("WGS84", "sphere"):
+        geod = Geod(ellps=name)
+        x, y, z = lvmod._ecef(lon, lat, geod).T
+        np.testing.assert_allclose(
+            (x**2 + y**2) / geod.a**2 + z**2 / geod.b**2, 1.0, rtol=0, atol=1e-12
+        )

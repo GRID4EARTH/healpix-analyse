@@ -5,11 +5,20 @@
 ### Added
 - Values onto leaves (`healpix_analyse.leaf_values`, the leaf-set building part):
   `aggregate_to_leaves` (count, mean, std, min, max, shares beyond thresholds and
-  valid fraction per leaf of a field on HEALPix at one level, vectorised),
-  `raster_to_leaves` (the same for a lat/lon raster through `leaves_containing`,
-  optional nearest-pixel fallback) and `field_to_leaves` (a single-level field
-  read at each leaf, `rule="parent"` or `"nearest"` valid cell with the geodesic
-  distance in metres, any leading time axis). `ellipsoid="WGS84"` by default.
+  valid fraction per leaf of a field on HEALPix at one level), `raster_to_leaves`
+  (the same for a lat/lon raster through `leaves_containing`; `fallback="nearest"`
+  only for leaves smaller than a pixel, then `valid` applies, so land stays
+  land; optional `max_distance_m`), `field_to_leaves` (a single-level field read
+  at each leaf: `rule="parent"` with optional per-index `fallback="nearest"`,
+  or `rule="nearest"`; usable cells are decided per leading index; `values`,
+  `distance_m` and `source_index` are `(..., n_leaves)`) and
+  `source_ids_for_leaves` (the cells a lazy field must provide).
+  `ellipsoid="WGS84"` by default, any case. Work is done in blocks of covered
+  cells. Measured on 10^7 source cells and 20,000 leaves of levels 9, 10 and 13:
+  `aggregate_to_leaves` 0.4 s with sorted source ids and 4.1 s with shuffled ids
+  (the sort dominates); `field_to_leaves` on a (10, 3 x 10^6) float32 field:
+  0.06 s sorted and 0.65 s shuffled for `"parent"` with about 100 to 170 MiB
+  above the input, 1.2 s for `"nearest"` (430 MiB above the input).
 - Leaf-set tools for mixed-level cells, exported from the package:
   `validate_leaves` (duplicates, overlap and 2:1 balance, with messages that
   name the first offending leaves), `balance_leaves` (split leaves until the

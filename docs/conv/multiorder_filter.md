@@ -274,20 +274,40 @@ leaf set, for example the bathymetry of a level-14 map per leaf, or an ocean
 model at level 10 read at each leaf:
 
 ```python
-from healpix_analyse import aggregate_to_leaves, raster_to_leaves, field_to_leaves
+from healpix_analyse import (
+    aggregate_to_leaves, field_to_leaves, raster_to_leaves, source_ids_for_leaves,
+)
 
 stats = aggregate_to_leaves(depth, 14, depth_ids, levels, cell_ids,
                             thresholds={"deeper_20": 20.0}, valid=is_water)
 # stats["mean"], ["min"], ["max"], ["std"], ["count"], ["deeper_20"], ["valid_fraction"]
-stats = raster_to_leaves(raster, lon, lat, levels, cell_ids, fallback="nearest")
-res = field_to_leaves(temperature, 10, field_ids, levels, cell_ids, rule="nearest")
-res.values       # (time, n_leaves); res.distance_m: metres to the cell used
+stats = raster_to_leaves(raster, lon, lat, levels, cell_ids, valid=is_water,
+                         fallback="nearest")
+# parent cell, else the nearest cell centre that is valid at that time
+res = field_to_leaves(temperature, 10, field_ids, levels, cell_ids,
+                      fallback="nearest", max_distance_m=20e3)
+res.values        # (time, n_leaves); res.distance_m, res.source_index: same shape
+needed = source_ids_for_leaves(10, levels, cell_ids)   # subset a lazy field first
 ```
 
 Leaves at or above the source level aggregate the source cells inside them;
-finer leaves take the cell that contains them (count 1, std 0). `raster_to_leaves`
-samples pixel centres, so a leaf smaller than a pixel may get none (NaN, or the
-nearest valid pixel with `fallback="nearest"`). For a source at several levels,
-call `aggregate_to_leaves` per group of leaves with the coarsest source level not
-coarser than the leaves; min, max and shares are exact only from the finest
-level. Measured: 10^7 source cells and 20,000 leaves in 3.7 s (about 1 GiB peak).
+finer leaves take the cell that contains them (count 1, std 0). Means are
+unweighted means over cells (equal area) or over raster pixel centres (not
+area means for a raster that is not equal-area).
+
+`raster_to_leaves` tests pixel centres, so a leaf smaller than a pixel may get
+none (`pixels == 0`). `fallback="nearest"` applies only to those leaves: they take the
+pixel whose centre is nearest to the leaf centre *whatever its validity*, then
+`valid` applies, so a land leaf whose pixels are all invalid never gets a value.
+
+`field_to_leaves` decides usable cells per leading index (valid and finite
+there), so a `(time, depth, cells)` model that is NaN below the seabed is
+searched among the cells usable at that depth. `"nearest"` means the nearest
+cell *centre*, not the containing cell; `distance_m` lets the caller refuse far
+matches (`max_distance_m` does it). The nearest search needs SciPy
+(`pip install healpix-analyse[scipy]`).
+
+For a source at several levels, call `aggregate_to_leaves` per group of leaves
+with the coarsest source level not coarser than the leaves; only the mean can
+come from a coarser level (min, max, std, shares and `valid_fraction` are exact
+only from the finest). Timings: see the changelog.
