@@ -176,13 +176,6 @@ from healpix_analyse.leaf_set import (
     leaves_containing,
     validate_leaves,
 )
-from healpix_analyse.water import (
-    interpolate_along_water,
-    water_component,
-    water_contacts_from_polygons,
-    water_fraction_from_mask,
-    water_fraction_from_polygons,
-)
 
 # ---------------------------------------------------------------------------
 # AI layers: masked normalisation, pooling and positional encodings (#109)
@@ -255,6 +248,14 @@ from healpix_analyse.resample import (
     resample_to_latlon_grid,
 )
 from healpix_analyse.up import HealPixUp
+from healpix_analyse.water import (
+    interpolate_along_water,
+    renumber_water_contacts,
+    water_component,
+    water_contacts_from_polygons,
+    water_fraction_from_mask,
+    water_fraction_from_polygons,
+)
 
 # ---------------------------------------------------------------------------
 # Wavelet power spectrum (NaN- and mask-aware, differentiable)
@@ -378,6 +379,7 @@ __all__ = [
     "leaf_spacing",
     "leaf_area",
     "interpolate_along_water",
+    "renumber_water_contacts",
     "water_component",
     "water_contacts_from_polygons",
     "water_fraction_from_mask",

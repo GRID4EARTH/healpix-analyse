@@ -1,10 +1,10 @@
 """Water on the leaves of a mixed-level HEALPix set (leaf-set building).
 
 This module is the "leaf-set building" part of the package.  It depends only
-on the public leaf-set API (:mod:`healpix_analyse.leaf_set`), on the public
-:class:`MultiorderDistances` and on ``healpix_geo``, and its tests are in
-``tests/test_water.py``, so that it can be moved to its own repository by
-copying these two files.
+on the public leaf-set API (:mod:`healpix_analyse.leaf_set`,
+:func:`leaf_adjacency`), the ellipsoid-name helper of the package and
+``healpix_geo``, and its tests are in ``tests/test_water.py``, so that it can
+be moved to its own repository by copying these two files.
 
 :func:`multiorder_water_distances` and :func:`multiorder_filter_operator` take
 ``wet_fraction`` (the share of each leaf that is water) and ``water_contacts``
@@ -14,15 +14,20 @@ water mask, keeps the connected water network, and interpolates values known at
 a few leaves along it:
 
 - :func:`water_fraction_from_polygons`, :func:`water_fraction_from_mask`
-- :func:`water_contacts_from_polygons`
+- :func:`water_contacts_from_polygons`, :func:`renumber_water_contacts`
 - :func:`water_component`
 - :func:`interpolate_along_water`
 
 Cell geometry comes from ``healpix_geo`` on the ellipsoid given (``"WGS84"`` by
 default); lengths are metres.  Polygons are ``shapely`` geometries in
-longitude/latitude degrees (the coordinates of the data, not a projection) and
-must not cross the antimeridian.  ``shapely`` is an optional dependency, needed
-by the two polygon functions only: ``pip install "healpix-analyse[water]"``.
+longitude and latitude degrees (the coordinates of the data, not a projection),
+with longitudes in ``[-180, 180]``; a polygon that crosses the antimeridian is
+given as two polygons, one on each side.  The edges of a polygon are straight
+lines in longitude and latitude: densify a long edge (``shapely.segmentize``)
+so that it follows the parallel or the geodesic that it stands for.  The
+polygon functions are not reliable for leaves that contain a pole.  ``shapely``
+is an optional dependency, needed by the polygon functions only:
+``pip install "healpix-analyse[water]"``.
 """
 
 from __future__ import annotations
@@ -31,22 +36,26 @@ import numpy as np
 from healpix_geo import nested
 from healpix_geo import zuniq as zuniq_codes
 
-from healpix_analyse.leaf_set import (
-    leaf_area,
-    leaves_containing,
-    validate_leaves,
-)
-from healpix_analyse.multiorder_filter import MultiorderDistances, leaf_adjacency
+from healpix_analyse._ellipsoid import canonicalize_ellipsoid
+from healpix_analyse.leaf_set import leaf_area, leaves_containing, validate_leaves
+from healpix_analyse.multiorder_filter import leaf_adjacency
 
 __all__ = [
     "water_fraction_from_polygons",
     "water_fraction_from_mask",
     "water_contacts_from_polygons",
+    "renumber_water_contacts",
     "water_component",
     "interpolate_along_water",
 ]
 
 _MAX_SAMPLES = 2_000_000  # sub-cell centres per chunk of leaves
+_AREA_TOLERANCE = 1e-9  # share of a leaf below which an overlap is a rounding sliver
+
+
+# ---------------------------------------------------------------------------
+# Common helpers
+# ---------------------------------------------------------------------------
 
 
 def _shapely():
@@ -60,24 +69,48 @@ def _shapely():
     return shapely
 
 
+def _scipy_graph():
+    try:
+        from scipy.sparse import csgraph
+    except ImportError as exc:  # pragma: no cover - depends on the environment
+        raise ImportError("this function needs SciPy (pip install scipy).") from exc
+    return csgraph
+
+
 def _water_geometry(polygons):
-    """One prepared geometry: the union of the water polygons."""
+    """The union of the water polygons, with its copies shifted by +-360 degrees.
+
+    The copies make a leaf that straddles the antimeridian (drawn with
+    longitudes beyond +-180) meet the water on the other side.  Prepared.
+    """
     shapely = _shapely()
-    if isinstance(polygons, shapely.geometry.base.BaseGeometry):
+    if polygons is None:
+        raise ValueError("'polygons' is required: a shapely geometry or an iterable of them.")
+    base = shapely.geometry.base.BaseGeometry
+    if isinstance(polygons, base):
         geometry = polygons
     else:
         parts = list(polygons)
-        if not parts or not all(isinstance(p, shapely.geometry.base.BaseGeometry) for p in parts):
+        if not parts or not all(isinstance(p, base) for p in parts):
             raise TypeError(
                 "'polygons' must be a shapely geometry or a non-empty iterable of them."
             )
         geometry = shapely.union_all(parts)
     if geometry.is_empty:
         raise ValueError("'polygons' is empty.")
+    x0, y0, x1, y1 = geometry.bounds
+    if x0 < -180.0 or x1 > 180.0 or y0 < -90.0 or y1 > 90.0:
+        raise ValueError(
+            "'polygons' must lie within longitude [-180, 180] and latitude [-90, 90] "
+            f"degrees; got bounds ({x0}, {y0}, {x1}, {y1}).  Shift longitudes given in "
+            "[0, 360) and split a polygon that crosses the antimeridian in two."
+        )
     if not geometry.is_valid:
         geometry = shapely.make_valid(geometry)
-    shapely.prepare(geometry)
-    return geometry
+    shifted = [shapely.transform(geometry, lambda a, d=d: a + [d, 0.0]) for d in (360.0, -360.0)]
+    extended = shapely.union_all([geometry, *shifted])
+    shapely.prepare(extended)
+    return extended
 
 
 def _wrap_lon(lon):
@@ -87,23 +120,61 @@ def _wrap_lon(lon):
 def _ellipsoid_name(ellipsoid) -> str:
     if not isinstance(ellipsoid, str):
         raise TypeError("'ellipsoid' must be a string (for example 'WGS84' or 'sphere').")
-    return ellipsoid
+    return canonicalize_ellipsoid(ellipsoid)
 
 
-def _resolve_leaves(levels, cell_ids, zuniq):
-    """Validated ``(levels, cell_ids)`` (``int64``) from either form of a leaf set."""
+def _basic_leaves(levels, cell_ids):
+    """Shape, dtype, range and overlap checks (no 2:1 balance); ``int64`` arrays."""
+    levels, cell_ids = np.asarray(levels), np.asarray(cell_ids)
+    if levels.ndim != 1 or cell_ids.shape != levels.shape:
+        raise ValueError(
+            "'levels' and 'cell_ids' must be one-dimensional arrays of the same length."
+        )
+    if levels.size == 0:
+        raise ValueError("The cell set is empty.")
+    if not (np.issubdtype(levels.dtype, np.integer) and np.issubdtype(cell_ids.dtype, np.integer)):
+        raise ValueError("'levels' and 'cell_ids' must be integer arrays.")
+    if levels.min() < 0 or levels.max() > 29:
+        raise ValueError("Refinement levels must lie between 0 and 29.")
+    levels, cell_ids = levels.astype(np.int64), cell_ids.astype(np.int64)
+    if cell_ids.min() < 0 or np.any(cell_ids >= 12 * 4**levels):
+        raise ValueError("A cell id is out of range for its level.")
+    key = 4 * 4**levels + cell_ids
+    if np.unique(key).size != key.size:
+        raise ValueError("The cell set has duplicates.")
+    present = np.sort(key)
+    for level in np.unique(levels):
+        mine = cell_ids[levels == level]
+        for up in range(1, int(level) + 1):
+            ancestor = 4 * 4 ** (int(level) - up) + (mine >> (2 * up))
+            if np.isin(ancestor, present).any():
+                raise ValueError("The cell set overlaps: a leaf lies inside another leaf.")
+    return levels, cell_ids
+
+
+def _resolve_leaves(levels, cell_ids, zuniq, *, balanced: bool):
+    """``(levels, cell_ids)`` as ``int64`` from either form of a leaf set.
+
+    ``balanced=True`` runs :func:`validate_leaves` (duplicates, overlap, 2:1
+    balance); ``False`` checks duplicates and overlap only, which is what the
+    water fractions need (they are computed before the set is balanced).
+    """
     if zuniq is not None:
         if levels is not None or cell_ids is not None:
             raise ValueError(
                 "Give the leaves either as 'levels' and 'cell_ids' or as 'zuniq', not both."
             )
-        validate_leaves(zuniq=zuniq)
-        ids, depth = zuniq_codes.to_nested(np.asarray(zuniq).astype(np.uint64))
-        return np.asarray(depth).astype(np.int64), np.asarray(ids).astype(np.int64)
-    if levels is None or cell_ids is None:
+        code = np.asarray(zuniq)
+        if code.ndim != 1 or not np.issubdtype(code.dtype, np.unsignedinteger):
+            raise ValueError("'zuniq' must be a one-dimensional unsigned integer array.")
+        ids, depth = zuniq_codes.to_nested(code.astype(np.uint64))
+        levels, cell_ids = np.asarray(depth).astype(np.int64), np.asarray(ids).astype(np.int64)
+    elif levels is None or cell_ids is None:
         raise ValueError("Give the leaves as 'levels' and 'cell_ids', or as 'zuniq'; got neither.")
-    validate_leaves(levels, cell_ids)
-    return np.asarray(levels).astype(np.int64), np.asarray(cell_ids).astype(np.int64)
+    if balanced:
+        validate_leaves(levels, cell_ids)
+        return np.asarray(levels).astype(np.int64), np.asarray(cell_ids).astype(np.int64)
+    return _basic_leaves(levels, cell_ids)
 
 
 def _positions_pair(pair, n):
@@ -127,67 +198,40 @@ def _positions_pair(pair, n):
     return first, second
 
 
-# ---------------------------------------------------------------------------
-# Water fraction
-# ---------------------------------------------------------------------------
+def _centres(levels, cell_ids, ellipsoid):
+    lon = np.empty(levels.size)
+    lat = np.empty(levels.size)
+    for level in np.unique(levels):
+        m = levels == level
+        x, y = nested.healpix_to_lonlat(
+            cell_ids[m].astype(np.uint64), int(level), ellipsoid=ellipsoid
+        )
+        lon[m], lat[m] = np.asarray(x), np.asarray(y)
+    return lon, lat
 
 
-def water_fraction_from_polygons(
-    levels: np.ndarray | None = None,
-    cell_ids: np.ndarray | None = None,
-    polygons=None,
-    *,
-    zuniq: np.ndarray | None = None,
-    refine: int = 4,
-    ellipsoid: str = "WGS84",
-) -> np.ndarray:
-    """Share of each leaf that lies inside water polygons.
+def _continuous(lon, reference):
+    """``lon`` shifted by multiples of 360 to lie within 180 of ``reference``."""
+    return reference + _wrap_lon(lon - reference)
 
-    The share is estimated by sampling.  Each leaf is cut into ``4**refine``
-    sub-cells of level ``level + refine``; HEALPix cells of one level have
-    equal area on the ellipsoid, so the fraction of sub-cell centres that fall
-    inside the polygons is an unbiased estimate of the share of the *area* of
-    the leaf (on ``ellipsoid``, not in the plane of longitude and latitude).
-    The error is the share of the sub-cells that a polygon boundary cuts:
-    about ``2**-refine`` of a leaf for each stretch of boundary that crosses it
-    (the default 4 gives steps of 1/256 and an error of a few percent on a
-    leaf cut across; ``refine=6`` gives under one percent).  A leaf wholly
-    inside or wholly outside, with a boundary further than a sub-cell away, is
-    exact.  A river much narrower than a sub-cell can be missed: its share
-    counts as 0 (the leaf may still be joined to its neighbours by
-    :func:`water_contacts_from_polygons`).
 
-    Parameters
-    ----------
-    levels, cell_ids
-        NESTED refinement level and cell id of each leaf.
-    polygons
-        A ``shapely`` geometry or an iterable of them, in longitude and
-        latitude degrees; overlapping polygons are merged (no double count).
-    zuniq
-        The leaves as ZUNIQ codes, instead of ``levels`` and ``cell_ids``.
-    refine
-        Sub-cell depth, ``level + refine <= 29``; the cost is ``4**refine``
-        point tests per leaf.
-    ellipsoid
-        Ellipsoid of the HEALPix grid.
-
-    Returns
-    -------
-    numpy.ndarray
-        ``float64`` array in ``[0, 1]`` in the order of the input.  The
-        ``wet_fraction`` of the water functions must lie in ``(0, 1]``: pass
-        the leaves with ``0`` as ``blocked`` and ``fraction[fraction > 0]`` for
-        the others.
-    """
+def _leaf_polygons(levels, cell_ids, ellipsoid, points):
+    """Leaf outlines as shapely polygons, longitudes continuous along each ring."""
     shapely = _shapely()
-    levels, cell_ids = _resolve_leaves(levels, cell_ids, zuniq)
-    ellipsoid = _ellipsoid_name(ellipsoid)
-    if isinstance(refine, bool) or not isinstance(refine, (int, np.integer)) or refine < 0:
-        raise ValueError("'refine' must be a non-negative integer.")
-    if levels.max() + refine > 29:
-        raise ValueError(f"level + refine must not exceed 29; got {int(levels.max()) + refine}.")
-    water = _water_geometry(polygons)
+    ring = np.empty((levels.size, 4 * points + 1, 2))
+    for level in np.unique(levels):
+        m = np.flatnonzero(levels == level)
+        lon, lat = nested.vertices(
+            cell_ids[m].astype(np.uint64), int(level), ellipsoid=ellipsoid, step=points
+        )
+        lon = _continuous(np.asarray(lon), np.asarray(lon)[:, :1])
+        ring[m, :-1, 0], ring[m, :-1, 1] = lon, np.asarray(lat)
+    ring[:, -1] = ring[:, 0]
+    return shapely.polygons(ring)
+
+
+def _sampled_fraction(water, levels, cell_ids, refine, ellipsoid):
+    shapely = _shapely()
     out = np.empty(levels.size)
     sub = 4**refine
     step = max(1, _MAX_SAMPLES // sub)
@@ -205,12 +249,106 @@ def water_fraction_from_polygons(
     return out
 
 
+def _meets_water(water, levels, cell_ids, sampled, ellipsoid):
+    """Leaves whose outline overlaps the water with a positive area.
+
+    A leaf with a sampled share above 0 does; the others are tested with the
+    outline (``edge`` pieces of the HEALPix boundary, straight in longitude and
+    latitude), so that a river narrower than a sub-cell is found.
+    """
+    shapely = _shapely()
+    meets = sampled > 0
+    todo = np.flatnonzero(~meets)
+    if todo.size:
+        outline = _leaf_polygons(levels[todo], cell_ids[todo], ellipsoid, 4)
+        outline = shapely.make_valid(outline)
+        touch = shapely.intersects(water, outline)
+        if touch.any():
+            overlap = shapely.area(shapely.intersection(outline[touch], water))
+            big = overlap > _AREA_TOLERANCE * shapely.area(outline[touch])
+            meets[todo[np.flatnonzero(touch)[big]]] = True
+    return meets
+
+
+# ---------------------------------------------------------------------------
+# Water fraction
+# ---------------------------------------------------------------------------
+
+
+def water_fraction_from_polygons(
+    levels: np.ndarray | None = None,
+    cell_ids: np.ndarray | None = None,
+    *,
+    polygons=None,
+    zuniq: np.ndarray | None = None,
+    refine: int = 4,
+    ellipsoid: str = "WGS84",
+) -> np.ndarray:
+    """Share of each leaf that lies inside water polygons.
+
+    Each leaf is cut into ``4**refine`` sub-cells of level ``level + refine``.
+    HEALPix cells of one level have equal area on the ellipsoid, so the share
+    of sub-cell centres inside the polygons is the share of the *area* of the
+    leaf on ``ellipsoid`` (not in the plane of longitude and latitude), by a
+    deterministic midpoint rule.  Its error is the share of the sub-cells that
+    a polygon boundary cuts: about ``2**-refine`` of a leaf for each stretch of
+    boundary that crosses it (steps of 1/256 at the default 4; ``refine=6``
+    gives under one percent).
+
+    A leaf that the water *meets* never gets 0.  A leaf whose outline overlaps
+    the polygons with a positive area, but whose sample centres all miss them
+    (a river narrower than a sub-cell), gets half a sub-cell,
+    ``0.5 / 4**refine``.  That is a floor, not an estimate: the true share of
+    such a leaf is smaller than a sub-cell.  Every leaf that a river crosses is
+    therefore wet, and ``wet_fraction`` can be passed to the water functions as
+    it is: the result is in ``[0, 1]`` and ``0`` means that no water meets the
+    leaf (use ``wet > 0`` to select the wet leaves, and pass the others as
+    ``blocked``).  The overlap test uses the outline of the leaf drawn with 4
+    segments per side, straight in longitude and latitude.
+
+    Parameters
+    ----------
+    levels, cell_ids
+        NESTED refinement level and cell id of each leaf; duplicates and
+        overlaps are refused, 2:1 balance is not required.
+    polygons
+        Required keyword: a ``shapely`` geometry or an iterable of them, in
+        longitude and latitude degrees within ``[-180, 180]``; overlapping
+        polygons are merged (no double count).  Polygon edges are straight in
+        longitude and latitude: densify long edges.
+    zuniq
+        The leaves as ZUNIQ codes, instead of ``levels`` and ``cell_ids``.
+    refine
+        Sub-cell depth, ``level + refine <= 29``; the cost is ``4**refine``
+        point tests per leaf.
+    ellipsoid
+        Ellipsoid of the HEALPix grid (any spelling of its name).
+
+    Returns
+    -------
+    numpy.ndarray
+        ``float64`` array in ``[0, 1]`` in the order of the input.
+    """
+    water = _water_geometry(polygons)
+    levels, cell_ids = _resolve_leaves(levels, cell_ids, zuniq, balanced=False)
+    ellipsoid = _ellipsoid_name(ellipsoid)
+    if isinstance(refine, bool) or not isinstance(refine, (int, np.integer)) or refine < 0:
+        raise ValueError("'refine' must be a non-negative integer.")
+    if levels.max() + refine > 29:
+        raise ValueError(f"level + refine must not exceed 29; got {int(levels.max()) + refine}.")
+    sampled = _sampled_fraction(water, levels, cell_ids, refine, ellipsoid)
+    meets = _meets_water(water, levels, cell_ids, sampled, ellipsoid)
+    return np.where(meets, np.maximum(sampled, 0.5 / 4.0**refine), 0.0)
+
+
 def water_fraction_from_mask(
-    levels: np.ndarray,
-    cell_ids: np.ndarray,
-    fine_ids: np.ndarray,
-    fine_level: int,
-    fine_is_water: np.ndarray,
+    levels: np.ndarray | None = None,
+    cell_ids: np.ndarray | None = None,
+    fine_ids: np.ndarray | None = None,
+    fine_level: int | None = None,
+    fine_is_water: np.ndarray | None = None,
+    *,
+    zuniq: np.ndarray | None = None,
 ) -> np.ndarray:
     """Share of each leaf made of water cells of a fine HEALPix mask.
 
@@ -218,24 +356,30 @@ def water_fraction_from_mask(
     ----------
     levels, cell_ids
         NESTED refinement level and cell id of each leaf; every level must be
-        at most ``fine_level``.
+        at most ``fine_level``.  Duplicates and overlaps are refused, 2:1
+        balance is not required.
     fine_ids
-        NESTED ids at ``fine_level`` of the cells of the mask.
+        NESTED ids at ``fine_level`` of the cells of the mask (in range; an id
+        listed both as water and as dry is refused).
     fine_level
         Refinement level of ``fine_ids``.
     fine_is_water
         Boolean array of the same length: ``True`` for a water cell.  A cell
         that is not listed counts as dry.
+    zuniq
+        The leaves as ZUNIQ codes, instead of ``levels`` and ``cell_ids``.
 
     Returns
     -------
     numpy.ndarray
         ``float64`` in ``[0, 1]``: the number of water cells inside the leaf
-        over ``4**(fine_level - level)``.  Equal-area cells make this the
-        share of the area, exactly.  See :func:`water_fraction_from_polygons`
-        for how to use the result as ``wet_fraction``.
+        over ``4**(fine_level - level)``.  Equal-area cells make this the share
+        of the area, exactly.  A leaf with a water cell is wet (``> 0``);
+        select the wet leaves with ``wet > 0``.
     """
-    levels, cell_ids = _resolve_leaves(levels, cell_ids, None)
+    levels, cell_ids = _resolve_leaves(levels, cell_ids, zuniq, balanced=False)
+    if fine_ids is None or fine_level is None or fine_is_water is None:
+        raise ValueError("'fine_ids', 'fine_level' and 'fine_is_water' are required.")
     fine_ids = np.asarray(fine_ids)
     wet = np.asarray(fine_is_water)
     if fine_ids.ndim != 1 or wet.shape != fine_ids.shape:
@@ -248,7 +392,12 @@ def water_fraction_from_mask(
         raise ValueError("'fine_level' must lie between 0 and 29.")
     if levels.max() > fine_level:
         raise ValueError(f"leaf levels must not exceed fine_level={int(fine_level)}.")
-    water = np.unique(fine_ids[wet].astype(np.int64))
+    if fine_ids.size and (fine_ids.min() < 0 or fine_ids.max() >= 12 * 4 ** int(fine_level)):
+        raise ValueError("'fine_ids' holds an id out of range for 'fine_level'.")
+    fine_ids = fine_ids.astype(np.int64)
+    water = np.unique(fine_ids[wet])
+    if np.intersect1d(water, fine_ids[~wet]).size:
+        raise ValueError("'fine_ids' lists a cell both as water and as dry.")
     depth = (int(fine_level) - levels).astype(np.int64)
     low = cell_ids << (2 * depth)
     high = (cell_ids + 1) << (2 * depth)
@@ -266,8 +415,8 @@ def _shared_sides(levels, cell_ids, first, second, ellipsoid, points):
 
     Returns ``(pair, coords)``: the index of the pair for each polyline and
     ``coords`` of shape ``(m, points + 1, 2)`` (lon, lat), from one corner of
-    the side to the other.  A pair has several polylines only in degenerate
-    base-cell geometries.
+    the side to the other, with longitudes continuous along the line.  A pair
+    has several polylines only in degenerate base-cell geometries.
     """
     fine_is_first = levels[first] >= levels[second]
     fine = np.where(fine_is_first, first, second)
@@ -299,12 +448,12 @@ def _shared_sides(levels, cell_ids, first, second, ellipsoid, points):
         rows, sides = np.nonzero(wanted)
         if rows.size == 0:
             continue
-        v_lon, v_lat = nested.vertices(
-            f_ids.astype(np.uint64), level, ellipsoid=ellipsoid, step=points
-        )
-        v = np.stack([_wrap_lon(v_lon), np.asarray(v_lat)], axis=-1)  # (n, 4*points, 2)
+        v_lon, v_lat = nested.vertices(own, level, ellipsoid=ellipsoid, step=points)
+        v_lon, v_lat = np.asarray(v_lon), np.asarray(v_lat)
         index = (sides[:, None] * points + np.arange(points + 1)) % (4 * points)
-        coord_list.append(v[rows[:, None], index])
+        lon, lat = v_lon[rows[:, None], index], v_lat[rows[:, None], index]
+        lon = _continuous(lon, lon[:, :1])
+        coord_list.append(np.stack([lon, lat], axis=-1))
         pair_list.append(sel[rows])
     if not pair_list:
         return np.empty(0, np.int64), np.empty((0, points + 1, 2))
@@ -314,10 +463,9 @@ def _shared_sides(levels, cell_ids, first, second, ellipsoid, points):
 def water_contacts_from_polygons(
     levels: np.ndarray | None = None,
     cell_ids: np.ndarray | None = None,
-    polygons=None,
     *,
+    polygons=None,
     zuniq: np.ndarray | None = None,
-    wet_fraction: np.ndarray | None = None,
     edge_points: int = 8,
     end_margin: float = 1e-3,
     ellipsoid: str = "WGS84",
@@ -325,46 +473,45 @@ def water_contacts_from_polygons(
     """Pairs of leaves that water joins, for ``water_contacts=``.
 
     Two leaves are joined when they share an *edge* (not only a corner, see
-    :func:`leaf_adjacency`) and the water polygons meet the shared stretch of
-    that edge.  The shared stretch is the side of the finer leaf of the pair
-    that faces the other one (the whole edge when the levels are equal),
-    drawn as a polyline through ``edge_points`` segments on the HEALPix
-    boundary, and shortened at both ends by ``end_margin`` of its length.
+    :func:`leaf_adjacency`), the water polygons meet the shared stretch of that
+    edge, and water enters both leaves (their outlines overlap the polygons with
+    a positive area).  The shared stretch is the side of the finer leaf of the
+    pair that faces the other one (the whole edge when the levels are equal),
+    drawn as a polyline of ``edge_points`` segments on the HEALPix boundary.
     Hence:
 
-    - a river narrower than a leaf joins the leaves it enters and leaves, since
-      it crosses their common edges;
+    - a river narrower than a leaf (or than a sub-cell) joins the leaves it
+      enters and leaves, since it crosses their common edges;
     - a sea that covers the edge joins the two leaves;
     - two leaves that touch on land are not joined, even if there is water in
       both: the edge must meet water;
-    - water that reaches a corner of a leaf only (two water bodies touching at
-      a vertex on land) joins nothing, because the shortening removes the
-      vertex from the edge.  A stream that runs exactly through a vertex does
-      not join the leaves either.
+    - water that only reaches the end of an edge (two water bodies that touch
+      at a vertex on land) joins nothing: an end of the polyline is shortened by
+      ``end_margin`` of the edge unless it lies strictly inside the water, so a
+      boundary of a polygon that passes through the vertex is cut off, while a
+      river that covers the vertex (or the hanging vertex in the middle of a
+      coarse side) is not.
 
     "Meets" is ``shapely`` ``intersects``: a polygon boundary lying on the edge
-    counts.  Pass ``wet_fraction`` (as from
-    :func:`water_fraction_from_polygons`) to drop the pairs in which a leaf has
-    no water at all (a polygon that touches the edge without entering one of
-    the leaves).  The straight pieces of the polyline follow the boundary to
-    about ``1/edge_points**2`` of a leaf; the test is exact for those pieces.
+    counts, but then the leaf on the dry side has no water and the pair is
+    dropped.  The polyline follows the HEALPix boundary to about
+    ``1/edge_points**2`` of a leaf; the test is exact for its pieces.
 
     Parameters
     ----------
     levels, cell_ids, zuniq
         The leaves (a valid, 2:1 balanced set; see :func:`validate_leaves`).
     polygons
-        A ``shapely`` geometry or an iterable of them in longitude and
-        latitude degrees, merged into one.
-    wet_fraction
-        Optional share of water per leaf; pairs with a leaf at ``0`` are
-        dropped.
+        Required keyword: a ``shapely`` geometry or an iterable of them in
+        longitude and latitude degrees within ``[-180, 180]``, merged into one.
+        Leaves across the antimeridian meet the water on the other side.
     edge_points
         Number of polyline segments per side (at least 1).
     end_margin
-        Fraction of the shared edge removed at each end, in ``[0, 0.5)``.
+        Fraction of the shared edge removed at an end that is not inside the
+        water; ``0 <= end_margin * edge_points < 1``.
     ellipsoid
-        Ellipsoid of the HEALPix grid.
+        Ellipsoid of the HEALPix grid (any spelling of its name).
 
     Returns
     -------
@@ -375,36 +522,74 @@ def water_contacts_from_polygons(
         found (two empty arrays), which isolates every leaf.
     """
     shapely = _shapely()
-    levels, cell_ids = _resolve_leaves(levels, cell_ids, zuniq)
+    water = _water_geometry(polygons)
+    levels, cell_ids = _resolve_leaves(levels, cell_ids, zuniq, balanced=True)
     ellipsoid = _ellipsoid_name(ellipsoid)
     if isinstance(edge_points, bool) or not isinstance(edge_points, (int, np.integer)):
         raise ValueError("'edge_points' must be a positive integer.")
     if edge_points < 1:
         raise ValueError("'edge_points' must be a positive integer.")
-    if not 0.0 <= end_margin < 0.5:
-        raise ValueError("'end_margin' must lie in [0, 0.5).")
-    water = _water_geometry(polygons)
+    if not 0.0 <= end_margin * edge_points < 1.0:
+        raise ValueError("'end_margin' must satisfy 0 <= end_margin * edge_points < 1.")
     first, second, edge = leaf_adjacency(levels, cell_ids)
     first, second = first[edge], second[edge]
-    if wet_fraction is not None:
-        wet = np.asarray(wet_fraction, dtype=np.float64)
-        if wet.shape != levels.shape or not np.all((wet >= 0) & (wet <= 1)):
-            raise ValueError(
-                "'wet_fraction' must be an array over the leaves with values in [0, 1]."
-            )
-        keep = (wet[first] > 0) & (wet[second] > 0)
-        first, second = first[keep], second[keep]
     joined = np.zeros(first.size, dtype=bool)
     if first.size:
         points = int(edge_points)
         pair, coords = _shared_sides(levels, cell_ids, first, second, ellipsoid, points)
         if end_margin > 0 and coords.shape[0]:
-            a = coords[:, 0] + (coords[:, 1] - coords[:, 0]) * (end_margin * points)
-            b = coords[:, -1] + (coords[:, -2] - coords[:, -1]) * (end_margin * points)
-            coords = np.concatenate([a[:, None], coords[:, 1:-1], b[:, None]], axis=1)
+            coords = coords.copy()
+            ends = ((0, 1), (-1, -2))
+            for end, inner in ends:
+                at = coords[:, end]
+                keep = shapely.contains_xy(water, at[:, 0], at[:, 1])
+                cut = at + (coords[:, inner] - at) * (end_margin * points)
+                coords[:, end] = np.where(keep[:, None], at, cut)
         lines = shapely.linestrings(coords)
         np.logical_or.at(joined, pair, shapely.intersects(water, lines))
-    return first[joined].astype(np.int64), second[joined].astype(np.int64)
+    first, second = first[joined], second[joined]
+    if first.size:
+        used = np.unique(np.concatenate([first, second]))
+        sampled = _sampled_fraction(water, levels[used], cell_ids[used], 2, ellipsoid)
+        wet = np.zeros(levels.size, dtype=bool)
+        wet[used] = _meets_water(water, levels[used], cell_ids[used], sampled, ellipsoid)
+        both = wet[first] & wet[second]
+        first, second = first[both], second[both]
+    return first.astype(np.int64), second.astype(np.int64)
+
+
+def renumber_water_contacts(
+    water_contacts: tuple[np.ndarray, np.ndarray], keep: np.ndarray
+) -> tuple[tuple[np.ndarray, np.ndarray], np.ndarray]:
+    """Renumber contacts after keeping a subset of the leaves.
+
+    Parameters
+    ----------
+    water_contacts
+        ``(first, second)`` positions in the full leaf set.
+    keep
+        Boolean mask over the full leaf set: the leaves kept, in their order
+        (``levels[keep]``, ``cell_ids[keep]``).
+
+    Returns
+    -------
+    water_contacts, new_position
+        The pairs whose two leaves are both kept, numbered in the subset
+        (``first < second``, sorted), and an ``int64`` array over the full set
+        with the position of each leaf in the subset (``-1`` if dropped), to
+        renumber other positions such as the leaves of gauges.
+    """
+    keep = np.asarray(keep)
+    if keep.ndim != 1 or keep.dtype != bool:
+        raise ValueError("'keep' must be a one-dimensional boolean mask over the leaves.")
+    first, second = _positions_pair(water_contacts, keep.size)
+    new_position = np.full(keep.size, -1, dtype=np.int64)
+    new_position[keep] = np.arange(int(keep.sum()))
+    a, b = new_position[first], new_position[second]
+    both = (a >= 0) & (b >= 0)
+    low, high = np.minimum(a[both], b[both]), np.maximum(a[both], b[both])
+    order = np.lexsort((high, low))
+    return (low[order], high[order]), new_position
 
 
 # ---------------------------------------------------------------------------
@@ -413,34 +598,38 @@ def water_contacts_from_polygons(
 
 
 def water_component(
-    levels: np.ndarray,
-    cell_ids: np.ndarray,
-    wet_fraction: np.ndarray,
-    water_contacts: tuple[np.ndarray, np.ndarray],
+    levels: np.ndarray | None = None,
+    cell_ids: np.ndarray | None = None,
     *,
+    wet_fraction: np.ndarray | None = None,
+    water_contacts: tuple[np.ndarray, np.ndarray],
     containing: tuple[float, float] | None = None,
+    zuniq: np.ndarray | None = None,
     ellipsoid: str = "WGS84",
 ) -> np.ndarray:
     """Keep the connected water network that holds a point, or the largest.
 
-    The nodes are the leaves with ``wet_fraction > 0``; the links are the
-    pairs of ``water_contacts`` between two such leaves.  Isolated lakes,
-    ponds and the water of other basins fall outside the selected component.
+    The nodes are the leaves with ``wet_fraction > 0`` and the leaves that
+    appear in ``water_contacts`` (a contact says that water joins the two
+    leaves); the links are the contacts.  Isolated lakes, ponds and the water of
+    other basins fall outside the selected component.
 
     Parameters
     ----------
-    levels, cell_ids
-        NESTED leaves.
+    levels, cell_ids, zuniq
+        The leaves (duplicates and overlaps refused; 2:1 balance not required).
     wet_fraction
-        Share of water per leaf in ``[0, 1]`` (``0``: dry).
+        Share of water per leaf in ``[0, 1]`` (``0``: dry), for instance from
+        :func:`water_fraction_from_polygons`; ``None``: only the leaves of the
+        contacts are water.
     water_contacts
         ``(first, second)`` positions, as from
         :func:`water_contacts_from_polygons`.
     containing
         ``(lon, lat)`` in degrees: keep the component of the leaf that holds
         this point.  ``None`` (default) keeps the component of the largest
-        wet area (``wet_fraction`` times the area of the leaf; the first one
-        on a tie).
+        wet area (``wet_fraction`` times the area of the leaf, or the area of
+        the leaf where ``wet_fraction`` is ``None``; the first one on a tie).
     ellipsoid
         Ellipsoid of the HEALPix grid (point location, area).
 
@@ -448,41 +637,40 @@ def water_component(
     -------
     numpy.ndarray
         Boolean array over the leaves: ``True`` inside the component.  Use
-        ``~mask`` (and the dry leaves) as ``blocked``.
+        ``~mask`` as ``blocked`` (or keep ``mask`` and :func:`renumber_water_contacts`).
 
     Raises
     ------
     ValueError
-        When the point lies in no leaf or in a dry leaf.
+        When the point lies in no leaf or in a leaf that is not water.
     ImportError
         Without SciPy (``pip install scipy``).
     """
-    try:
-        from scipy.sparse import coo_matrix
-        from scipy.sparse.csgraph import connected_components
-    except ImportError as exc:  # pragma: no cover - depends on the environment
-        raise ImportError("water_component needs SciPy (pip install scipy).") from exc
-    levels, cell_ids = _resolve_leaves(levels, cell_ids, None)
+    csgraph = _scipy_graph()
+    from scipy.sparse import coo_matrix
+
+    levels, cell_ids = _resolve_leaves(levels, cell_ids, zuniq, balanced=False)
     ellipsoid = _ellipsoid_name(ellipsoid)
     n = levels.size
-    wet = np.asarray(wet_fraction, dtype=np.float64)
-    if wet.shape != (n,) or not np.all((wet >= 0) & (wet <= 1)):
-        raise ValueError("'wet_fraction' must be an array over the leaves with values in [0, 1].")
+    if wet_fraction is None:
+        wet = np.zeros(n)
+    else:
+        wet = np.asarray(wet_fraction, dtype=np.float64)
+        if wet.shape != (n,) or not np.all((wet >= 0) & (wet <= 1)):
+            raise ValueError(
+                "'wet_fraction' must be an array over the leaves with values in [0, 1]."
+            )
     first, second = _positions_pair(water_contacts, n)
     is_wet = wet > 0
-    keep = is_wet[first] & is_wet[second]
-    graph = coo_matrix(
-        (np.ones(int(keep.sum())), (first[keep], second[keep])), shape=(n, n)
-    ).tocsr()
-    count, label = connected_components(graph, directed=False)
+    is_wet[first] = True
+    is_wet[second] = True
+    graph = coo_matrix((np.ones(first.size), (first, second)), shape=(n, n)).tocsr()
+    count, label = csgraph.connected_components(graph, directed=False)
     if containing is None:
-        if not is_wet.any():
-            raise ValueError("no leaf holds water.")
-        area = np.bincount(
-            label[is_wet],
-            weights=(wet * leaf_area(levels, ellipsoid=ellipsoid))[is_wet],
-            minlength=count,
-        )
+        weight = leaf_area(levels, ellipsoid=ellipsoid)
+        if wet_fraction is not None:
+            weight = weight * wet
+        area = np.bincount(label[is_wet], weights=weight[is_wet], minlength=count)
         chosen = int(np.argmax(area))
     else:
         lon, lat = containing
@@ -494,7 +682,9 @@ def water_component(
         if at < 0:
             raise ValueError(f"the point {containing} lies in no leaf.")
         if not is_wet[at]:
-            raise ValueError(f"the leaf that holds the point {containing} (position {at}) is dry.")
+            raise ValueError(
+                f"the leaf that holds the point {containing} (position {at}) is not water."
+            )
         chosen = int(label[at])
     return is_wet & (label == chosen)
 
@@ -504,57 +694,98 @@ def water_component(
 # ---------------------------------------------------------------------------
 
 
+def _harmonic(n, first, second, weight, fixed, values):
+    """Solve the graph Laplacian with fixed values; ``nan`` where no fixed value reaches."""
+    from scipy.sparse import coo_matrix, diags
+    from scipy.sparse.linalg import spsolve
+
+    csgraph = _scipy_graph()
+    w = coo_matrix((weight, (first, second)), shape=(n, n))
+    w = (w + w.T).tocsr()
+    laplacian = (diags(np.asarray(w.sum(axis=1)).ravel()) - w).tocsr()
+    _, label = csgraph.connected_components(w, directed=False)
+    out = np.full(n, np.nan)
+    if fixed.size == 0:
+        return out
+    out[fixed] = values
+    reached = np.zeros(label.max() + 1, dtype=bool)
+    reached[label[fixed]] = True
+    is_fixed = np.zeros(n, dtype=bool)
+    is_fixed[fixed] = True
+    free = np.flatnonzero(~is_fixed & reached[label])
+    if free.size:
+        rows = laplacian[free]
+        rhs = -(rows[:, fixed] @ values)
+        out[free] = spsolve(rows[:, free].tocsc(), rhs)
+    return out
+
+
 def interpolate_along_water(
-    distances: MultiorderDistances,
+    levels: np.ndarray | None = None,
+    cell_ids: np.ndarray | None = None,
+    *,
+    water_contacts: tuple[np.ndarray, np.ndarray],
     known_leaves: np.ndarray,
     known_values: np.ndarray,
-    *,
-    rtol: float = 1e-6,
+    blocked: np.ndarray | None = None,
+    zuniq: np.ndarray | None = None,
+    ellipsoid: str = "WGS84",
 ) -> np.ndarray:
-    """Spread values known at a few leaves along the water network.
+    """Spread values known at a few leaves over the water network.
 
-    For a leaf ``x`` and two known leaves ``i`` and ``j`` that bracket it, i.e.
-    ``d(x, i) + d(x, j) <= (1 + rtol) * d(i, j)`` (``x`` lies on a shortest
-    path between them, with ``d`` the distance through water), the value is
-    linear in that distance::
+    The field is harmonic on the water graph: the leaves are the nodes, the
+    contacts are the links with conductance ``1 / length`` (``length``: geodesic
+    distance in metres between the centres of the two leaves, on
+    ``ellipsoid``), the known leaves have fixed values, and at every other leaf
+    the weighted mean of its neighbours holds.  On a chain of leaves (a narrow
+    river) this is the linear interpolation in the length along the river
+    between two known leaves, and the value of the last known leaf beyond it.
+    On water wider than a leaf, at a junction or around an island, it is the
+    smooth field with no jump between neighbours that a rule based on the two
+    nearest gauges cannot give.  It needs only the leaves and their contacts: no
+    all-pairs distances.  The cost is one sparse solve (SciPy ``spsolve``).
 
-        (v_i * d(x, j) + v_j * d(x, i)) / (d(x, i) + d(x, j))
+    A leaf that no known leaf reaches through contacts is ``nan``.
 
-    Among the bracketing pairs the one with the smallest ``d(x, i) + d(x, j)``
-    (the nearest known leaves on both sides) is used.  A leaf that no pair
-    brackets (beyond the last known leaf of a river, or on a side branch) takes
-    the value of its nearest known leaf.  A leaf with no known leaf within
-    ``distances.max_distance_m`` is ``nan``.
-
-    Complex values (tidal constants) are interpolated as amplitude, linearly,
-    and phase, linearly along the shorter arc between the two phases (the
-    phase change between neighbouring known leaves is taken to be less than
-    half a turn: add known leaves otherwise).
+    Complex values (tidal constants) are interpolated as two real fields:
+    the amplitude, and the phase, unwrapped along the graph first: each known
+    leaf takes the phase of the nearest known leaf it is linked to (through the
+    water, nearest by length) plus the difference in the shorter arc, so a
+    phase step between two neighbouring gauges is less than half a turn.  A
+    constituent whose phase changes faster than that between gauges (M4, M6,
+    or a river much longer than the wavelength) needs more known leaves.
+    A known value of amplitude ``0`` has no phase and does not fix the phase.
 
     Parameters
     ----------
-    distances
-        From :func:`multiorder_water_distances`, with ``max_distance_m`` at
-        least the distance between each known leaf and the next ones along the
-        network (and to the leaves to fill).  The distances are those of the
-        object: through water, ``blocked`` leaves excluded.
+    levels, cell_ids, zuniq
+        The leaves (duplicates and overlaps refused; 2:1 balance not required).
+    water_contacts
+        ``(first, second)`` positions of the leaves joined by water, as from
+        :func:`water_contacts_from_polygons`.  Contacts that involve a
+        ``blocked`` leaf are ignored.
     known_leaves
         Positions of the leaves with a known value (unique, not blocked).
     known_values
         Real or complex values, same length.
-    rtol
-        Relative tolerance of the bracketing test (sums of path lengths made in
-        different orders).
+    blocked
+        Optional boolean array over the leaves: ``True`` for a leaf that is not
+        water; its value is ``nan``.
+    ellipsoid
+        Ellipsoid of the HEALPix grid and of the lengths.
 
     Returns
     -------
     numpy.ndarray
-        Array over all leaves (``float64``, or ``complex128`` for complex
-        values), equal to the known value at a known leaf.  The cost is
-        ``O(K**2 * n)`` for ``K`` known leaves and ``n`` leaves, with a
-        ``K * n`` table of distances.
+        Array over the leaves (``float64``, or ``complex128`` for complex
+        values), equal to the known value at a known leaf.
     """
-    n = distances.n_leaves
+    csgraph = _scipy_graph()
+    from scipy.sparse import coo_matrix
+
+    levels, cell_ids = _resolve_leaves(levels, cell_ids, zuniq, balanced=False)
+    ellipsoid = _ellipsoid_name(ellipsoid)
+    n = levels.size
     known = np.asarray(known_leaves)
     values = np.asarray(known_values)
     if known.ndim != 1 or known.size == 0 or not np.issubdtype(known.dtype, np.integer):
@@ -565,49 +796,68 @@ def interpolate_along_water(
         raise ValueError(f"'known_leaves' must lie in [0, {n}).")
     if np.unique(known).size != known.size:
         raise ValueError("'known_leaves' must be unique.")
-    blocked = np.asarray(distances.blocked)[known]
-    if blocked.any():
-        raise ValueError(f"known leaf {int(known[blocked][0])} is blocked.")
-    complex_values = np.iscomplexobj(values)
-    values = values.astype(np.complex128 if complex_values else np.float64)
-    count = known.size
-    table = np.full((count, n), np.inf)
-    for k, leaf in enumerate(known.tolist()):
-        source, distance = distances.distances_from(leaf)
-        table[k, source] = distance
-    nearest = table.argmin(axis=0)
-    reach = np.isfinite(table[nearest, np.arange(n)])
-    # Weight of the first known leaf of the best bracketing pair.
-    best = np.full(n, np.inf)
-    weight = np.full(n, np.nan)
-    pick_i = np.zeros(n, dtype=np.int64)
-    pick_j = np.zeros(n, dtype=np.int64)
-    for i in range(count):
-        for j in range(i + 1, count):
-            span = table[i, known[j]]
-            if not np.isfinite(span):
+    known = known.astype(np.int64)
+    off = np.zeros(n, dtype=bool)
+    if blocked is not None:
+        off = np.asarray(blocked)
+        if off.shape != (n,) or off.dtype != bool:
+            raise ValueError("'blocked' must be a boolean array over the leaves.")
+        if off[known].any():
+            raise ValueError(f"known leaf {int(known[off[known]][0])} is blocked.")
+    first, second = _positions_pair(water_contacts, n)
+    low, high = np.minimum(first, second), np.maximum(first, second)
+    pairs = np.unique(low[low != high] * n + high[low != high])
+    first, second = pairs // n, pairs % n
+    ok = ~(off[first] | off[second])
+    first, second = first[ok], second[ok]
+    from pyproj import Geod
+
+    lon, lat = _centres(levels, cell_ids, ellipsoid)
+    length = Geod(ellps=ellipsoid).inv(lon[first], lat[first], lon[second], lat[second])[2]
+    length = np.maximum(length, np.finfo(float).tiny)
+    weight = 1.0 / length
+
+    if not np.iscomplexobj(values):
+        return _harmonic(n, first, second, weight, known, values.astype(np.float64))
+
+    values = values.astype(np.complex128)
+    amplitude = _harmonic(n, first, second, weight, known, np.abs(values))
+    # unwrap the phases along the graph, from gauge to neighbouring gauge
+    phased = np.flatnonzero(np.abs(values) > 0)
+    angle = np.angle(values)
+    unwrapped = np.zeros(known.size)
+    if phased.size:
+        graph = coo_matrix((length, (first, second)), shape=(n, n)).tocsr()
+        _, _, nearest = csgraph.dijkstra(
+            graph, directed=False, indices=known[phased], min_only=True, return_predecessors=True
+        )
+        slot = np.full(n, -1, dtype=np.int64)
+        slot[known[phased]] = np.arange(phased.size)
+        owner = np.where(nearest >= 0, slot[np.maximum(nearest, 0)], -1)
+        a, b = owner[first], owner[second]
+        cross = (a >= 0) & (b >= 0) & (a != b)
+        neighbours: list[set[int]] = [set() for _ in range(phased.size)]
+        for x, y in zip(a[cross].tolist(), b[cross].tolist()):
+            neighbours[x].add(y)
+            neighbours[y].add(x)
+        seen = np.zeros(phased.size, dtype=bool)
+        theta = angle[phased]
+        done = np.empty(phased.size)
+        for root in range(phased.size):
+            if seen[root]:
                 continue
-            di, dj = table[i], table[j]
-            total = di + dj
-            ok = np.isfinite(total) & (total <= (1.0 + rtol) * span) & (total < best)
-            if not ok.any():
-                continue
-            best[ok] = total[ok]
-            weight[ok] = np.where(total[ok] > 0, dj[ok] / total[ok], 0.5)
-            pick_i[ok], pick_j[ok] = i, j
-    bracketed = np.isfinite(best)
-    vi, vj = values[pick_i], values[pick_j]
-    if complex_values:
-        amplitude = weight * np.abs(vi) + (1 - weight) * np.abs(vj)
-        turn = np.angle(vj / np.where(vi == 0, 1, vi))
-        turn = np.where((vi == 0) | (vj == 0), 0.0, turn)
-        phase = np.angle(vi) + (1 - weight) * turn
-        between = amplitude * np.exp(1j * phase)
-        out = np.full(n, np.nan + 0j)
-    else:
-        between = weight * vi + (1 - weight) * vj
-        out = np.full(n, np.nan)
-    out = np.where(reach, values[nearest], out)
-    out = np.where(bracketed, between, out)
-    out[known] = values  # exact at the known leaves
+            seen[root], done[root] = True, theta[root]
+            queue = [root]
+            while queue:
+                a_ = queue.pop(0)
+                for b_ in sorted(neighbours[a_]):
+                    if not seen[b_]:
+                        step = (theta[b_] - theta[a_] + np.pi) % (2 * np.pi) - np.pi
+                        seen[b_], done[b_] = True, done[a_] + step
+                        queue.append(b_)
+        unwrapped[phased] = done
+    phase = _harmonic(n, first, second, weight, known[phased], unwrapped[phased])
+    phase = np.where(np.isfinite(amplitude) & ~np.isfinite(phase), 0.0, phase)
+    out = amplitude * np.exp(1j * phase)
+    out[known] = values
     return out

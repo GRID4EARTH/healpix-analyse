@@ -270,39 +270,62 @@ area = leaf_area(levels)                    # m2 per leaf
 ## Water on leaves
 
 `wet_fraction` and `water_contacts` come from water polygons (`shapely`, in
-longitude and latitude degrees; install the `water` extra) or from a fine
-HEALPix water mask. Everything is on `ellipsoid` (default `"WGS84"`), in metres.
+longitude and latitude degrees within `[-180, 180]`; install the `water` extra)
+or from a fine HEALPix water mask. Everything is on `ellipsoid` (default
+`"WGS84"`), in metres. The functions are in `healpix_analyse.water` and take
+`polygons=` as a keyword.
 
 ```python
 from healpix_analyse import (
-    interpolate_along_water, multiorder_water_distances, water_component,
-    water_contacts_from_polygons, water_fraction_from_mask,
+    interpolate_along_water, multiorder_water_distances, renumber_water_contacts,
+    water_component, water_contacts_from_polygons, water_fraction_from_mask,
     water_fraction_from_polygons,
 )
 
-wet = water_fraction_from_polygons(levels, cell_ids, polygons, refine=4)
+wet = water_fraction_from_polygons(levels, cell_ids, polygons=polygons, refine=4)
 # or: water_fraction_from_mask(levels, cell_ids, fine_ids, fine_level, fine_is_water)
-contacts = water_contacts_from_polygons(levels, cell_ids, polygons, wet_fraction=wet)
-mask = water_component(levels, cell_ids, wet, contacts, containing=(lon, lat))
-keep = np.flatnonzero(mask)            # the water network that holds the point
+contacts = water_contacts_from_polygons(levels, cell_ids, polygons=polygons)
+network = water_component(
+    levels, cell_ids, wet_fraction=wet, water_contacts=contacts, containing=(lon, lat)
+)  # the water body that holds the point; lakes and other basins drop out
+contacts, new = renumber_water_contacts(contacts, network)   # numbering of levels[network]
 d = multiorder_water_distances(
-    levels[keep], cell_ids[keep], max_distance_m=2e5,
-    wet_fraction=wet[keep], water_contacts=remapped_contacts,
+    levels[network], cell_ids[network], max_distance_m=2e5,
+    wet_fraction=wet[network], water_contacts=contacts,
 )
-values = interpolate_along_water(d, gauge_leaves, gauge_values)
+values = interpolate_along_water(
+    levels[network], cell_ids[network], water_contacts=contacts,
+    known_leaves=new[gauge_leaves], known_values=gauge_values,
+)
 ```
 
-- The fraction is sampled with `4**refine` equal-area sub-cells per leaf, so it
-  is a share of area on the ellipsoid; the error is about `2**-refine` for each
-  boundary crossing a leaf. A river much narrower than a sub-cell has fraction
-  0, but still joins leaves through `water_contacts_from_polygons`.
-- Two leaves are joined when they share an edge (not a corner) and the polygons
-  meet the shared stretch of it, shortened by `end_margin` at both ends. Two
-  leaves touching on land are not joined, and two water bodies that touch at a
-  land vertex stay apart. The result is the `water_contacts` of the distance
-  functions (positions, `first < second`); the positions refer to the leaves
-  given, so renumber them when you keep a subset.
-- `interpolate_along_water` is linear in water distance between the two known
-  leaves that bracket a leaf (nearest on both sides), constant beyond the last
-  one, `nan` out of reach of every known leaf; complex values are interpolated
-  as amplitude and phase along the shorter arc.
+- `wet` is in `[0, 1]` and is `0` only where no water meets the leaf, so
+  `wet[network]` is in `(0, 1]` as the distance functions need. The share is
+  sampled with `4**refine` equal-area sub-cells per leaf (a deterministic
+  midpoint rule: the share of the *area* on the ellipsoid, with an error of
+  about `2**-refine` for each boundary crossing a leaf). A leaf that the water
+  meets but whose samples all miss it (a river much narrower than a sub-cell)
+  gets a floor of half a sub-cell, `0.5 / 4**refine`: it stays wet, and the
+  mass can flow through it. The floor is not an estimate of the true share.
+- Two leaves are joined when they share an edge (not a corner), the polygons meet
+  the shared stretch of it, and water enters both leaves. Two leaves touching on
+  land are not joined, and two water bodies that touch at a land vertex stay
+  apart: an end of the edge is shortened by `end_margin` unless it lies strictly
+  inside the water, so a river that covers a vertex is not cut. The result is the
+  `water_contacts` of the distance functions (positions, `first < second`); the
+  positions refer to the leaves given, so renumber them with
+  `renumber_water_contacts` when you keep a subset, and the gauges with `new`.
+- Polygon edges are straight in longitude and latitude: densify long edges
+  (`shapely.segmentize`) so that they follow the parallel or geodesic that they
+  stand for. Leaves across the antimeridian meet the water on the other side;
+  give a polygon that crosses it as two polygons. Leaves that contain a pole are
+  not handled reliably.
+- `interpolate_along_water` solves the graph Laplacian on the contacts with
+  conductance `1 / length` (centre-to-centre geodesic in metres) and the gauges
+  fixed: linear in length on a chain of leaves, the gauge value beyond the last
+  gauge, smooth (a maximum principle, no jump between neighbours) on water wider
+  than a leaf, at junctions and around islands; `nan` where no gauge is
+  connected. It needs only the leaves and the contacts, not the distances. Complex
+  values are interpolated as amplitude and phase, the phase unwrapped from gauge
+  to neighbouring gauge by the shorter arc: a phase that changes by half a turn
+  or more between neighbouring gauges (M4, M6, long rivers) needs more gauges.

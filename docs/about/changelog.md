@@ -33,16 +33,22 @@
   `multiorder_water_distances` is `"auto"`. SciPy was 4 to 5 times faster.
 - Water on leaves ("leaf-set building", module `healpix_analyse.water`, own
   tests in `tests/test_water.py`): `water_fraction_from_polygons` (share of
-  each leaf inside water polygons, sampled with equal-area sub-cells on the
-  ellipsoid) and `water_fraction_from_mask` (from a fine HEALPix water mask)
-  give `wet_fraction`; `water_contacts_from_polygons` gives `water_contacts`
-  (edge-adjacent leaves whose shared edge meets water, so a river narrower
-  than a leaf joins the leaves it crosses and a vertex touched on land joins
-  nothing); `water_component` keeps the connected water network that holds a
-  point (or the largest); `interpolate_along_water` spreads values known at a
-  few leaves linearly in water distance (complex values as amplitude and
-  phase). New optional extra `water` (`shapely`, `scipy`) for the polygon
-  functions; they raise an ImportError that says so.
+  each leaf inside water polygons, midpoint rule on equal-area sub-cells on the
+  ellipsoid; a leaf that the water meets is never 0, a river narrower than a
+  sub-cell gets a floor of half a sub-cell) and `water_fraction_from_mask` (from
+  a fine HEALPix water mask) give `wet_fraction`; `water_contacts_from_polygons`
+  gives `water_contacts` (edge-adjacent leaves whose shared edge meets water
+  that enters both leaves, so a river narrower than a leaf joins the leaves it
+  crosses and a vertex touched on land joins nothing; antimeridian-safe);
+  `renumber_water_contacts` renumbers contacts after keeping a subset of the
+  leaves; `water_component` keeps the connected water network that holds a point
+  (or the largest); `interpolate_along_water` spreads values known at a few
+  leaves over the water graph as the harmonic field (conductance 1/length), which
+  is linear in length on a chain, constant beyond the last gauge and smooth on
+  wide water, junctions and islands (complex values as amplitude and unwrapped
+  phase). Polygons are longitude/latitude shapely geometries within
+  [-180, 180]. New optional extra `water` (`shapely`, `scipy`); the polygon
+  functions raise an ImportError that says so.
 
 ### Changed
 - The duplicate, overlap and 2:1 error messages of the multi-order functions
