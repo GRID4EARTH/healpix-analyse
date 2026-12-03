@@ -109,8 +109,38 @@ It reports the time of a training step (forward and backward) and, on CUDA,
 its peak memory. Level 5 (12 288 cells), batch 16,
 `in_channels = out_channels = C`, float32.
 
-```{include} graph_benchmark.md
-```
+On an NVIDIA L4 (Triton kernels; median of 50 steps, in milliseconds). The
+GPU was shared with another job during the measurement: absolute times varied
+by up to a factor of 2 between runs, while the ratios between the variants
+held.
+
+| C | GCN | GCN gather | GCN edges | GAT | GAT oriented | GAT gather | GAT edges |
+|---|---|---|---|---|---|---|---|
+| 8 | 2.8 | 20 | 21 | 3.6 | 4.1 | 35 | 40 |
+| 16 | 3.5 | 41 | 42 | 4.5 | 7.4 | 55 | 49 |
+| 32 | 7.7 | 79 | 79 | 13 | 13 | 98 | 68 |
+| 64 | 16 | 161 | 164 | 24 | 24 | 191 | 109 |
+| 128 | 35 | 326 | 325 | 24 | 52 | 371 | 194 |
+
+Peak memory of the step on the L4 (MiB):
+
+| C | GCN | GCN gather | GCN edges | GAT | GAT oriented | GAT gather | GAT edges |
+|---|---|---|---|---|---|---|---|
+| 8 | 36 | 125 | 120 | 57 | 89 | 270 | 402 |
+| 16 | 72 | 245 | 240 | 105 | 124 | 456 | 636 |
+| 32 | 144 | 485 | 480 | 201 | 206 | 828 | 1104 |
+| 64 | 288 | 965 | 960 | 393 | 397 | 1572 | 2040 |
+| 128 | 576 | 1925 | 1920 | 777 | 782 | 3057 | 3912 |
+
+On CPU (Intel i7-13800H, 10 threads; median of 3 steps, in milliseconds):
+
+| C | GCN | GCN gather | GCN edges | GAT | GAT gather | GAT edges |
+|---|---|---|---|---|---|---|
+| 8 | 17 | 45 | 52 | 119 | 112 | 337 |
+| 16 | 31 | 88 | 113 | 146 | 172 | 494 |
+| 32 | 78 | 174 | 234 | 177 | 291 | 642 |
+| 64 | 183 | 383 | 484 | 332 | 550 | 1057 |
+| 128 | 425 | 769 | 1083 | 478 | 1133 | 2269 |
 
 ## Notes
 
