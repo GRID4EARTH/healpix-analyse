@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+### Added
+- `HealPixGCN` and `HealPixGAT`: graph layers on the true HEALPix neighbour
+  graph, new page "Graph layers".
+  - The graph is each cell and its 8 NESTED neighbours (7 at the 8 special
+    vertices) from `healpix_geo`, symmetrised, with no stencil and no
+    interpolation. On a regional domain the neighbours outside are dropped and
+    the degrees are those of the domain graph.
+  - `HealPixGCN` is the Kipf graph convolution,
+    `W (D^-1/2 (A + I) D^-1/2 X) + b`.
+  - `HealPixGAT` is the Veličković graph attention: multi-head (by default
+    the largest divisor of `out_channels` that is at most 4), LeakyReLU 0.2,
+    softmax over the cell and its neighbours. With `oriented=True`, a learned
+    Fourier series of the direction of each neighbour in the local east-north
+    frame is added to the logits.
+  - On CUDA (float32, float16, bfloat16, autocast), fused Triton kernels:
+    the GCN gather; the GAT logits, softmax and weighted sum in one forward
+    kernel, and one backward kernel with no atomics and no per-edge tensor.
+  - On CPU, sparse CSR products: one `torch.sparse.mm` for the GCN; one
+    product, plus one sampled product in the backward, for the GAT.
+  - `benchmarks/benchmark_graph.py` compares them with the plain `[N, 9]`
+    gather and edge-list versions; the tests check them against an
+    edge-list reference in float64.
+
 ### Changed
 - `HealPixConv` and `HealPixConvTranspose` on CPU in float32 and float64 (#131).
   - The PyTorch backend now runs every stencil tap as a sparse CSR matrix
