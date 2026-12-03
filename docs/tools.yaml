@@ -100,6 +100,7 @@ ai:
     encoding: positional encoding of the cells
     tokenizer: cells to tokens and back
     attention: attention over windows or neighbourhoods
+    graph: graph convolution and graph attention on the neighbour graph
     augment: data augmentation
     reduction: neighbourhood reductions and differential operators
     loss: differentiable statistic used in a loss
@@ -795,6 +796,60 @@ tools:
     notes:
       - It is the attention only: add the residual, the norm and the MLP around it.
       - On a regional domain, taps fully outside are left out of the softmax (outside="mask", default).
+
+- id: graph_layers
+  title: Graph convolution and graph attention on the neighbour graph (HealPixGCN, HealPixGAT)
+  family: A
+  page: conv/graph
+  status: experimental
+  symbols: [HealPixGCN, HealPixGAT]
+  also: [propagate, edge_bias, oriented]
+  summary: >-
+    torch nn.Modules on the true HEALPix neighbour graph (each cell, its 8
+    NESTED neighbours, 7 at the special vertices; no stencil, no
+    interpolation): an isotropic Kipf graph convolution and a multi-head
+    Velickovic graph attention, optionally oriented by the direction of each
+    neighbour; fused Triton kernels on CUDA, sparse CSR products on CPU.
+  tasks:
+    - build a graph neural network (GCN, GAT) on the HEALPix grid
+    - compare a gauge-equivariant convolution with isotropic graph convolution or graph attention at matched parameters
+    - replace the graph layers of a U-Net (edge lists, torch_geometric) by fused kernels on the same graph
+  keywords: [graph convolution, GCN, Kipf, graph attention, GAT, GNN, message passing, neighbour graph, isotropic, deep learning]
+  domain: whole sphere (cell_ids=None) or a regional set of cell ids given at construction (any order); neighbours outside the domain are dropped
+  ordering: NESTED
+  io: "[B, C_in, N] -> [B, C_out, N]"
+  differentiable: yes, in the input and every parameter (double backward for the GCN only)
+  gpu: yes; fused Triton kernels (float32, float16, bfloat16, autocast) with the optional triton package
+  nan: not handled (NaN propagates)
+  cost: >-
+    9 neighbours per cell, linear in N; no per-edge feature tensor on any
+    path. benchmarks/benchmark_graph.py measures the layers against the
+    plain gather and edge-list versions.
+  pros:
+    - The real graph operators of the GNN literature on the HEALPix grid, for comparisons with HealPixConv.
+    - Deterministic Triton backward with no atomics; float64 PyTorch reference.
+  cons:
+    - Isotropic (GCN) or orientation-blind (GAT without oriented=True); reach 1 cell per layer.
+    - Topological weights, no metric (the cell sizes are not used).
+  use_instead:
+    - when: the kernel should depend on the direction (gauge-oriented 3x3 stencil)
+      use: HealPixConv
+      page: conv/convol
+    - when: attention over the gauge-oriented stencil with a relative position bias
+      use: HealPixNeighbourhoodAttention
+      page: conv/attention
+  optional_deps: triton (triton extra), only for the fused CUDA kernels
+  ai:
+    role: graph
+    does: Kipf graph convolution (HealPixGCN) or multi-head graph attention (HealPixGAT, optionally oriented) over each cell and its 8 NESTED neighbours
+    api: [healpix_analyse.graph.HealPixGCN, healpix_analyse.graph.HealPixGAT]
+    shapes: "[B, C_in, N] -> [B, C_out, N]"
+    grad: yes (input, weights, attention vectors, orientation coefficients)
+    gpu_kernel: Triton (float32, float16, bfloat16, autocast)
+    deterministic: "yes on the Triton path (no atomics: the graph is symmetric, every backward is a gather)"
+    notes:
+      - "HealPixGAT heads: the largest divisor of out_channels that is at most 4 by default."
+      - It is the operator only: add the norm, the activation and the residual around it.
 
 - id: large_conv
   title: Wide receptive field (LargeConv) and its Gaussian recipe

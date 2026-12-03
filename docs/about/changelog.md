@@ -101,6 +101,46 @@
   `multiorder_water_distances` and `multiorder_filter_operator_from_distances`;
   its results are unchanged.
 
+- `HealPixGCN` and `HealPixGAT`: graph layers on the true HEALPix neighbour
+  graph, new page "Graph layers".
+  - The graph is each cell and its 8 NESTED neighbours (7 at the 8 special
+    vertices) from `healpix_geo`, symmetrised, with no stencil and no
+    interpolation. On a regional domain the neighbours outside are dropped and
+    the degrees are those of the domain graph.
+  - `HealPixGCN` is the Kipf graph convolution,
+    `W (D^-1/2 (A + I) D^-1/2 X) + b`.
+  - `HealPixGAT` is the Veličković graph attention: multi-head (by default
+    the largest divisor of `out_channels` that is at most 4), LeakyReLU 0.2,
+    softmax over the cell and its neighbours. With `oriented=True`, a learned
+    Fourier series of the direction of each neighbour in the local east-north
+    frame is added to the logits.
+  - On CUDA (float32, float16, bfloat16, autocast), fused Triton kernels:
+    the GCN gather; the GAT logits, softmax and weighted sum in one forward
+    kernel, and one backward kernel with no atomics and no per-edge tensor.
+  - On CPU, sparse CSR products: one `torch.sparse.mm` for the GCN; one
+    product, plus one sampled product in the backward, for the GAT.
+  - `benchmarks/benchmark_graph.py` compares them with the plain `[N, 9]`
+    gather and edge-list versions; the tests check them against an
+    edge-list reference in float64.
+- `HealPixConv` and `HealPixConvTranspose` on CPU in float32 and float64 (#131).
+  - The PyTorch backend now runs every stencil tap as a sparse CSR matrix
+    product (`torch.sparse.mm`), with the 4 bilinear neighbours and their
+    weights in one matrix, instead of a loop of `index_select`, products by
+    the weights and `index_add_`.
+  - The stencil reads whichever side has fewer channels: the input when
+    `3 * C_in < C_out`, the output channels otherwise, after the product by
+    the weights.
+  - The weight gradient keeps the tap loop for a batch of one, or when
+    `B * min(C_in, C_out) < 16`, where the loop is faster.
+  - A training step is 2–8× shorter on 8 cores. For example, 16→16 channels
+    on a 65 536-cell regional domain go from 3.3 s to 0.56 s.
+  - The results are the same to within rounding (1e-12 in float64) and do not
+    depend on the number of threads.
+  - The CSR matrices are built at the first CPU call and kept, at about twice
+    the size of the stencil buffers.
+  - `gauge_conv` and `gauge_conv_transpose` take a `csr=` callable;
+    `build_csr_geometry` builds the matrices.
+
 ## 2026.12.0 (2026-12-02)
 
 ### Added
