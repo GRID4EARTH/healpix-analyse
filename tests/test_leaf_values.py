@@ -259,7 +259,7 @@ def test_raster_fallback_nearest(scene):
     val = np.sin(lon) + np.cos(2 * lat)
     val[3, 3] = np.nan
     plain = raster_to_leaves(val, lon1, lat1, lv, ci)
-    fb = raster_to_leaves(val, lon1, lat1, lv, ci, fallback="nearest")
+    fb = raster_to_leaves(val, lon1, lat1, lv, ci, fallback="nearest", max_distance_m=None)
     empty = plain["count"] == 0
     assert empty.any() and (~empty).any()
     np.testing.assert_array_equal(fb["mean"][~empty], plain["mean"][~empty])
@@ -415,7 +415,9 @@ def test_raster_valid_mask_and_fallback_respects_it(scene):
     lon, lat = np.meshgrid(lon1, lat1)
     val = np.sin(lon) + np.cos(2 * lat)
     wet = (np.arange(val.size).reshape(val.shape) % 3) != 0
-    res = raster_to_leaves(val, lon1, lat1, lv, ci, valid=wet, fallback="nearest")
+    res = raster_to_leaves(
+        val, lon1, lat1, lv, ci, valid=wet, fallback="nearest", max_distance_m=None
+    )
     own = _containing_brute(lon.ravel(), lat.ravel(), lv, ci)
     for k in range(lv.size):
         w = wet.ravel()[own == k]
@@ -601,7 +603,9 @@ def test_raster_fallback_only_for_leaves_without_pixel(scene):
     val = np.sin(lon) + np.cos(2 * lat)
     wet = lon < 10.5  # land east of 10.5
     plain = raster_to_leaves(val, lon1, lat1, lv, ci, valid=wet)
-    fb = raster_to_leaves(val, lon1, lat1, lv, ci, valid=wet, fallback="nearest")
+    fb = raster_to_leaves(
+        val, lon1, lat1, lv, ci, valid=wet, fallback="nearest", max_distance_m=None
+    )
     land = (plain["pixels"] > 0) & (plain["count"] == 0)
     assert land.any()
     assert np.isnan(fb["mean"][land]).all() and (fb["count"][land] == 0).all()
@@ -715,3 +719,93 @@ def test_ecef_points_lie_on_the_ellipsoid():
         np.testing.assert_allclose(
             (x**2 + y**2) / geod.a**2 + z**2 / geod.b**2, 1.0, rtol=0, atol=1e-12
         )
+
+
+def test_raster_fallback_default_stays_within_one_pixel(scene):
+    """Leaves outside the raster footprint, or in a NaN-coordinate gap, get nothing by default."""
+    _, lv, ci, _, _ = scene
+    lon1 = np.linspace(9.0, 11.0, 9)  # only part of the leaf set is covered
+    lat1 = np.linspace(44.0, 46.0, 9)
+    lon, lat = np.meshgrid(lon1, lat1)
+    val = np.sin(lon) + np.cos(2 * lat)
+    lon_gap = lon.copy()
+    lat_gap = lat.copy()
+    lon_gap[3:6, 3:6] = np.nan  # a hole of unknown coordinates
+    lat_gap[3:6, 3:6] = np.nan
+    for xs, ys in ((lon1, lat1), (lon_gap, lat_gap)):
+        default = raster_to_leaves(val, xs, ys, lv, ci, fallback="nearest")
+        free = raster_to_leaves(val, xs, ys, lv, ci, fallback="nearest", max_distance_m=None)
+        plain = raster_to_leaves(val, xs, ys, lv, ci)
+        diag = _GEOD.inv(lon1[0], lat1[0], lon1[1], lat1[1])[2] * 1.1  # one pixel diagonal
+        empty = plain["pixels"] == 0
+        assert free["from_fallback"][empty].all()
+        assert free["nearest_distance_m"].max() > 3 * diag  # unbounded reaches far leaves
+        used = default["from_fallback"]
+        assert used.any() and (~used & empty).any()
+        assert default["nearest_distance_m"][used].max() < diag
+        assert np.isnan(default["mean"][~used & empty]).all()
+        assert (default["pixels"][~used & empty] == 0).all()
+        np.testing.assert_array_equal(default["mean"][used], free["mean"][used])
+    # an explicit bound in metres
+    lim = float(np.median(default["nearest_distance_m"][default["from_fallback"]]))
+    cut = raster_to_leaves(val, lon1, lat1, lv, ci, fallback="nearest", max_distance_m=lim)
+    assert (
+        cut["from_fallback"].any() and cut["from_fallback"].sum() < default["from_fallback"].sum()
+    )
+    assert cut["nearest_distance_m"][cut["from_fallback"]].max() <= lim
+
+
+def test_argument_checks_distance_and_candidates(scene):
+    _, lv, ci, ids, val = scene
+    f = np.nan_to_num(val)
+    for bad in (-1.0, np.nan, "far"):
+        with pytest.raises(ValueError, match="max_distance_m"):
+            field_to_leaves(f, SRC, ids, lv, ci, rule="nearest", max_distance_m=bad)
+    for bad in (0, -2, 1.5):
+        with pytest.raises(ValueError, match="candidates"):
+            field_to_leaves(f, SRC, ids, lv, ci, rule="nearest", candidates=bad)
+    with pytest.warns(UserWarning, match="ignored"):
+        field_to_leaves(f, SRC, ids, lv, ci, rule="parent", max_distance_m=5.0)
+    with pytest.warns(UserWarning, match="ignored"):
+        raster_to_leaves(np.ones((2, 2)), [9, 10], [44, 45], lv, ci, max_distance_m=5.0)
+
+
+def test_empty_leading_axis_is_consistent(scene):
+    _, lv, ci, ids, val = scene
+    empty = np.zeros((0, ids.size))
+    for rule in ("parent", "nearest"):
+        res = field_to_leaves(empty, SRC, ids, lv, ci, rule=rule)
+        assert res.values.shape == res.distance_m.shape == res.source_index.shape == (0, lv.size)
+
+
+def test_pattern_split_trees_match_single_tree(scene):
+    """Rows whose usable cells change a little share a base tree: same result as per-row brute force."""
+    _, lv, ci, ids, val = scene
+    lon, lat = _cell_lonlat(ids)
+    rng = np.random.default_rng(11)
+    field = np.tile(np.nan_to_num(val), (5, 1))
+    field[:, lon > np.median(lon)] = np.nan  # a large unusable block everywhere
+    for t in range(5):  # a few cells change from row to row
+        field[t, rng.random(ids.size) < 0.02] = np.nan
+        field[t, (rng.random(ids.size) < 0.02) & (lon > np.median(lon))] = 1.0
+    res = field_to_leaves(field, SRC, ids, lv, ci, rule="nearest")
+    for t in range(5):
+        good = np.flatnonzero(np.isfinite(field[t]))
+        for k in range(0, lv.size, 5):
+            cx, cy = _centre(lv[k], ci[k])
+            d = _GEOD.inv(np.full(good.size, cx), np.full(good.size, cy), lon[good], lat[good])[2]
+            assert res.distance_m[t, k] == pytest.approx(d.min(), rel=1e-9, abs=1e-6)
+
+
+def test_pixel_diagonal_is_the_largest_geodesic_diagonal():
+    lat1 = np.linspace(80.0, 0.0, 400)  # the widest pixels are at the equator, last rows
+    lon1 = np.linspace(0.0, 300.0, 400)
+    lon, lat = np.meshgrid(lon1, lat1)
+    got = lvmod._pixel_diagonal_m(lon, lat, "WGS84")
+    brute = _GEOD.inv(
+        lon[:-1, :-1].ravel(), lat[:-1, :-1].ravel(), lon[1:, 1:].ravel(), lat[1:, 1:].ravel()
+    )[2]
+    assert got == pytest.approx(brute.max(), rel=2e-3) and got <= brute.max() + 1e-6
+    assert got > 1.5 * brute.min()
+    assert lvmod._pixel_diagonal_m(lon[:1], lat[:1], "WGS84") > 0  # a single row: step length
+    assert lvmod._pixel_diagonal_m(lon[:1, :1], lat[:1, :1], "WGS84") == np.inf

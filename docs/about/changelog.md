@@ -7,8 +7,9 @@
   `aggregate_to_leaves` (count, mean, std, min, max, shares beyond thresholds and
   valid fraction per leaf of a field on HEALPix at one level), `raster_to_leaves`
   (the same for a lat/lon raster through `leaves_containing`; `fallback="nearest"`
-  only for leaves smaller than a pixel, then `valid` applies, so land stays
-  land; optional `max_distance_m`), `field_to_leaves` (a single-level field read
+  only for leaves with no pixel centre inside and within `max_distance_m` of a
+  centre, one pixel diagonal by default so that leaves outside the raster get
+  nothing, then `valid` applies, so land stays land), `field_to_leaves` (a single-level field read
   at each leaf: `rule="parent"` with optional per-index `fallback="nearest"`,
   or `rule="nearest"`; usable cells are decided per leading index; `values`,
   `distance_m` and `source_index` are `(..., n_leaves)`) and
@@ -17,8 +18,11 @@
   cells. Measured on 10^7 source cells and 20,000 leaves of levels 9, 10 and 13:
   `aggregate_to_leaves` 0.4 s with sorted source ids and 4.1 s with shuffled ids
   (the sort dominates); `field_to_leaves` on a (10, 3 x 10^6) float32 field:
-  0.06 s sorted and 0.65 s shuffled for `"parent"` with about 100 to 170 MiB
-  above the input, 1.2 s for `"nearest"` (430 MiB above the input).
+  0.06 s sorted and 0.65 s shuffled for `"parent"`. Peak allocation of
+  `field_to_leaves` on (200, 10^6) float32 (763 MiB), outputs included: 181 MiB
+  (`"parent"`), 334 MiB (with `fallback`), 293 MiB (`"nearest"`); the cost of the
+  nearest search grows with the number of distinct usable-cell patterns (about
+  0.2 to 0.6 s each on 10^6 cells when every row differs a lot).
 - Leaf-set tools for mixed-level cells, exported from the package:
   `validate_leaves` (duplicates, overlap and 2:1 balance, with messages that
   name the first offending leaves), `balance_leaves` (split leaves until the

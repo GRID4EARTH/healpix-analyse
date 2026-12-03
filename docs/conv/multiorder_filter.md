@@ -296,7 +296,9 @@ unweighted means over cells (equal area) or over raster pixel centres (not
 area means for a raster that is not equal-area).
 
 `raster_to_leaves` tests pixel centres, so a leaf smaller than a pixel may get
-none (`pixels == 0`). `fallback="nearest"` applies only to those leaves: they take the
+none (`pixels == 0`). `fallback="nearest"` applies only to those leaves, and only
+within `max_distance_m` of a pixel centre (default: one pixel diagonal, so leaves
+outside the raster get nothing; `None` removes the bound): they take the
 pixel whose centre is nearest to the leaf centre *whatever its validity*, then
 `valid` applies, so a land leaf whose pixels are all invalid never gets a value.
 

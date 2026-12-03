@@ -1972,6 +1972,7 @@ tools:
   ellipsoid: '"WGS84" by default (raster_to_leaves, field_to_leaves)'
   io: NumPy arrays in, NumPy arrays (dict, or FieldOnLeaves) out
   differentiable: not applicable
+  optional_deps: "SciPy for the nearest rule and the fallbacks (k-d tree)"
   gpu: no
   nan: NaN values and cells outside valid are not counted; leaves with no counted cell give count 0 and NaN
   cost: >-
@@ -1981,7 +1982,7 @@ tools:
   pros:
     - Generic, no study-specific code; geodesic distances in metres.
   cons:
-    - raster_to_leaves samples pixel centres; leaves smaller than a pixel may get none (fallback="nearest" fills only those).
+    - raster_to_leaves samples pixel centres; leaves smaller than a pixel may get none (fallback="nearest" fills only those, and by default only within one pixel diagonal of a pixel centre).
     - min, max, std, shares and valid_fraction are exact only from the finest source level.
   use_instead:
     - when: the leaves are to be smoothed
