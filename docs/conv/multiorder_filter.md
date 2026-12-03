@@ -301,6 +301,7 @@ d = multiorder_water_distances(
 values = interpolate_along_water(
     levels[network], cell_ids[network], water_contacts=contacts,
     known_leaves=new[gauge_leaves], known_values=gauge_values,
+    wet_fraction=wet[network],
 )
 ```
 
@@ -323,11 +324,17 @@ values = interpolate_along_water(
 - Polygon edges are straight in longitude and latitude: densify long edges
   (`shapely.segmentize`) so that they follow the parallel or geodesic that they
   stand for. Leaves across the antimeridian meet the water on the other side;
-  give a polygon that crosses it as two polygons. Leaves that contain a pole are
-  not handled reliably.
+  give a polygon that crosses it as two polygons. Leaves that touch a pole are
+  not handled reliably (opposite leaves at a pole meet only at a corner, so a
+  meridional channel through the pole splits into two components).
 - `interpolate_along_water` solves the graph Laplacian on the contacts with
-  conductance `1 / length` (centre-to-centre geodesic in metres) and the gauges
-  fixed: linear in length on a chain of leaves, the gauge value beyond the last
+  conductance `width / length` (finite volumes: `length` is the centre-to-centre
+  geodesic in metres, `width` the edge that the two leaves share, cut to the
+  wet width `wet_fraction * side` of a river narrower than the edge) and the
+  gauges fixed. The result does not depend on the sizes of the leaves (a
+  straight channel is linear in distance across a level change), only on the
+  water graph, the centres and the sampled `wet_fraction`. Linear in length on a
+  chain of leaves, the gauge value beyond the last
   gauge, smooth (a maximum principle, no jump between neighbours) on water wider
   than a leaf, at junctions and around islands; `nan` where no gauge is
   connected. It needs only the leaves and the contacts, not the distances. Complex

@@ -25,19 +25,26 @@ with longitudes in ``[-180, 180]``; a polygon that crosses the antimeridian is
 given as two polygons, one on each side.  The edges of a polygon are straight
 lines in longitude and latitude: densify a long edge (``shapely.segmentize``)
 so that it follows the parallel or the geodesic that it stands for.  The
-polygon functions are not reliable for leaves that contain a pole.  ``shapely``
+polygon functions are not reliable for leaves that touch a pole.  ``shapely``
 is an optional dependency, needed by the polygon functions only:
 ``pip install "healpix-analyse[water]"``.
 """
 
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 from healpix_geo import nested
 from healpix_geo import zuniq as zuniq_codes
 
 from healpix_analyse._ellipsoid import canonicalize_ellipsoid
-from healpix_analyse.leaf_set import leaf_area, leaves_containing, validate_leaves
+from healpix_analyse.leaf_set import (
+    _geodesic_m,
+    leaf_area,
+    leaves_containing,
+    validate_leaves,
+)
 from healpix_analyse.multiorder_filter import leaf_adjacency
 
 __all__ = [
@@ -300,10 +307,12 @@ def water_fraction_from_polygons(
     (a river narrower than a sub-cell), gets half a sub-cell,
     ``0.5 / 4**refine``.  That is a floor, not an estimate: the true share of
     such a leaf is smaller than a sub-cell.  Every leaf that a river crosses is
-    therefore wet, and ``wet_fraction`` can be passed to the water functions as
-    it is: the result is in ``[0, 1]`` and ``0`` means that no water meets the
-    leaf (use ``wet > 0`` to select the wet leaves, and pass the others as
-    ``blocked``).  The overlap test uses the outline of the leaf drawn with 4
+    therefore wet.  The result is in ``[0, 1]`` and ``0`` means that no water
+    meets the leaf.  Select the wet leaves with ``wet > 0`` and pass the subset
+    (leaves, ``wet[keep]``, renumbered contacts) to the functions that take
+    ``wet_fraction`` and ``blocked``, as the ``docs/conv`` recipe does:
+    ``multiorder_water_distances`` refuses a ``wet_fraction`` of 0, so the whole
+    set with ``blocked=wet == 0`` does not work there.  The overlap test uses the outline of the leaf drawn with 4
     segments per side, straight in longitude and latitude.
 
     Parameters
@@ -694,30 +703,91 @@ def water_component(
 # ---------------------------------------------------------------------------
 
 
-def _harmonic(n, first, second, weight, fixed, values):
-    """Solve the graph Laplacian with fixed values; ``nan`` where no fixed value reaches."""
+def _factorised_solver(n, first, second, weight, fixed):
+    """Solver of the graph Laplacian with fixed nodes, factorised once.
+
+    Returns ``solve(values)`` for ``values`` of shape ``(len(fixed),)`` or
+    ``(len(fixed), m)``: the harmonic field over the leaves, ``nan`` where no
+    fixed node reaches (the fixed nodes keep their values).
+    """
     from scipy.sparse import coo_matrix, diags
-    from scipy.sparse.linalg import spsolve
+    from scipy.sparse.linalg import splu
 
     csgraph = _scipy_graph()
     w = coo_matrix((weight, (first, second)), shape=(n, n))
     w = (w + w.T).tocsr()
     laplacian = (diags(np.asarray(w.sum(axis=1)).ravel()) - w).tocsr()
     _, label = csgraph.connected_components(w, directed=False)
-    out = np.full(n, np.nan)
-    if fixed.size == 0:
-        return out
-    out[fixed] = values
-    reached = np.zeros(label.max() + 1, dtype=bool)
+    reached = np.zeros(label.max() + 1 if n else 0, dtype=bool)
     reached[label[fixed]] = True
     is_fixed = np.zeros(n, dtype=bool)
     is_fixed[fixed] = True
     free = np.flatnonzero(~is_fixed & reached[label])
+    lu = None
     if free.size:
         rows = laplacian[free]
-        rhs = -(rows[:, fixed] @ values)
-        out[free] = spsolve(rows[:, free].tocsc(), rhs)
+        coupling = rows[:, fixed]
+        lu = splu(rows[:, free].tocsc())
+
+    def solve(values):
+        values = np.asarray(values, dtype=np.float64)
+        out = np.full((n,) + values.shape[1:], np.nan)
+        out[fixed] = values
+        if lu is not None:
+            out[free] = lu.solve(np.ascontiguousarray(-(coupling @ values)))
+        return out
+
+    return solve
+
+
+def _leaf_sides(levels, cell_ids, ellipsoid):
+    """Mean length (m) of the four sides of each leaf, geodesic between its corners."""
+    out = np.empty(levels.size)
+    for level in np.unique(levels):
+        m = np.flatnonzero(levels == level)
+        lon, lat = nested.vertices(
+            cell_ids[m].astype(np.uint64), int(level), ellipsoid=ellipsoid, step=1
+        )
+        lon, lat = np.asarray(lon), np.asarray(lat)
+        nxt = np.roll(np.arange(4), -1)
+        out[m] = _geodesic_m(lon, lat, lon[:, nxt], lat[:, nxt], ellipsoid).mean(axis=1)
     return out
+
+
+def _contact_widths(levels, cell_ids, first, second, wet, ellipsoid):
+    """Width (m) of the water that carries each contact (finite-volume conductance).
+
+    The width is the length of the edge that the two leaves share (the side of
+    the finer leaf that faces the other one, measured on the ellipsoid; the side
+    of the finer leaf when the pair is not an edge pair of a 2:1 balanced set).
+    When ``wet`` (the share of water of each leaf) is given, the width is cut
+    where the water is narrower than the edge: the wet width of a leaf is its
+    wet share times its mean side (at least the side of the finer leaf of the
+    pair, so that a fully wet leaf is never narrower than the edge), and the
+    contact width is the edge times ``min(1, narrowest wet width / side of the
+    finer leaf)``.  For a river of width ``w`` crossing leaves of any level this
+    gives about ``w``; for water that covers the leaves it is the edge.
+    """
+    size = _leaf_sides(levels, cell_ids, ellipsoid)
+    fine = np.where(levels[first] >= levels[second], first, second)
+    edge = size[fine].copy()  # fallback: the side of the finer leaf
+    near = np.flatnonzero(np.abs(levels[first] - levels[second]) <= 1)
+    if near.size:
+        pair, coords = _shared_sides(levels, cell_ids, first[near], second[near], ellipsoid, 4)
+        if pair.size:
+            seg = _geodesic_m(
+                coords[:, :-1, 0], coords[:, :-1, 1], coords[:, 1:, 0], coords[:, 1:, 1], ellipsoid
+            ).sum(axis=1)
+            total = np.zeros(near.size)
+            np.add.at(total, pair, seg)
+            edge[near[total > 0]] = total[total > 0]
+    if wet is None:
+        return edge
+    ref = size[fine]
+    narrow = np.minimum(
+        wet[first] * np.maximum(size[first], ref), wet[second] * np.maximum(size[second], ref)
+    )
+    return edge * np.clip(narrow / ref, 1e-3, 1.0)
 
 
 def interpolate_along_water(
@@ -727,23 +797,46 @@ def interpolate_along_water(
     water_contacts: tuple[np.ndarray, np.ndarray],
     known_leaves: np.ndarray,
     known_values: np.ndarray,
+    wet_fraction: np.ndarray | None = None,
     blocked: np.ndarray | None = None,
     zuniq: np.ndarray | None = None,
     ellipsoid: str = "WGS84",
 ) -> np.ndarray:
-    """Spread values known at a few leaves over the water network.
+    """Spread values known at a few leaves (stations) over the water network.
 
     The field is harmonic on the water graph: the leaves are the nodes, the
-    contacts are the links with conductance ``1 / length`` (``length``: geodesic
-    distance in metres between the centres of the two leaves, on
-    ``ellipsoid``), the known leaves have fixed values, and at every other leaf
-    the weighted mean of its neighbours holds.  On a chain of leaves (a narrow
-    river) this is the linear interpolation in the length along the river
-    between two known leaves, and the value of the last known leaf beyond it.
-    On water wider than a leaf, at a junction or around an island, it is the
-    smooth field with no jump between neighbours that a rule based on the two
-    nearest gauges cannot give.  It needs only the leaves and their contacts: no
-    all-pairs distances.  The cost is one sparse solve (SciPy ``spsolve``).
+    contacts are the links, the known leaves have fixed values, and at every
+    other leaf the weighted mean of its neighbours holds.  The conductance of a
+    contact is that of a finite-volume scheme: ``width / length``, with
+    ``length`` the geodesic distance in metres between the centres of the two
+    leaves and ``width`` the width in metres of the water that carries the
+    contact, on ``ellipsoid``.  ``width`` is the length of the edge that the two
+    leaves share (the side of the finer leaf that faces the other one), cut to
+    the width of the water where the water is narrower than the edge (see
+    ``wet_fraction``).  In water wider than a leaf the field is thus the
+    solution of the Laplace equation of the 2-D water body (a straight channel
+    gives the linear field in distance) whatever the sizes of the leaves: it no
+    longer jumps where the level changes.  On a chain of leaves (a narrow
+    river) it is the linear interpolation in the length along the river between
+    two known leaves, and the value of the last known leaf beyond it, also
+    where the level of the leaves changes, if ``wet_fraction`` is given (the
+    river is then ``width`` wide everywhere).  At a junction or around an
+    island it is the smooth field with no jump between neighbours that a rule
+    based on the two nearest gauges cannot give.  It needs only the leaves and
+    their contacts: no all-pairs distances.  The cost is one sparse
+    factorisation (SciPy ``splu``), reused for the amplitude and the phase of
+    complex values.
+
+    What the result still depends on: the water graph (which leaves are joined),
+    the geometry of the leaves (the centre of a leaf, not the water inside it,
+    sets the length of a link), and the wet width estimate for water narrower
+    than the leaves (from ``wet_fraction``, which is sampled).  It is only
+    approximately the same for two meshes of the same water, to the accuracy of
+    these three; for a river whose bends are smaller than a leaf the length
+    along the river is that of the chain of centres.  Leaves that touch a pole
+    are not handled reliably: opposite leaves at a pole touch only at a corner,
+    so a meridional channel through the pole splits into two components that
+    exchange nothing.
 
     A leaf that no known leaf reaches through contacts is ``nan``.
 
@@ -765,9 +858,21 @@ def interpolate_along_water(
         :func:`water_contacts_from_polygons`.  Contacts that involve a
         ``blocked`` leaf are ignored.
     known_leaves
-        Positions of the leaves with a known value (unique, not blocked).
+        Positions of the leaves with a known value (unique, not blocked, on
+        water: a leaf with no contact, or with ``wet_fraction`` 0, gives a
+        ``UserWarning``, since it influences nothing: move the station to the
+        nearest water leaf).
     known_values
-        Real or complex values, same length.
+        Real or complex values, same length, all finite.
+    wet_fraction
+        Optional share of water per leaf in ``[0, 1]`` over the leaves (the
+        subset kept, as in the recipe of the ``docs/conv`` page, not the whole
+        set with ``blocked`` for the dry leaves: a value of 0 is not water).
+        It narrows the width of a contact where a river is narrower than the
+        shared edge: the wet width of a leaf is its wet share times its mean
+        side, so a river of width ``w`` carries ``w`` through leaves of any
+        level.  Without it the width is the shared edge, which is right for
+        water that fills the leaves and for a chain of leaves of one level.
     blocked
         Optional boolean array over the leaves: ``True`` for a leaf that is not
         water; its value is ``nan``.
@@ -779,6 +884,12 @@ def interpolate_along_water(
     numpy.ndarray
         Array over the leaves (``float64``, or ``complex128`` for complex
         values), equal to the known value at a known leaf.
+
+    Raises
+    ------
+    ValueError
+        For inconsistent inputs, a known value that is ``nan`` or infinite
+        (the message names the station), or a blocked known leaf.
     """
     csgraph = _scipy_graph()
     from scipy.sparse import coo_matrix
@@ -797,6 +908,12 @@ def interpolate_along_water(
     if np.unique(known).size != known.size:
         raise ValueError("'known_leaves' must be unique.")
     known = known.astype(np.int64)
+    bad = np.flatnonzero(~np.isfinite(values))
+    if bad.size:
+        raise ValueError(
+            f"the known value of station {int(bad[0])} (leaf {int(known[bad[0]])}) "
+            f"is not finite ({values[bad[0]]}); remove it or give a finite value."
+        )
     off = np.zeros(n, dtype=bool)
     if blocked is not None:
         off = np.asarray(blocked)
@@ -804,24 +921,47 @@ def interpolate_along_water(
             raise ValueError("'blocked' must be a boolean array over the leaves.")
         if off[known].any():
             raise ValueError(f"known leaf {int(known[off[known]][0])} is blocked.")
+    wet = None
+    if wet_fraction is not None:
+        wet = np.asarray(wet_fraction, dtype=np.float64)
+        if wet.shape != (n,) or not np.all((wet >= 0) & (wet <= 1)):
+            raise ValueError(
+                "'wet_fraction' must be an array over the leaves with values in [0, 1]."
+            )
     first, second = _positions_pair(water_contacts, n)
     low, high = np.minimum(first, second), np.maximum(first, second)
     pairs = np.unique(low[low != high] * n + high[low != high])
     first, second = pairs // n, pairs % n
     ok = ~(off[first] | off[second])
     first, second = first[ok], second[ok]
-    from pyproj import Geod
+
+    in_water = np.zeros(n, dtype=bool)
+    in_water[first] = in_water[second] = True
+    if wet is not None:
+        in_water &= wet > 0
+    dry = np.flatnonzero(~in_water[known])
+    if dry.size:
+        names = ", ".join(f"{int(d)} (leaf {int(known[d])})" for d in dry[:10])
+        more = f" and {dry.size - 10} more" if dry.size > 10 else ""
+        warnings.warn(
+            f"station(s) {names}{more} on a leaf with no water contact: they influence "
+            "nothing and the value there stays as given; move the station to the nearest "
+            "water leaf.",
+            UserWarning,
+            stacklevel=2,
+        )
 
     lon, lat = _centres(levels, cell_ids, ellipsoid)
-    length = Geod(ellps=ellipsoid).inv(lon[first], lat[first], lon[second], lat[second])[2]
+    length = _geodesic_m(lon[first], lat[first], lon[second], lat[second], ellipsoid)
     length = np.maximum(length, np.finfo(float).tiny)
-    weight = 1.0 / length
+    width = _contact_widths(levels, cell_ids, first, second, wet, ellipsoid)
+    weight = width / length
 
     if not np.iscomplexobj(values):
-        return _harmonic(n, first, second, weight, known, values.astype(np.float64))
+        solve = _factorised_solver(n, first, second, weight, known)
+        return solve(values.astype(np.float64))
 
     values = values.astype(np.complex128)
-    amplitude = _harmonic(n, first, second, weight, known, np.abs(values))
     # unwrap the phases along the graph, from gauge to neighbouring gauge
     phased = np.flatnonzero(np.abs(values) > 0)
     angle = np.angle(values)
@@ -856,7 +996,15 @@ def interpolate_along_water(
                         seen[b_], done[b_] = True, done[a_] + step
                         queue.append(b_)
         unwrapped[phased] = done
-    phase = _harmonic(n, first, second, weight, known[phased], unwrapped[phased])
+    solve = _factorised_solver(n, first, second, weight, known)
+    if phased.size == known.size:
+        # same fixed leaves: one factorisation, two right-hand sides
+        both = solve(np.stack([np.abs(values), unwrapped], axis=1))
+        amplitude, phase = both[:, 0], both[:, 1]
+    else:
+        amplitude = solve(np.abs(values))
+        solve_phase = _factorised_solver(n, first, second, weight, known[phased])
+        phase = solve_phase(unwrapped[phased])
     phase = np.where(np.isfinite(amplitude) & ~np.isfinite(phase), 0.0, phase)
     out = amplitude * np.exp(1j * phase)
     out[known] = values

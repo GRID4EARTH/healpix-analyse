@@ -436,7 +436,7 @@ tools:
   io: NumPy arrays in, NumPy arrays out; shapely geometries for polygons
   differentiable: not applicable
   gpu: no
-  nan: interpolate_along_water gives nan for a leaf with no known leaf within max_distance_m
+  nan: interpolate_along_water gives nan for a leaf that is not connected to any known leaf through the contacts (and for blocked leaves); a nan or infinite known value raises a ValueError
   cost: >-
     water_fraction_from_polygons does 4**refine point-in-polygon tests per
     leaf; interpolate_along_water is one sparse solve over the water leaves.
@@ -446,7 +446,7 @@ tools:
     - Contacts follow the shared edge, so a narrow river joins leaves and two leaves touching on land are not joined.
   cons:
     - Fractions are sampled, with an error of about 2**-refine per boundary crossing a leaf; a river much narrower than a sub-cell gets a floor of half a sub-cell.
-    - Polygon edges are straight in lon/lat (densify them); leaves that contain a pole are not handled reliably.
+    - Polygon edges are straight in lon/lat (densify them); leaves that touch a pole are not handled reliably.
   use_instead:
     - when: the distances through water are needed
       use: multiorder_water_distances

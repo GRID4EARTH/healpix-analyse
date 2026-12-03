@@ -30,6 +30,7 @@ from healpix_analyse import (
     water_fraction_from_mask,
     water_fraction_from_polygons,
 )
+from healpix_analyse.water import _contact_widths
 
 shapely = pytest.importorskip("shapely")
 
@@ -712,16 +713,18 @@ def _chain(width=0.01):
     return levels, ids, contacts, order, position
 
 
-def _kirchhoff_residual(levels, ids, contacts, field, fixed):
-    """Largest imbalance of ``sum (x_i - x_j) / length_ij`` over the free leaves."""
+def _kirchhoff_residual(levels, ids, contacts, field, fixed, wet=None):
+    """Largest imbalance of ``sum (x_i - x_j) * width / length`` over the free leaves."""
     lon, lat = _centres(levels, ids)
     a, b = contacts
     length = Geod(ellps="WGS84").inv(lon[a], lat[a], lon[b], lat[b])[2]
+    width = _contact_widths(levels, ids, a, b, wet, "WGS84")
+    conductance = width / length
     flow = np.zeros(levels.size, dtype=field.dtype)
-    np.add.at(flow, a, (field[a] - field[b]) / length)
-    np.add.at(flow, b, (field[b] - field[a]) / length)
+    np.add.at(flow, a, (field[a] - field[b]) * conductance)
+    np.add.at(flow, b, (field[b] - field[a]) * conductance)
     free = ~np.isin(np.arange(levels.size), fixed) & np.isfinite(field)
-    return np.abs(flow[free]).max() * length.mean()
+    return np.abs(flow[free]).max() / conductance.mean()
 
 
 def test_chain_interpolation_is_linear_in_length_and_constant_beyond():
@@ -976,3 +979,247 @@ def test_interpolation_validation_and_zuniq():
     )
     out = interpolate_along_water(levels, ids, ellipsoid="wgs84", **known, **kw)
     assert np.isfinite(out).all()
+
+
+# ---------------------------------------------------------------------------
+# interpolation: mesh independence, validation, realistic scale
+# ---------------------------------------------------------------------------
+
+
+def _fine_region(level, lon, lat, split_lon=None):
+    """Leaves of ``level`` in a box (and of ``level + 1`` east of ``split_lon``), 2:1 balanced."""
+    from healpix_analyse import balance_leaves
+
+    base = 8
+    ids0 = np.arange(12 * 4**base, dtype=np.int64)
+    x, y = nested.healpix_to_lonlat(ids0.astype(np.uint64), base, ellipsoid="WGS84")
+    near = (
+        (np.asarray(x) > lon[0] - 0.3)
+        & (np.asarray(x) < lon[1] + 0.3)
+        & (np.asarray(y) > lat[0] - 0.3)
+        & (np.asarray(y) < lat[1] + 0.3)
+    )
+    ids = (ids0[near, None] * 4 ** (level - base) + np.arange(4 ** (level - base))).ravel()
+    x, y = nested.healpix_to_lonlat(ids.astype(np.uint64), level, ellipsoid="WGS84")
+    x, y = np.asarray(x), np.asarray(y)
+    inside = (x > lon[0]) & (x < lon[1]) & (y > lat[0]) & (y < lat[1])
+    ids, x = ids[inside], x[inside]
+    levels = np.full(ids.size, level)
+    if split_lon is not None:
+        east = x > split_lon
+        kids = (ids[east, None] * 4 + np.arange(4)).ravel()
+        levels = np.r_[levels[~east], np.full(kids.size, level + 1)]
+        ids = np.r_[ids[~east], kids]
+        levels, ids = balance_leaves(levels, ids)
+    return np.asarray(levels, dtype=np.int64), np.asarray(ids, dtype=np.int64)
+
+
+def _channel(split_lon):
+    """A 4.4 km wide, 45 km long channel (level 13, level 14 east of ``split_lon``), gauges at its ends."""
+    levels, ids = _fine_region(13, (3.6, 4.3), (51.33, 51.45), split_lon)
+    water = shapely.box(3.62, 51.37, 4.28, 51.41)
+    wet = water_fraction_from_polygons(levels, ids, polygons=water)
+    contacts = water_contacts_from_polygons(levels, ids, polygons=water)
+    keep = wet > 0
+    contacts, _ = renumber_water_contacts(contacts, keep)
+    levels, ids, wet = levels[keep], ids[keep], wet[keep]
+    lon, lat = _centres(levels, ids)
+    west = int(leaves_containing(np.float64(3.63), np.float64(51.39), levels, ids))
+    east = int(leaves_containing(np.float64(4.27), np.float64(51.39), levels, ids))
+    return levels, ids, wet, contacts, lon, west, east
+
+
+def test_wide_channel_is_linear_across_a_level_change():
+    # The conductance is shared edge / length, so the leaf size does not matter: the value at
+    # the level change is ~50 (the old 1 / length gave 66, with a deviation of 18.6).
+    levels, ids, wet, contacts, lon, west, east = _channel(split_lon=3.95)
+    assert set(np.unique(levels)) == {13, 14}
+    known = {"known_leaves": np.array([west, east]), "known_values": np.array([0.0, 100.0])}
+    out = interpolate_along_water(levels, ids, water_contacts=contacts, **known)
+    linear = 100 * (lon - lon[west]) / (lon[east] - lon[west])
+    change = np.abs(lon - 3.95) < 0.01
+    assert change.any()
+    assert abs(out[change].mean() - linear[change].mean()) < 3.0
+    assert np.abs(out - linear).max() < 8.0
+    assert _kirchhoff_residual(levels, ids, contacts, out, known["known_leaves"]) < 1e-8
+    # the wet width (a river narrower than the edge) does not spoil a wide channel
+    with_wet = interpolate_along_water(
+        levels, ids, water_contacts=contacts, wet_fraction=wet, **known
+    )
+    assert np.abs(with_wet - linear).max() < 8.0
+    # the same channel with one level: linear too
+    lv, ci, _, ct, lon1, w1, e1 = _channel(split_lon=None)
+    uniform = interpolate_along_water(
+        lv,
+        ci,
+        water_contacts=ct,
+        known_leaves=np.array([w1, e1]),
+        known_values=np.array([0.0, 100.0]),
+    )
+    linear1 = 100 * (lon1 - lon1[w1]) / (lon1[e1] - lon1[w1])
+    assert np.abs(uniform - linear1).max() < 8.0
+
+
+def test_narrow_river_chain_is_linear_in_distance_across_a_level_change():
+    levels, ids = _fine_region(13, (3.6, 4.3), (51.2, 51.3), 3.95)
+    river = shapely.box(3.62, 51.2489, 4.28, 51.2491)  # about 22 m wide
+    wet = water_fraction_from_polygons(levels, ids, polygons=river)
+    contacts = water_contacts_from_polygons(levels, ids, polygons=river)
+    keep = wet > 0
+    contacts, _ = renumber_water_contacts(contacts, keep)
+    levels, ids, wet = levels[keep], ids[keep], wet[keep]
+    assert set(np.unique(levels)) == {13, 14}
+    lon, lat = _centres(levels, ids)
+    # distance along the river (the parallel of the polygon), from its west end
+    ends = np.array([np.argmin(lon), np.argmax(lon)])
+    here = np.full(lon.size, 51.249)
+    position = Geod(ellps="WGS84").inv(np.full(lon.size, lon.min()), here, lon, here)[2]
+    values = np.array([0.0, 100.0])
+    out = interpolate_along_water(
+        levels,
+        ids,
+        water_contacts=contacts,
+        known_leaves=ends,
+        known_values=values,
+        wet_fraction=wet,
+    )
+    expected = np.interp(position, position[ends], values)
+    assert np.abs(out - expected).max() < 3.0
+    # without the wet fractions the width is the shared edge: a jump at the level change
+    plain = interpolate_along_water(
+        levels, ids, water_contacts=contacts, known_leaves=ends, known_values=values
+    )
+    assert np.abs(plain - expected).max() > 2 * np.abs(out - expected).max()
+
+
+def test_interpolation_refuses_non_finite_known_values_and_names_the_station():
+    levels, ids, contacts, order, position = _chain()
+    known = np.array([int(order[2]), int(order[6]), int(order[10])])
+    for bad in (np.nan, np.inf):
+        with pytest.raises(ValueError, match=rf"station 1 \(leaf {known[1]}\)"):
+            interpolate_along_water(
+                levels,
+                ids,
+                water_contacts=contacts,
+                known_leaves=known,
+                known_values=np.array([1.0, bad, 3.0]),
+            )
+    with pytest.raises(ValueError, match="station 2"):
+        interpolate_along_water(
+            levels,
+            ids,
+            water_contacts=contacts,
+            known_leaves=known,
+            known_values=np.array([1.0, 2.0, complex(1.0, np.nan)]),
+        )
+
+
+def test_station_on_a_leaf_that_is_not_water_warns_and_names_it():
+    levels, ids = _region()
+    contacts = water_contacts_from_polygons(levels, ids, polygons=_river(0.01))
+    on = np.zeros(levels.size, dtype=bool)
+    on[contacts[0]] = on[contacts[1]] = True
+    order = np.flatnonzero(on)
+    land = int(np.flatnonzero(~on)[0])
+    good = int(order[5])
+    with pytest.warns(UserWarning, match=rf"station\(s\) 1 \(leaf {land}\)") as record:
+        out = interpolate_along_water(
+            levels,
+            ids,
+            water_contacts=contacts,
+            known_leaves=np.array([good, land]),
+            known_values=np.array([1.0, 2.0]),
+        )
+    assert "nearest water leaf" in str(record[0].message)
+    assert out[land] == 2.0 and np.isnan(out[np.flatnonzero(~on)[1]])
+    np.testing.assert_allclose(out[order], 1.0, rtol=1e-12)  # the land station influences nothing
+    # a wet_fraction of 0 is also not water
+    wet = np.ones(levels.size)
+    wet[good] = 0.0
+    with pytest.warns(UserWarning, match="station"):
+        interpolate_along_water(
+            levels,
+            ids,
+            water_contacts=contacts,
+            known_leaves=np.array([good]),
+            known_values=np.array([1.0]),
+            wet_fraction=wet,
+        )
+    # on water: no warning
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        interpolate_along_water(
+            levels,
+            ids,
+            water_contacts=contacts,
+            known_leaves=np.array([good]),
+            known_values=np.array([1.0]),
+        )
+
+
+def test_complex_interpolation_factorises_once_and_matches_the_two_real_fields(monkeypatch):
+    import scipy.sparse.linalg as sla
+
+    levels, ids, contacts, order, position = _chain()
+    known = np.array([int(order[2]), int(order[9]), int(order[14])])
+    amplitude = np.array([1.0, 3.0, 2.0])
+    phase = np.radians([10.0, 40.0, 25.0])
+    values = amplitude * np.exp(1j * phase)
+    kw = {"water_contacts": contacts, "known_leaves": known}
+    calls = []
+    real_splu = sla.splu
+    monkeypatch.setattr(sla, "splu", lambda *a, **k: calls.append(1) or real_splu(*a, **k))
+    out = interpolate_along_water(levels, ids, known_values=values, **kw)
+    assert len(calls) == 1  # one factorisation for the amplitude and the phase
+    monkeypatch.undo()
+    amp = interpolate_along_water(levels, ids, known_values=amplitude, **kw)
+    ph = interpolate_along_water(levels, ids, known_values=phase, **kw)
+    np.testing.assert_allclose(out, amp * np.exp(1j * ph), rtol=1e-12, atol=1e-12)
+    # a zero amplitude has no phase: different fixed sets, two factorisations, same results
+    values0 = np.array([0.0, 3.0 * np.exp(1j * phase[1]), 2.0 * np.exp(1j * phase[2])])
+    out0 = interpolate_along_water(levels, ids, known_values=values0, **kw)
+    amp0 = interpolate_along_water(levels, ids, known_values=np.abs(values0), **kw)
+    ph0 = interpolate_along_water(
+        levels,
+        ids,
+        water_contacts=contacts,
+        known_leaves=known[1:],
+        known_values=phase[1:],
+    )
+    np.testing.assert_allclose(np.abs(out0), amp0, rtol=1e-12)
+    inner = order[9:15]
+    np.testing.assert_allclose(np.angle(out0[inner]), ph0[inner], atol=1e-12)
+
+
+def test_realistic_scale_33_m_river_keeps_every_crossed_leaf_wet_and_connected():
+    levels, ids = _fine_region(13, (3.95, 4.15), (51.15, 51.35))
+    line = shapely.LineString([(4.0, 51.2), (4.04, 51.23), (4.07, 51.26), (4.1, 51.3)])
+    # 33 m wide: 16.5 m each side, in degrees of latitude and of longitude at this latitude
+    half_lat = 16.5 / 111_200.0
+    river = shapely.union_all(
+        [
+            shapely.box(
+                x - half_lat / np.cos(np.radians(y)),
+                y - half_lat,
+                x + half_lat / np.cos(np.radians(y)),
+                y + half_lat,
+            )
+            for x, y in shapely.segmentize(line, 0.0001).coords
+        ]
+    )
+    wet = water_fraction_from_polygons(levels, ids, polygons=river)
+    contacts = water_contacts_from_polygons(levels, ids, polygons=river)
+    walk = np.array(shapely.segmentize(line, 0.0003).coords)
+    crossed = np.unique(
+        leaves_containing(walk[:, 0].astype(np.float64), walk[:, 1].astype(np.float64), levels, ids)
+    )
+    assert crossed.size > 10 and crossed.min() >= 0
+    assert np.all(wet[crossed] > 0)
+    mask = water_component(levels, ids, wet_fraction=wet, water_contacts=contacts)
+    assert mask[crossed].all()
+    # in one component: the largest component holds every crossed leaf
+    assert water_component(
+        levels, ids, wet_fraction=wet, water_contacts=contacts, containing=tuple(walk[0])
+    )[crossed].all()

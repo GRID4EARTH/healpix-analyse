@@ -43,7 +43,7 @@
   `renumber_water_contacts` renumbers contacts after keeping a subset of the
   leaves; `water_component` keeps the connected water network that holds a point
   (or the largest); `interpolate_along_water` spreads values known at a few
-  leaves over the water graph as the harmonic field (conductance 1/length), which
+  leaves over the water graph as the harmonic field (conductance width/length), which
   is linear in length on a chain, constant beyond the last gauge and smooth on
   wide water, junctions and islands (complex values as amplitude and unwrapped
   phase). Polygons are longitude/latitude shapely geometries within
@@ -51,6 +51,16 @@
   functions raise an ImportError that says so.
 
 ### Changed
+- `interpolate_along_water` (review fixes): the conductance of a contact is now
+  `width / length` (shared edge on the ellipsoid, cut to the wet width of a river
+  narrower than the edge; new optional `wet_fraction=`) instead of `1 / length`,
+  so a channel crossing a level change is linear in distance (mid-channel value
+  66 became 50 in a 45 km test) and the result no longer depends on leaf size; a
+  `nan` or infinite known value raises a `ValueError` that names the station; a
+  known leaf with no water contact gives a `UserWarning`; the amplitude and the
+  phase of complex values share one sparse factorisation (`splu`). The docstring
+  of `water_fraction_from_polygons` now says to pass the wet subset, not the
+  whole set with `blocked`.
 - The duplicate, overlap and 2:1 error messages of the multi-order functions
   now name the first leaves at fault in input order (level, id, position).
 - Known, left for a follow-up: `multiorder_filter_operator` measures the
