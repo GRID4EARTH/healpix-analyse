@@ -266,3 +266,43 @@ area = leaf_area(levels)                    # m2 per leaf
 - `leaf_area` is the surface of the ellipsoid divided by `12 * 4**level`
   (`healpix_cell_area`), so the areas of a full set add up to the ellipsoid
   area.
+
+## Water on leaves
+
+`wet_fraction` and `water_contacts` come from water polygons (`shapely`, in
+longitude and latitude degrees; install the `water` extra) or from a fine
+HEALPix water mask. Everything is on `ellipsoid` (default `"WGS84"`), in metres.
+
+```python
+from healpix_analyse import (
+    interpolate_along_water, multiorder_water_distances, water_component,
+    water_contacts_from_polygons, water_fraction_from_mask,
+    water_fraction_from_polygons,
+)
+
+wet = water_fraction_from_polygons(levels, cell_ids, polygons, refine=4)
+# or: water_fraction_from_mask(levels, cell_ids, fine_ids, fine_level, fine_is_water)
+contacts = water_contacts_from_polygons(levels, cell_ids, polygons, wet_fraction=wet)
+mask = water_component(levels, cell_ids, wet, contacts, containing=(lon, lat))
+keep = np.flatnonzero(mask)            # the water network that holds the point
+d = multiorder_water_distances(
+    levels[keep], cell_ids[keep], max_distance_m=2e5,
+    wet_fraction=wet[keep], water_contacts=remapped_contacts,
+)
+values = interpolate_along_water(d, gauge_leaves, gauge_values)
+```
+
+- The fraction is sampled with `4**refine` equal-area sub-cells per leaf, so it
+  is a share of area on the ellipsoid; the error is about `2**-refine` for each
+  boundary crossing a leaf. A river much narrower than a sub-cell has fraction
+  0, but still joins leaves through `water_contacts_from_polygons`.
+- Two leaves are joined when they share an edge (not a corner) and the polygons
+  meet the shared stretch of it, shortened by `end_margin` at both ends. Two
+  leaves touching on land are not joined, and two water bodies that touch at a
+  land vertex stay apart. The result is the `water_contacts` of the distance
+  functions (positions, `first < second`); the positions refer to the leaves
+  given, so renumber them when you keep a subset.
+- `interpolate_along_water` is linear in water distance between the two known
+  leaves that bracket a leaf (nearest on both sides), constant beyond the last
+  one, `nan` out of reach of every known leaf; complex values are interpolated
+  as amplitude and phase along the shorter arc.

@@ -176,6 +176,13 @@ from healpix_analyse.leaf_set import (
     leaves_containing,
     validate_leaves,
 )
+from healpix_analyse.water import (
+    interpolate_along_water,
+    water_component,
+    water_contacts_from_polygons,
+    water_fraction_from_mask,
+    water_fraction_from_polygons,
+)
 
 # ---------------------------------------------------------------------------
 # AI layers: masked normalisation, pooling and positional encodings (#109)
@@ -370,6 +377,11 @@ __all__ = [
     "leaves_containing",
     "leaf_spacing",
     "leaf_area",
+    "interpolate_along_water",
+    "water_component",
+    "water_contacts_from_polygons",
+    "water_fraction_from_mask",
+    "water_fraction_from_polygons",
     "radial_filter_operator",
     "configure_radial_filter_cache",
     "radial_filter_cache_info",

@@ -31,6 +31,18 @@
   imported, the built-in search otherwise. The default of
   `multiorder_filter_operator` stays `"builtin"`; that of
   `multiorder_water_distances` is `"auto"`. SciPy was 4 to 5 times faster.
+- Water on leaves ("leaf-set building", module `healpix_analyse.water`, own
+  tests in `tests/test_water.py`): `water_fraction_from_polygons` (share of
+  each leaf inside water polygons, sampled with equal-area sub-cells on the
+  ellipsoid) and `water_fraction_from_mask` (from a fine HEALPix water mask)
+  give `wet_fraction`; `water_contacts_from_polygons` gives `water_contacts`
+  (edge-adjacent leaves whose shared edge meets water, so a river narrower
+  than a leaf joins the leaves it crosses and a vertex touched on land joins
+  nothing); `water_component` keeps the connected water network that holds a
+  point (or the largest); `interpolate_along_water` spreads values known at a
+  few leaves linearly in water distance (complex values as amplitude and
+  phase). New optional extra `water` (`shapely`, `scipy`) for the polygon
+  functions; they raise an ImportError that says so.
 
 ### Changed
 - The duplicate, overlap and 2:1 error messages of the multi-order functions
