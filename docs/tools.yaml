@@ -348,7 +348,7 @@ tools:
   tasks:
     - smooth a field held on cells of different levels (multi-order, adaptive refinement)
   keywords: [multi-order, MOC, mixed resolution, adaptive mesh, river, estuary, total conservation]
-  domain: a set of leaves given as (levels, cell_ids), 2:1 balanced (checked)
+  domain: a set of leaves given as (levels, cell_ids) or as zuniq, 2:1 balanced (checked)
   ordering: NESTED ids at each leaf's level
   ellipsoid: '"WGS84" (not validated; edge lengths always use WGS84)'
   io: returns a NumPy FilterOperator over the leaves in input order; apply it with apply_filter_operator
@@ -369,6 +369,46 @@ tools:
       use: gaussian_filter_operator
       page: conv/filter_operators
   optional_deps: "SciPy only for shortest_path=\"scipy\" (\"auto\" uses it when it can be imported)"
+
+- id: leaf_set
+  title: Leaf-set tools (mixed-level cells)
+  family: A
+  page: conv/multiorder_filter#leaf-set-tools
+  symbols: [validate_leaves, balance_leaves, leaf_adjacency, leaves_containing, leaf_spacing, leaf_area]
+  summary: >-
+    Check, repair and query a set of leaves of different levels (given as
+    NESTED levels and cell_ids or as ZUNIQ codes): validate duplicates,
+    overlap and 2:1 balance, split leaves to make a set balanced, list the
+    touching pairs, find the leaf that contains each point, and give the
+    spacing between leaf centres and the area of each leaf in metres.
+  tasks:
+    - check that a leaf set is valid input for multiorder_filter_operator
+    - make an unbalanced leaf set 2:1 balanced by splitting leaves
+    - find the leaf that contains a point (lon, lat)
+    - compare a kernel width with the spacing of the leaves
+    - get the area of each leaf in square metres
+  keywords: [leaf set, multi-order, 2:1 balance, zuniq, adjacency, point location, leaf spacing, cell area]
+  domain: a set of leaves given as (levels, cell_ids) or as zuniq, not overlapping
+  ordering: NESTED ids at each leaf's level, or ZUNIQ codes; the order of the input is kept (balance_leaves sorts by ZUNIQ)
+  ellipsoid: '"WGS84" by default (leaves_containing, leaf_spacing, leaf_area); "sphere" and other names known to healpix-geo and pyproj'
+  io: NumPy arrays in, NumPy arrays out (validate_leaves returns None)
+  differentiable: not applicable
+  gpu: no
+  nan: leaves_containing gives -1 for a point that is not finite
+  cost: >-
+    Vectorised in NumPy; leaves_containing is O(K * P * log N) for K levels,
+    P points and N leaves. The overlap and balance checks were not timed on
+    large sets.
+  pros:
+    - Messages name the first offending leaves.
+    - balance_leaves never merges and is idempotent.
+  cons:
+    - The neighbour search behind the checks, leaf_adjacency and leaf_spacing looks leaves up in a Python dictionary; it was not timed on large sets.
+  use_instead:
+    - when: the leaves are to be smoothed
+      use: multiorder_filter_operator
+      page: conv/multiorder_filter
+  optional_deps: none
 
 - id: filter_cache
   title: Filter caches

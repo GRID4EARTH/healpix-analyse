@@ -69,6 +69,7 @@ from dataclasses import dataclass
 
 import numpy as np
 from healpix_geo import nested
+from healpix_geo import zuniq as zuniq_codes
 
 from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 from healpix_analyse._neighbourhood import _wgs84_distance
@@ -125,30 +126,123 @@ def _key(level: np.ndarray | int, ids: np.ndarray) -> np.ndarray:
 
 
 def _check_no_overlap(levels: np.ndarray, cell_ids: np.ndarray) -> None:
+    """Raise ``ValueError`` on a duplicate or on a leaf inside another leaf.
+
+    The message names the first offending leaves in input order.
+    """
     keys = _key(levels, cell_ids)
-    if np.unique(keys).size != keys.size:
-        raise ValueError("The cell set contains duplicate cells.")
-    present = set(keys.tolist())
+    order = np.argsort(keys, kind="stable")
+    same = keys[order][1:] == keys[order][:-1]
+    if same.any():
+        a, b = sorted((int(order[np.argmax(same)]), int(order[np.argmax(same) + 1])))
+        raise ValueError(
+            "The cell set contains duplicate cells: the leaf of level "
+            f"{int(levels[a])} with id {int(cell_ids[a])} appears at positions {a} and {b}."
+        )
+    sorted_keys = keys[order]
+    inside = np.zeros(levels.size, dtype=bool)
+    outer = np.full(levels.size, -1, dtype=np.int64)
     for level in np.unique(levels):
         if level == 0:
             continue
-        ids = cell_ids[levels == level]
+        member = np.flatnonzero(levels == level)
+        ids = cell_ids[member]
         for up in range(1, int(level) + 1):
             ancestors = _key(level - up, ids >> (2 * up))
-            if any(a in present for a in ancestors.tolist()):
-                raise ValueError("The cell set overlaps: a leaf lies inside another leaf.")
+            at = np.minimum(np.searchsorted(sorted_keys, ancestors), sorted_keys.size - 1)
+            hit = sorted_keys[at] == ancestors
+            fresh = hit & ~inside[member]
+            inside[member[fresh]] = True
+            outer[member[fresh]] = order[at[fresh]]
+    if inside.any():
+        i = int(np.argmax(inside))
+        j = int(outer[i])
+        raise ValueError(
+            "The cell set overlaps: the leaf of level "
+            f"{int(levels[i])} with id {int(cell_ids[i])} (position {i}) lies inside the "
+            f"leaf of level {int(levels[j])} with id {int(cell_ids[j])} (position {j})."
+        )
+
+
+def _to_zuniq(levels: np.ndarray, cell_ids: np.ndarray) -> np.ndarray:
+    """ZUNIQ codes (``uint64``) of NESTED leaves, in the input order."""
+    return np.asarray(nested.to_zuniq(cell_ids.astype(np.uint64), levels.astype(np.uint8)))
+
+
+def _resolve_leaves(levels, cell_ids, zuniq) -> tuple[np.ndarray, np.ndarray]:
+    """Validated ``(levels, cell_ids)`` from either form of a leaf set.
+
+    The caller gives ``(levels, cell_ids)`` (NESTED) or ``zuniq`` (a
+    one-dimensional unsigned integer array of unique codes), not both.  The
+    order of the input is kept.
+    """
+    if zuniq is None:
+        if levels is None or cell_ids is None:
+            raise ValueError(
+                "Give the leaves as 'levels' and 'cell_ids', or as 'zuniq'; got neither."
+            )
+        return _validate_leaves(levels, cell_ids)
+    if levels is not None or cell_ids is not None:
+        raise ValueError(
+            "Give the leaves either as 'levels' and 'cell_ids' or as 'zuniq', not both."
+        )
+    code = np.asarray(zuniq)
+    if code.ndim != 1:
+        raise ValueError("'zuniq' must be a one-dimensional array.")
+    if not np.issubdtype(code.dtype, np.unsignedinteger):
+        raise ValueError(f"'zuniq' must be an unsigned integer array; got dtype {code.dtype}.")
+    if code.size == 0:
+        raise ValueError("The cell set is empty.")
+    order = np.argsort(code, kind="stable")
+    same = code[order][1:] == code[order][:-1]
+    if same.any():
+        k = int(np.argmax(same))
+        a, b = sorted((int(order[k]), int(order[k + 1])))
+        raise ValueError(
+            f"'zuniq' holds duplicates: value {int(code[a])} at positions {a} and {b}."
+        )
+    ids, depth = zuniq_codes.to_nested(code.astype(np.uint64))
+    ids = np.asarray(ids)
+    depth = np.asarray(depth).astype(np.int64)
+    if depth.min() < 0 or depth.max() > 29:
+        raise ValueError("'zuniq' holds a code that is not a valid cell (refinement level > 29).")
+    return _validate_leaves(depth, ids.astype(np.int64))
 
 
 def leaf_adjacency(
-    levels: np.ndarray, cell_ids: np.ndarray
+    levels: np.ndarray | None = None,
+    cell_ids: np.ndarray | None = None,
+    *,
+    zuniq: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Return the neighbour pairs of a mixed-level leaf set.
 
-    Returns ``(first, second, edge)``: positions in the input with
-    ``first < second``, and a boolean that is ``True`` when the two leaves
-    share (part of) an edge and ``False`` when they only touch at a corner.
-    Raises ``ValueError`` when the set overlaps or is not 2:1 balanced.
+    Parameters
+    ----------
+    levels, cell_ids
+        NESTED refinement level and cell id of each leaf (one-dimensional
+        integer arrays).
+    zuniq
+        The same leaves as ZUNIQ codes (one-dimensional, unsigned, unique),
+        instead of ``levels`` and ``cell_ids``: give exactly one of the two
+        forms.
+
+    Returns
+    -------
+    first, second, edge
+        Positions in the input with ``first < second`` (each pair once,
+        sorted by ``first * n + second``), and a boolean that is ``True`` when
+        the two leaves share (part of) an edge and ``False`` when they only
+        touch at a corner.  The contact of a pair is an edge contact as soon as
+        one of the leaf-level neighbour cells shares an edge.
+
+    Raises
+    ------
+    ValueError
+        When the set has duplicates, overlaps or is not 2:1 balanced (see
+        :func:`validate_leaves`).  A one-leaf set gives three empty arrays.
     """
+    levels, cell_ids = _resolve_leaves(levels, cell_ids, zuniq)
     return _leaf_contacts(levels, cell_ids)[:3]
 
 
@@ -181,10 +275,12 @@ def _leaf_contacts(levels: np.ndarray, cell_ids: np.ndarray):
                 hit = np.array([position.get(k, -1) for k in key], np.int64)
                 if up >= 2 and np.any(hit >= 0):
                     bad = source[hit >= 0][0]
+                    coarse = hit[hit >= 0][0]
                     raise ValueError(
                         "The cell set is not 2:1 balanced: the leaf of level "
                         f"{level} with id {int(cell_ids[bad])} touches a leaf "
-                        f"{up} levels coarser."
+                        f"{up} levels coarser (level {int(levels[coarse])}, "
+                        f"id {int(cell_ids[coarse])})."
                     )
                 found = np.where((found < 0) & (hit >= 0), hit, found)
             covered = found >= 0
@@ -792,9 +888,10 @@ def _validate_wet_fraction(wet_fraction, n: int) -> np.ndarray | None:
 
 
 def multiorder_water_distances(
-    levels: np.ndarray,
-    cell_ids: np.ndarray,
+    levels: np.ndarray | None = None,
+    cell_ids: np.ndarray | None = None,
     *,
+    zuniq: np.ndarray | None = None,
     max_distance_m: float,
     correction: str = "none",
     blocked: np.ndarray | None = None,
@@ -815,7 +912,7 @@ def multiorder_water_distances(
 
     Parameters
     ----------
-    levels, cell_ids
+    levels, cell_ids, zuniq
         As in :func:`multiorder_filter_operator`.
     max_distance_m
         Largest distance kept, in metres.  An operator for ``sigma_m`` and
@@ -845,6 +942,7 @@ def multiorder_water_distances(
     return _water_distances(
         levels,
         cell_ids,
+        zuniq=zuniq,
         max_distance_m=max_distance_m,
         correction=correction,
         blocked=blocked,
@@ -860,6 +958,7 @@ def _water_distances(
     levels,
     cell_ids,
     *,
+    zuniq,
     max_distance_m,
     correction,
     blocked,
@@ -880,7 +979,7 @@ def _water_distances(
     if correction not in _CORRECTIONS:
         raise ValueError(f"'correction' must be one of {_CORRECTIONS}; got {correction!r}.")
     _validate_positive_finite(max_distance_m, name="max_distance_m")
-    levels, cell_ids = _validate_leaves(levels, cell_ids)
+    levels, cell_ids = _resolve_leaves(levels, cell_ids, zuniq)
     n = levels.size
     blocked_mask = _validate_blocked(blocked, n)
     wet = _validate_wet_fraction(wet_fraction, n)
@@ -989,9 +1088,10 @@ def multiorder_filter_operator_from_distances(
 
 
 def multiorder_filter_operator(
-    levels: np.ndarray,
-    cell_ids: np.ndarray,
+    levels: np.ndarray | None = None,
+    cell_ids: np.ndarray | None = None,
     *,
+    zuniq: np.ndarray | None = None,
     sigma_m: float,
     truncate: float = 4.0,
     normalization: str = "source",
@@ -1012,6 +1112,12 @@ def multiorder_filter_operator(
         its NESTED id at that level.  Leaves must not overlap and must be
         2:1 balanced (touching leaves differ by at most one level).  A place
         without a leaf is land.
+    zuniq
+        The same leaves as ZUNIQ codes (``healpix_geo`` encoding; a
+        one-dimensional, unsigned, unique array), instead of ``levels`` and
+        ``cell_ids``.  Give exactly one of the two forms (``ValueError``
+        otherwise).  The operator is identical for both forms and follows the
+        order of the input.
     sigma_m
         Standard deviation of the Gaussian, in metres of distance through
         water.
@@ -1084,6 +1190,7 @@ def multiorder_filter_operator(
     distances = _water_distances(
         levels,
         cell_ids,
+        zuniq=zuniq,
         max_distance_m=truncate * sigma_m,
         correction=correction,
         blocked=blocked,

@@ -169,6 +169,13 @@ from healpix_analyse.kernel_pyramid import (
     kernel_lorentzian,
 )
 from healpix_analyse.large_conv import GaussianPlan, LargeConv, down_up_blur, gaussian_plan
+from healpix_analyse.leaf_set import (
+    balance_leaves,
+    leaf_area,
+    leaf_spacing,
+    leaves_containing,
+    validate_leaves,
+)
 
 # ---------------------------------------------------------------------------
 # AI layers: masked normalisation, pooling and positional encodings (#109)
@@ -196,6 +203,7 @@ from healpix_analyse.minkowski import (
 from healpix_analyse.morphology import binary_dilation, binary_erosion
 from healpix_analyse.multiorder_filter import (
     MultiorderDistances,
+    leaf_adjacency,
     multiorder_filter_operator,
     multiorder_filter_operator_from_distances,
     multiorder_water_distances,
@@ -356,6 +364,12 @@ __all__ = [
     "multiorder_water_distances",
     "multiorder_filter_operator_from_distances",
     "MultiorderDistances",
+    "leaf_adjacency",
+    "validate_leaves",
+    "balance_leaves",
+    "leaves_containing",
+    "leaf_spacing",
+    "leaf_area",
     "radial_filter_operator",
     "configure_radial_filter_cache",
     "radial_filter_cache_info",

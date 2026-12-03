@@ -8,6 +8,12 @@ that level); the result is a `FilterOperator` over the leaves in input order, to
 be applied with `apply_filter_operator`. **Land is a place without a leaf**,
 and leaves listed in the optional boolean `blocked` are land inside the set.
 
+`zuniq=` (the `healpix_geo` ZUNIQ codes, a one-dimensional unsigned array of
+unique values) can be given instead of `levels` and `cell_ids`, to
+`multiorder_filter_operator`, `multiorder_water_distances` and the tools
+below; give exactly one of the two forms. The operator is the same and follows
+the order of the input.
+
 ```{include} ../_generated/glance/multiorder_filter.md
 ```
 
@@ -217,3 +223,46 @@ for sigma in sigmas:                       # each at most sigma_max
   that only makes the three direct builds, the peak was 3340 MiB (`"none"`,
   SciPy) and 10101 MiB (`"lattice"`, SciPy) for release 2026.11.1, and 2474
   and 9468 MiB for the code of this page.
+
+## Leaf-set tools
+
+The checks and queries that the operator relies on are public, for sets given
+as `(levels, cell_ids)` or as `zuniq=`; lengths are in metres and areas in
+square metres on `ellipsoid` (default `"WGS84"`).
+
+```python
+from healpix_analyse import (
+    balance_leaves, leaf_adjacency, leaf_area, leaf_spacing,
+    leaves_containing, validate_leaves,
+)
+
+validate_leaves(levels, cell_ids)           # None, or ValueError naming the leaves
+levels, cell_ids = balance_leaves(levels, cell_ids)   # split until 2:1 balanced
+first, second, edge = leaf_adjacency(levels, cell_ids)
+index = leaves_containing(lon, lat, levels, cell_ids)  # -1: no leaf
+spacing = leaf_spacing(levels, cell_ids)    # m to the nearest adjacent centre
+area = leaf_area(levels)                    # m2 per leaf
+```
+
+- `validate_leaves` raises on a duplicate, on a leaf inside another leaf, and on
+  a 2:1 imbalance, in this order, naming the first leaves at fault. The
+  neighbourhood is that of the operator: for a leaf of level `l`, the eight
+  cells of level `l` around it (edge or corner) are looked up, and the leaf is
+  too fine if one of them lies in a leaf two or more levels coarser.
+- `balance_leaves` splits such coarse leaves into their four children until none
+  is left. It never merges, covers the same area and returns a balanced set
+  unchanged, so it is idempotent. The result is sorted by ZUNIQ code (and is a
+  ZUNIQ array when `zuniq=` was given). `connectivity="edge"` balances edge
+  contacts only, and the result may still fail `validate_leaves`.
+- `leaves_containing` makes one `lonlat_to_healpix` call and one binary search
+  per level present: `O(K * P * log N)` for `K` levels, `P` points and `N`
+  leaves. The leaves must not overlap (not checked there).
+- `leaf_spacing` is the geodesic distance from each leaf centre to the nearest
+  adjacent leaf centre (`inf` for a leaf with no neighbour); its minimum,
+  `leaf_spacing(...).min()`, is the number to compare `sigma_m` with. On a
+  uniform set it equals the smallest `healpix_geo` distance to the eight
+  neighbouring cells, which is within about 30 % of the cell size
+  `sqrt(area)`.
+- `leaf_area` is the surface of the ellipsoid divided by `12 * 4**level`
+  (`healpix_cell_area`), so the areas of a full set add up to the ellipsoid
+  area.

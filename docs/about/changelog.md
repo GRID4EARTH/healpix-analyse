@@ -3,6 +3,17 @@
 ## Unreleased
 
 ### Added
+- Leaf-set tools for mixed-level cells, exported from the package:
+  `validate_leaves` (duplicates, overlap and 2:1 balance, with messages that
+  name the first offending leaves), `balance_leaves` (split leaves until the
+  set is 2:1 balanced, never merges, idempotent, `connectivity=`),
+  `leaf_adjacency` (now public), `leaves_containing` (the leaf that holds each
+  point, `-1` if none), `leaf_spacing` (metres to the nearest adjacent leaf
+  centre) and `leaf_area` (square metres per leaf), all with
+  `ellipsoid="WGS84"` as default where it applies.
+- `zuniq=` in place of `levels, cell_ids` for `multiorder_filter_operator`,
+  `multiorder_water_distances`, `leaf_adjacency` and the tools above; the
+  operator is identical and keeps the caller's order.
 - `multiorder_water_distances` and `multiorder_filter_operator_from_distances`:
   the search through water of `multiorder_filter_operator` is done once, up to
   a maximum distance, and the operator of every `sigma_m` with
@@ -22,6 +33,8 @@
   `multiorder_water_distances` is `"auto"`. SciPy was 4 to 5 times faster.
 
 ### Changed
+- The duplicate, overlap and 2:1 error messages of the multi-order functions
+  now name the leaves at fault (level, id, position).
 - `multiorder_filter_operator` is now built from
   `multiorder_water_distances` and `multiorder_filter_operator_from_distances`;
   its results are unchanged.
