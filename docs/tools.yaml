@@ -1949,3 +1949,40 @@ tools:
       use: the tools of family A
       page: conv/index
   optional_deps: SciPy
+
+- id: leaf_values
+  title: Values onto leaves (mixed-level cells)
+  family: A
+  page: conv/multiorder_filter#values-onto-leaves
+  symbols: [aggregate_to_leaves, raster_to_leaves, field_to_leaves, FieldOnLeaves]
+  summary: >-
+    Put gridded values on a set of leaves of different levels: per-leaf
+    statistics (count, mean, std, min, max, shares beyond a threshold, valid
+    fraction) of a field on HEALPix at one level or of a lat/lon raster, and
+    the value of a single-level field at each leaf (containing cell or
+    nearest valid cell with its distance in metres).
+  tasks:
+    - bathymetry statistics per leaf from a map on HEALPix
+    - ocean-model temperature per leaf, with a time axis
+    - lat/lon raster statistics per leaf
+    - nearest valid cell of a field to each leaf, with the distance in metres
+  keywords: [leaf set, multi-order, aggregation, bathymetry, per-leaf statistics, nearest valid cell, raster, zuniq]
+  domain: leaves given as (levels, cell_ids) or zuniq, not overlapping; source on HEALPix at one NESTED level or a lat/lon raster
+  ordering: NESTED ids; results in the order of the leaves
+  ellipsoid: '"WGS84" by default (raster_to_leaves, field_to_leaves)'
+  io: NumPy arrays in, NumPy arrays (dict, or FieldOnLeaves) out
+  differentiable: not applicable
+  gpu: no
+  nan: NaN values and cells outside valid are not counted; leaves with no counted cell give count 0 and NaN
+  cost: >-
+    Vectorised (sort, binary search, bincount, reduceat); 10^7 source cells and
+    20,000 leaves in 3.7 s. The nearest rule needs SciPy (k-d tree).
+  pros:
+    - Generic, no study-specific code; geodesic distances in metres.
+  cons:
+    - raster_to_leaves samples pixel centres; leaves smaller than a pixel may get none.
+    - min, max and shares are exact only from the finest source level.
+  use_instead:
+    - when: the leaves are to be smoothed
+      use: multiorder_filter_operator
+      page: conv/multiorder_filter

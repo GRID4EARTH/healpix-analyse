@@ -3,6 +3,13 @@
 ## Unreleased
 
 ### Added
+- Values onto leaves (`healpix_analyse.leaf_values`, the leaf-set building part):
+  `aggregate_to_leaves` (count, mean, std, min, max, shares beyond thresholds and
+  valid fraction per leaf of a field on HEALPix at one level, vectorised),
+  `raster_to_leaves` (the same for a lat/lon raster through `leaves_containing`,
+  optional nearest-pixel fallback) and `field_to_leaves` (a single-level field
+  read at each leaf, `rule="parent"` or `"nearest"` valid cell with the geodesic
+  distance in metres, any leading time axis). `ellipsoid="WGS84"` by default.
 - Leaf-set tools for mixed-level cells, exported from the package:
   `validate_leaves` (duplicates, overlap and 2:1 balance, with messages that
   name the first offending leaves), `balance_leaves` (split leaves until the

@@ -176,6 +176,12 @@ from healpix_analyse.leaf_set import (
     leaves_containing,
     validate_leaves,
 )
+from healpix_analyse.leaf_values import (
+    FieldOnLeaves,
+    aggregate_to_leaves,
+    field_to_leaves,
+    raster_to_leaves,
+)
 
 # ---------------------------------------------------------------------------
 # AI layers: masked normalisation, pooling and positional encodings (#109)
@@ -370,6 +376,10 @@ __all__ = [
     "leaves_containing",
     "leaf_spacing",
     "leaf_area",
+    "aggregate_to_leaves",
+    "raster_to_leaves",
+    "field_to_leaves",
+    "FieldOnLeaves",
     "radial_filter_operator",
     "configure_radial_filter_cache",
     "radial_filter_cache_info",
