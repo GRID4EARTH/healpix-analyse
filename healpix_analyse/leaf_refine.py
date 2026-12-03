@@ -22,6 +22,7 @@ project) and lengths in metres.
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Callable
 
 import numpy as np
@@ -60,13 +61,38 @@ def _from_zuniq(code: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return np.asarray(depth).astype(np.int64), np.asarray(ids).astype(np.int64)
 
 
-def _same_level(ids, level: int, what: str) -> np.ndarray:
-    """Validated int64 ids of cells that all have ``level`` (public checks only)."""
+def _same_level(ids, level: int, what: str, unique: bool = False) -> np.ndarray:
+    """Validated int64 ids of cells that all have ``level``: range and uniqueness only.
+
+    With ``unique=True`` repeated ids are merged instead of rejected.
+    """
     ids = np.asarray(ids)
     if ids.ndim != 1 or not np.issubdtype(ids.dtype, np.integer):
         raise ValueError(f"'{what}' must be a one-dimensional integer array of NESTED ids.")
-    validate_leaves(np.full(ids.shape, level, dtype=np.int64), ids)  # range, duplicates
+    if unique:
+        ids = np.unique(ids)
+    validate_leaves(np.full(ids.shape, level, dtype=np.int64), ids, balanced=False)
     return ids.astype(np.int64)
+
+
+def _warn_outside(forced, covered_levels: np.ndarray, covered_ids: np.ndarray) -> None:
+    """Warn about forced cells that overlap none of the leaves (they have no effect)."""
+    cl = forced.cell_level
+    hit = np.zeros(forced.cells.size, dtype=bool)
+    for level in np.unique(covered_levels):
+        level = int(level)
+        ids = covered_ids[covered_levels == level]
+        if level <= cl:
+            hit |= np.isin(forced.cells >> (2 * (cl - level)), ids)
+        else:
+            hit |= np.isin(forced.cells, np.unique(ids >> (2 * (level - cl))))
+    if not hit.all():
+        warnings.warn(
+            f"{int((~hit).sum())} of the {forced.cells.size} forced cells lie outside the region "
+            "and have no effect.",
+            UserWarning,
+            stacklevel=3,
+        )
 
 
 def _region_cells(region, region_zuniq, min_level) -> tuple[np.ndarray, bool]:
@@ -99,7 +125,7 @@ class _Force:
         level = _check_level("level", level)
         if level > max_level:
             raise ValueError(f"The forced level ({level}) is above 'max_level' ({max_level}).")
-        self.cells = np.unique(_same_level(cells, cell_level, "cells"))
+        self.cells = _same_level(cells, cell_level, "cells", unique=True)
         self.cell_level = cell_level
         self.level = level
 
@@ -182,9 +208,11 @@ def optimal_leaves(
     penalty
         Price of one leaf, in the unit of ``cost`` (finite, ``>= 0``).
     can_split
-        Optional ``can_split(levels, cell_ids) -> bool array``, asked only for
-        cells that the cost alone would split.  ``False`` keeps the cell as a
-        leaf and its descendants are never evaluated.  Use it to bound the
+        Optional ``can_split(levels, cell_ids) -> bool array``, asked, in one
+        call per level, for every cell with ``cost > 3 * penalty`` (not
+        chunked; forced cells are not asked, and their answer would be
+        ignored).  ``False`` keeps the cell as a leaf and its descendants are
+        never evaluated.  Use it to bound the
         work, for example "this cell holds no data finer than level 12".
     force
         Optional ``(cells, cell_level, level)``: every leaf that overlaps one
@@ -210,16 +238,21 @@ def optimal_leaves(
     split costs at least ``penalty`` and the cost is not negative, a split has
     a price of at least ``4 * penalty``, against ``cost + penalty`` for the
     whole cell: a cell with ``cost <= 3 * penalty`` is a leaf, whatever its
-    descendants, and they are not evaluated.  This is exact (not an
-    approximation) and is applied top-down, level by level, together with
-    ``can_split``.  ``cost`` is therefore called once for every cell of the
-    *candidate tree* ``N`` (not for all ``n_region * 4**(max_level -
-    min_level)`` cells), in chunks of ``chunk_size``; time is ``O(N)`` numpy
-    operations plus the ``cost`` calls, and memory about 26 bytes per
-    candidate cell (ids, cost, flags, best price), all levels kept at once.
-    With a field that is smooth almost everywhere ``N`` is a small fraction of
-    the full tree.  The worst case (all costs large, ``penalty`` tiny, no
-    ``can_split``) is the full tree.
+    descendants, and they are not evaluated.  This is exact (up to the
+    floating-point rounding of ``3 * penalty``, not an approximation) and is
+    applied top-down, level by level, together with ``can_split``.  ``cost``
+    is therefore called once for every cell of the *candidate tree* ``N`` (not
+    for all ``n_region * (4**(L + 1) - 1) / 3`` cells of the full tree, with
+    ``L = max_level - min_level``), in chunks of ``chunk_size``.  Time is
+    ``O(N)`` numpy operations plus the ``cost`` calls, and memory about 35
+    bytes per candidate cell (measured peak 33 to 36; ids, cost, flags, best
+    price, all levels kept at once).  The worst case (all costs large,
+    ``penalty`` tiny, no ``can_split``) is the full tree: 247 level-8 cells
+    down to level 15 are 5.4 million cells, 0.2 s and about 200 MB for the DP.
+    With ``balance=True`` the balancing can dominate time and memory beyond
+    about 1e5 leaves (``balance_leaves`` took 13 s from 322 thousand to 564
+    thousand leaves, and the whole call 11 s against 0.4 s for the DP on a
+    noise cost of that size); a faster balance is a follow-up.
 
     See Also
     --------
@@ -234,6 +267,8 @@ def optimal_leaves(
         raise ValueError("'chunk_size' must be a positive integer.")
     cur, as_zuniq = _region_cells(region, region_zuniq, min_level)
     forced = _Force(force, max_level) if force is not None else None
+    if forced is not None:
+        _warn_outside(forced, np.full(cur.size, min_level, dtype=np.int64), cur)
 
     ids_by_level, cost_by_level, expand_by_level = [], [], []
     for level in range(min_level, max_level + 1):
@@ -311,8 +346,9 @@ def refine_leaves(
     zuniq
         The same leaves as ZUNIQ codes.
     split
-        The rule.  It is called with ``int64`` arrays of the same length and
-        returns one boolean per cell.  It must depend only on the cell, because
+        The rule.  It is called with ``int64`` arrays of the same length, **all
+        of one level in a call** (``levels`` is constant), and returns one
+        boolean per cell.  It must depend only on the cell, because
         a leaf that did not split is not asked again.
     max_level
         Leaves of this level or finer are never split (``<= 29``).
@@ -332,36 +368,42 @@ def refine_leaves(
 
     Notes
     -----
-    The rule is evaluated once per leaf created, ``O(L)`` numpy calls for
-    ``L`` levels of refinement.  The input is checked (duplicates, overlap) by
-    :func:`balance_leaves`, whose result is discarded.
+    The rule is evaluated once per leaf created, in one call per level present
+    (``O(L)`` calls for ``L`` levels of refinement), so a rule written for one
+    level at a time is correct on a mixed-level start set and the result does
+    not depend on the order of the input.  The input is checked for duplicates
+    and overlap (``validate_leaves(balanced=False)``), not for 2:1 balance.
+    Forced cells that overlap none of the leaves raise a ``UserWarning``.
     """
     _check_level("max_level", max_level)
     as_zuniq = zuniq is not None
-    # public checks: shape, ranges, duplicates, overlap (the balanced copy is not used)
-    balance_leaves(levels, cell_ids, zuniq=zuniq)
+    validate_leaves(levels, cell_ids, zuniq=zuniq, balanced=False)  # ranges, duplicates, overlap
     if as_zuniq:
         levels, ids = _from_zuniq(zuniq)
     else:
         levels, ids = np.asarray(levels).astype(np.int64), np.asarray(cell_ids).astype(np.int64)
     forced = _Force(force, max_level) if force is not None else None
+    if forced is not None:
+        _warn_outside(forced, levels, ids)
     done_levels, done_ids = [], []
     active_levels, active_ids = levels, ids
     while active_ids.size:
         want = np.zeros(active_ids.size, dtype=bool)
-        below = active_levels < max_level
-        if below.any():
-            answer = np.asarray(split(active_levels[below], active_ids[below]), dtype=bool)
-            if answer.shape != (int(below.sum()),):
+        for level in np.unique(active_levels[active_levels < max_level]):
+            level = int(level)
+            at = np.flatnonzero(active_levels == level)
+            # one level per call, as in optimal_leaves: the rule never sees mixed levels
+            answer = np.asarray(
+                split(np.full(at.size, level, dtype=np.int64), active_ids[at]), dtype=bool
+            )
+            if answer.shape != at.shape:
                 raise ValueError(
                     f"'split' must return one boolean per cell: got shape {answer.shape} "
-                    f"for {int(below.sum())} cells."
+                    f"for {at.size} cells of level {level}."
                 )
-            want[below] = answer
-        if forced is not None:
-            for level in np.unique(active_levels[below]):
-                at = np.flatnonzero(below & (active_levels == level))
-                want[at] |= forced.mask(int(level), active_ids[at])
+            want[at] = answer
+            if forced is not None:
+                want[at] |= forced.mask(level, active_ids[at])
         done_levels.append(active_levels[~want])
         done_ids.append(active_ids[~want])
         active_levels = np.repeat(active_levels[want] + 1, 4)

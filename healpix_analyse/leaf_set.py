@@ -52,6 +52,7 @@ def validate_leaves(
     cell_ids: np.ndarray | None = None,
     *,
     zuniq: np.ndarray | None = None,
+    balanced: bool = True,
 ) -> None:
     """Check that a set of leaves is valid input for the multi-order tools.
 
@@ -80,13 +81,22 @@ def validate_leaves(
         NESTED refinement level and cell id of each leaf.
     zuniq
         The same leaves as ZUNIQ codes, instead of ``levels`` and ``cell_ids``.
+    balanced
+        ``True`` (default): all four checks.  ``False``: checks 1 to 3 only
+        (a set that is not 2:1 balanced is accepted).  The neighbour search of
+        check 4 is the expensive part (seconds for hundreds of thousands of
+        leaves), so use ``False`` when only duplicates and overlap matter, for
+        example for the start leaves of a refinement.
 
     See Also
     --------
     balance_leaves : makes an unbalanced set valid by splitting leaves.
     """
     levels, cell_ids = _resolve_leaves(levels, cell_ids, zuniq)
-    _leaf_contacts_validated(levels, cell_ids)  # duplicates, overlap, then 2:1 balance
+    if balanced:
+        _leaf_contacts_validated(levels, cell_ids)  # duplicates, overlap, then 2:1 balance
+    else:
+        _check_no_overlap(levels, cell_ids)
 
 
 def balance_leaves(

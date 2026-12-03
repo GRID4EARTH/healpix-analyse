@@ -603,3 +603,134 @@ def test_force_validation_errors():
         force_cells(
             np.array([MIN, MIN]), start[[0, 0]], cells=cells, cell_level=MIN + 1, level=MIN + 1
         )
+
+
+# --------------------------------------------------------------------------- review fixes
+def _mixed_start():
+    """Mixed-level, unbalanced start set: the DP optimum of the depth field."""
+    roots = _roots(2)
+    return optimal_leaves(
+        _depth_cost(MIN + 4), region=roots, min_level=MIN, max_level=MIN + 4, penalty=5.0,
+        balance=False,
+    )  # fmt: skip
+
+
+def test_refine_calls_the_rule_one_level_at_a_time():
+    lv0, ids0 = _mixed_start()
+    assert np.unique(lv0).size >= 3
+    lon, lat = _line_points()
+    seen = []
+    inner = _line_rule(ELL, lon, lat)
+
+    def rule(levels, ids):
+        assert np.all(levels == levels[0])
+        seen.append(int(levels[0]))
+        return inner(levels, ids)
+
+    lv, ids = refine_leaves(lv0, ids0, split=rule, max_level=MIN + 6, balance=False)
+    assert len(set(seen)) >= 3
+    # a level-by-level rule must give every leaf its own answer: compare with a per-cell reference
+    # (the rule applied to each leaf and its descendants alone, one cell at a time)
+    ref = []
+    stack = list(zip(lv0.tolist(), ids0.tolist()))
+    while stack:
+        level, cid = stack.pop()
+        if level < MIN + 6 and inner(np.array([level]), np.array([cid]))[0]:
+            stack.extend((level + 1, 4 * cid + j) for j in range(4))
+        else:
+            ref.append((level, cid))
+    assert _pairs(lv, ids) == sorted(ref)
+
+
+def test_refine_does_not_depend_on_the_input_order():
+    lv0, ids0 = _mixed_start()
+    lon, lat = _line_points()
+    rule = _line_rule(ELL, lon, lat)
+    a = refine_leaves(lv0, ids0, split=rule, max_level=MIN + 6)
+    order = np.random.default_rng(3).permutation(lv0.size)
+    b = refine_leaves(lv0[order], ids0[order], split=rule, max_level=MIN + 6)
+    assert np.array_equal(a[0], b[0]) and np.array_equal(a[1], b[1])
+    validate_leaves(*a)
+
+
+def test_no_balance_search_when_balance_is_off(monkeypatch):
+    """Inputs are checked for duplicates and overlap only (the neighbour search is slow)."""
+    import healpix_analyse.leaf_set as leaf_set
+
+    def boom(*args, **kwargs):
+        raise AssertionError("the 2:1 neighbour search must not run")
+
+    monkeypatch.setattr(leaf_set, "_leaf_contacts_validated", boom)
+    roots = _roots(2)
+    zero = lambda lev, i: np.zeros(i.size)  # noqa: E731
+    optimal_leaves(
+        lambda lev, i: np.ones(i.size),
+        region=roots,
+        min_level=MIN,
+        max_level=MIN + 2,
+        penalty=0.0,
+        force=(np.array([int(roots[0]) * 16]), MIN + 2, MIN + 2),
+        balance=False,
+    )
+    lv, ids = _mixed_start()
+    refine_leaves(lv, ids, split=lambda lev, i: np.zeros(i.size, bool), max_level=MIN + 5,
+                  balance=False)  # fmt: skip
+    force_cells(lv, ids, cells=np.array([int(roots[0]) * 16]), cell_level=MIN + 2, level=MIN + 3,
+                balance=False)  # fmt: skip
+    del zero
+
+
+def test_forced_cells_may_repeat_but_region_may_not():
+    roots = _roots(2)
+    target = int(roots[0]) * 16 + 5
+    lv, ids = force_cells(
+        np.full(roots.size, MIN),
+        roots,
+        cells=np.array([target, target]),
+        cell_level=MIN + 2,
+        level=MIN + 2,
+        balance=False,
+    )
+    assert np.any((lv == MIN + 2) & (ids == target))
+
+
+def test_forced_cells_outside_the_region_warn():
+    roots = _roots(2)
+    far = np.array([int(roots[0]) * 16 + 5, 12 * 4 ** (MIN + 2) - 1])  # the second is far away
+    with pytest.warns(UserWarning, match="1 of the 2 forced cells"):
+        force_cells(np.full(roots.size, MIN), roots, cells=far, cell_level=MIN + 2, level=MIN + 2)
+    with pytest.warns(UserWarning, match="1 of the 2 forced cells"):
+        optimal_leaves(
+            lambda lev, i: np.zeros(i.size),
+            region=roots,
+            min_level=MIN,
+            max_level=MIN + 2,
+            penalty=1.0,
+            force=(far, MIN + 2, MIN + 2),
+        )
+    # no warning when every forced cell is inside the leaves
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        force_cells(
+            np.full(roots.size, MIN), roots, cells=far[:1], cell_level=MIN + 2, level=MIN + 2
+        )
+
+
+def test_forced_cells_warning_with_leaves_finer_than_the_cells():
+    import warnings
+
+    root = int(_roots(1)[0])
+    kids = 4**1 * root + np.arange(4)
+    grand = (4 * kids[:, None] + np.arange(4)).ravel()  # level MIN + 2 leaves
+    lv = np.full(grand.size, MIN + 2)
+    inside = np.array([root * 4])  # level MIN + 1 cell holding some leaves
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        force_cells(lv, grand, cells=inside, cell_level=MIN + 1, level=MIN + 2, balance=False)
+    with pytest.warns(UserWarning, match="1 of the 1 forced cells"):
+        force_cells(
+            lv, grand, cells=np.array([12 * 4 ** (MIN + 1) - 1]), cell_level=MIN + 1,
+            level=MIN + 2, balance=False,
+        )  # fmt: skip

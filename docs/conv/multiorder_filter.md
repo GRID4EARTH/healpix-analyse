@@ -297,18 +297,24 @@ levels, cell_ids = force_cells(levels, cell_ids, cells=water12, cell_level=12, l
 
 - `optimal_leaves`: a cell with `cost <= 3 * penalty` cannot be split with
   profit (a split has at least four leaves of `penalty` each), so it is a leaf
-  and its descendants are not evaluated: `cost` is called once for every cell
-  of the *candidate tree*, not for the `n_region * 4**(max_level - min_level)`
-  cells of the full tree. Memory is about 26 bytes per candidate cell. On a
-  region of 119 level-8 cells (3 degrees by 2.5) with `max_level=15` and a
+  and its descendants are not evaluated (exact, up to the rounding of
+  `3 * penalty`): `cost` is called once for every cell of the *candidate
+  tree*, not for the `n_region * (4**(L + 1) - 1) / 3` cells of the full tree
+  (`L = max_level - min_level`). Memory is about 35 bytes per candidate cell.
+  On a region of 119 level-8 cells (3 degrees by 2.5) with `max_level=15` and a
   synthetic depth field, 3.7 thousand to 31 thousand of 1.9 million cells were
-  evaluated for `penalty` from 1500 to 15 (the full tree, with a cost that
-  never prunes, took 0.04 s for the dynamic programme and about 340 MiB).
+  evaluated for `penalty` from 1500 to 15. The full tree (a cost that never
+  prunes, 247 level-8 cells down to level 15, 5.4 million cells) took 0.2 s
+  for the dynamic programme and about 200 MB. With `balance=True` the
+  balancing dominates time and memory beyond about 1e5 leaves (`balance_leaves`
+  13 s for 322 thousand to 564 thousand leaves); speeding it up is a follow-up.
   The number of leaves does not increase with `penalty`; a tie keeps the
   coarser cell. Balancing then splits some leaves, so the balanced set is not
   the optimum any more (`balance=False` returns the optimum).
-- `refine_leaves` evaluates the rule once for each leaf created; it must depend
-  on the cell only.
+- `refine_leaves` evaluates the rule once for each leaf created, in one call
+  per level (as `cost` and `can_split`), so a rule written for one level at a
+  time works on a mixed-level start set; it must depend on the cell only. The
+  start leaves are checked with `validate_leaves(..., balanced=False)`.
 - `region` is given as NESTED ids of level `min_level` or as `region_zuniq`; the
   start leaves of `refine_leaves` and `force_cells` as `(levels, cell_ids)` or
   `zuniq=`. The output has the form of the input, sorted by ZUNIQ code.

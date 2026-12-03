@@ -11,7 +11,8 @@
   splits or `max_level`) and `force_cells` (keep the leaves that overlap given
   cells at a minimum level; also `force=` in the two builders). The results are
   2:1 balanced (`balance=False` to skip), sorted by ZUNIQ code, and given as
-  NESTED or `zuniq` like the input.
+  NESTED or `zuniq` like the input. `validate_leaves(..., balanced=False)`
+  skips the 2:1 check (duplicates and overlap only).
 - Leaf-set tools for mixed-level cells, exported from the package:
   `validate_leaves` (duplicates, overlap and 2:1 balance, with messages that
   name the first offending leaves), `balance_leaves` (split leaves until the
