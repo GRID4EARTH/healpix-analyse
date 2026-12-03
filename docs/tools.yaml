@@ -438,10 +438,11 @@ tools:
     optimal_leaves evaluates the cost once per cell of the candidate tree
     (cells with cost <= 3 * penalty are not split; exact up to rounding), about
     35 bytes per candidate cell; 119 level-8 cells to level 15: 3.7 to 31
-    thousand of 1.9 million cells; the full tree of 247 level-8 cells to level
+    thousand of 2.6 million cells; the full tree of 247 level-8 cells to level
     15 (5.4 million cells) takes 0.2 s for the DP. With balancing, time and
-    memory are dominated by balance_leaves beyond about 1e5 leaves (13 s for
-    322 thousand to 564 thousand leaves; a faster balance is a follow-up).
+    memory are dominated by balance_leaves beyond about 1e5 leaves (noise cost,
+    247 level-8 cells to level 15: DP 0.4 s, whole call 11 s; a faster balance
+    is a follow-up).
   pros:
     - Exact pruning, no approximation.
     - Result balanced and validated by validate_leaves.

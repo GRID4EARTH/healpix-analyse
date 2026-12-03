@@ -697,9 +697,9 @@ def test_forced_cells_may_repeat_but_region_may_not():
 def test_forced_cells_outside_the_region_warn():
     roots = _roots(2)
     far = np.array([int(roots[0]) * 16 + 5, 12 * 4 ** (MIN + 2) - 1])  # the second is far away
-    with pytest.warns(UserWarning, match="1 of the 2 forced cells"):
+    with pytest.warns(UserWarning, match="1 of the 2 forced 'cells'"):
         force_cells(np.full(roots.size, MIN), roots, cells=far, cell_level=MIN + 2, level=MIN + 2)
-    with pytest.warns(UserWarning, match="1 of the 2 forced cells"):
+    with pytest.warns(UserWarning, match="1 of the 2 forced 'cells'"):
         optimal_leaves(
             lambda lev, i: np.zeros(i.size),
             region=roots,
@@ -729,8 +729,157 @@ def test_forced_cells_warning_with_leaves_finer_than_the_cells():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         force_cells(lv, grand, cells=inside, cell_level=MIN + 1, level=MIN + 2, balance=False)
-    with pytest.warns(UserWarning, match="1 of the 1 forced cells"):
+    with pytest.warns(UserWarning, match="1 of the 1 forced 'cells'"):
         force_cells(
             lv, grand, cells=np.array([12 * 4 ** (MIN + 1) - 1]), cell_level=MIN + 1,
             level=MIN + 2, balance=False,
         )  # fmt: skip
+
+
+# --------------------------------------------------------------------------- second review
+def test_zuniq_region_skips_the_balance_search(monkeypatch):
+    import healpix_analyse.leaf_set as leaf_set
+
+    def boom(*args, **kwargs):
+        raise AssertionError("the 2:1 neighbour search must not run")
+
+    monkeypatch.setattr(leaf_set, "_leaf_contacts_validated", boom)
+    roots = _roots(2)
+    code = optimal_leaves(
+        lambda lev, i: np.ones(i.size),
+        region_zuniq=_to_zuniq(np.full(roots.size, MIN), roots),
+        min_level=MIN,
+        max_level=MIN + 1,
+        penalty=0.0,
+        balance=False,
+    )
+    assert code.dtype == np.uint64
+
+
+def test_can_split_never_sees_a_forced_cell():
+    roots = _roots(2)
+    target = int(roots[0]) * 16 + 5
+    asked = []
+
+    def can_split(levels, ids):
+        asked.extend(zip(levels.tolist(), ids.tolist()))
+        return np.ones(ids.size, dtype=bool)
+
+    optimal_leaves(
+        lambda lev, i: np.full(i.size, 100.0),
+        region=roots,
+        min_level=MIN,
+        max_level=MIN + 2,
+        penalty=1.0,
+        can_split=can_split,
+        force=(np.array([target]), MIN + 2, MIN + 2),
+        balance=False,
+    )
+    assert asked
+    forced_ancestors = {(MIN, int(roots[0])), (MIN + 1, target >> 2)}
+    assert not forced_ancestors & set(asked)
+
+
+def test_refine_makes_one_rule_call_per_level():
+    lv0, ids0 = optimal_leaves(
+        _depth_cost(MIN + 5), region=_roots(2), min_level=MIN, max_level=MIN + 5,
+        penalty=50.0, balance=False,
+    )  # fmt: skip
+    n_levels = np.unique(lv0).size
+    assert n_levels >= 4
+    calls = []
+
+    def rule(levels, ids):
+        calls.append(int(levels[0]))
+        return ids % 3 == 0
+
+    refine_leaves(lv0, ids0, split=rule, max_level=MIN + 7, balance=False)
+    assert len(calls) == len(set(calls))  # no level asked twice
+    assert calls == sorted(calls)
+    assert len(calls) >= n_levels
+    assert len(calls) == MIN + 7 - int(lv0.min())  # every level below max_level, once
+
+
+@pytest.mark.parametrize("empty", [np.array([], dtype=np.int64), []])
+def test_empty_forced_cells_are_a_no_op(empty):
+    roots = _roots(2)
+    lv0 = np.full(roots.size, MIN)
+    with warnings_as_errors():
+        lv, ids = force_cells(lv0, roots, cells=empty, cell_level=MIN + 2, level=MIN + 2)
+        assert np.array_equal(ids, np.sort(roots)) and np.all(lv == MIN)
+        lv, ids = optimal_leaves(
+            lambda lev, i: np.zeros(i.size),
+            region=roots,
+            min_level=MIN,
+            max_level=MIN + 1,
+            penalty=1.0,
+            force=(empty, MIN + 2, MIN + 1),
+        )
+        assert lv.size == roots.size
+
+
+def warnings_as_errors():
+    import warnings
+
+    ctx = warnings.catch_warnings()
+
+    class _Ctx:
+        def __enter__(self):
+            ctx.__enter__()
+            warnings.simplefilter("error")
+
+        def __exit__(self, *exc):
+            return ctx.__exit__(*exc)
+
+    return _Ctx()
+
+
+def test_cost_rounding_noise_is_tolerated_but_negative_values_raise():
+    roots = _roots(2)
+    kw = dict(region=roots, min_level=MIN, max_level=MIN, penalty=1.0)
+
+    def noisy(levels, ids):
+        out = np.ones(ids.size)
+        out[0] = -3e-11  # rounding of a variance formula
+        return out
+
+    lv, _ = optimal_leaves(noisy, **kw)
+    assert lv.size == roots.size
+    with pytest.raises(ValueError, match="not negative"):
+        optimal_leaves(lambda lev, i: np.r_[1.0, -1e-6 * np.ones(i.size - 1)], **kw)
+    with pytest.raises(ValueError, match="not negative"):
+        optimal_leaves(lambda lev, i: np.full(i.size, -1e-12), **kw)
+
+
+def test_extensive_cost_splits_and_intensive_does_not():
+    roots = _roots(2)
+    kw = dict(region=roots, min_level=MIN, max_level=MIN + 3, penalty=1.0, balance=False)
+    fine = _depth_cost(MIN + 3)
+
+    def variance(levels, ids):  # per sub-cell: intensive
+        return fine(levels, ids) / 4.0 ** (MIN + 3 - int(levels[0]))
+
+    lv, _ = optimal_leaves(fine, **{**kw, "penalty": 5.0})
+    assert lv.max() > MIN and lv.size > roots.size
+    lv, _ = optimal_leaves(variance, **{**kw, "penalty": 5.0})
+    assert np.all(lv == MIN)  # the documented failure: nothing splits
+
+
+def test_outside_warnings_point_at_the_callers_line_and_name_the_input():
+    roots = _roots(2)
+    far = np.array([12 * 4 ** (MIN + 2) - 1])
+    lv0 = np.full(roots.size, MIN)
+    with pytest.warns(UserWarning, match="outside the leaves") as rec:
+        force_cells(lv0, roots, cells=far, cell_level=MIN + 2, level=MIN + 2)
+        refine_leaves(
+            lv0, roots, split=lambda lev, i: np.zeros(i.size, bool), max_level=MIN + 2,
+            force=(far, MIN + 2, MIN + 2),
+        )  # fmt: skip
+    assert len(rec) == 2 and all(w.filename == __file__ for w in rec)
+    with pytest.warns(UserWarning, match="outside the region") as rec:
+        optimal_leaves(
+            lambda lev, i: np.zeros(i.size), region=roots, min_level=MIN, max_level=MIN + 2,
+            penalty=1.0, force=(far, MIN + 2, MIN + 2),
+        )  # fmt: skip
+    assert rec[0].filename == __file__
+    assert "'cells'" in str(rec[0].message)

@@ -283,7 +283,8 @@ from healpix_analyse import force_cells, optimal_leaves, refine_leaves
 
 # the tree that minimises sum(cost) + penalty * number_of_leaves
 levels, cell_ids = optimal_leaves(
-    cost,                      # cost(levels, cell_ids) -> array >= 0, cost of keeping a cell whole
+    cost,                      # cost(levels, cell_ids) -> array >= 0, EXTENSIVE (sums over area):
+                               # SSE = variance * number of sub-cells, not the variance itself
     region=cells_at_level_8, min_level=8, max_level=15, penalty=15.0,
     can_split=None,            # optional: False stops the descent in a cell
 )
@@ -295,6 +296,11 @@ levels, cell_ids = refine_leaves(levels, cell_ids, split=near_coast, max_level=1
 levels, cell_ids = force_cells(levels, cell_ids, cells=water12, cell_level=12, level=12)
 ```
 
+- `cost` must be extensive: it adds up over area, like a sum of squared errors
+  (the variance of a field in a cell times the number of its sub-cells). With
+  the variance itself the children rarely cost less than the parent and the tree
+  splits far too little (on the test field, not at all for the same penalty). Values within `1e-9 * max|cost|` below zero (rounding of
+  variance formulas) are taken as 0.
 - `optimal_leaves`: a cell with `cost <= 3 * penalty` cannot be split with
   profit (a split has at least four leaves of `penalty` each), so it is a leaf
   and its descendants are not evaluated (exact, up to the rounding of
@@ -302,12 +308,13 @@ levels, cell_ids = force_cells(levels, cell_ids, cells=water12, cell_level=12, l
   tree*, not for the `n_region * (4**(L + 1) - 1) / 3` cells of the full tree
   (`L = max_level - min_level`). Memory is about 35 bytes per candidate cell.
   On a region of 119 level-8 cells (3 degrees by 2.5) with `max_level=15` and a
-  synthetic depth field, 3.7 thousand to 31 thousand of 1.9 million cells were
+  synthetic depth field, 3.7 thousand to 31 thousand of 2.6 million cells were
   evaluated for `penalty` from 1500 to 15. The full tree (a cost that never
   prunes, 247 level-8 cells down to level 15, 5.4 million cells) took 0.2 s
   for the dynamic programme and about 200 MB. With `balance=True` the
-  balancing dominates time and memory beyond about 1e5 leaves (`balance_leaves`
-  13 s for 322 thousand to 564 thousand leaves); speeding it up is a follow-up.
+  balancing dominates time and memory beyond about 1e5 leaves (a noise cost on
+  247 level-8 cells down to level 15: 0.4 s for the DP, 11 s for the whole call);
+  speeding it up is a follow-up.
   The number of leaves does not increase with `penalty`; a tie keeps the
   coarser cell. Balancing then splits some leaves, so the balanced set is not
   the optimum any more (`balance=False` returns the optimum).
