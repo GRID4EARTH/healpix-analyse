@@ -262,7 +262,12 @@ area = leaf_area(levels)                    # m2 per leaf
   `leaf_spacing(...).min()`, is the number to compare `sigma_m` with. On a
   uniform set it equals the smallest `healpix_geo` distance to the eight
   neighbouring cells, which is within about 30 % of the cell size
-  `sqrt(area)`.
+  `sqrt(area)`. **Caveat:** the spacing is measured on `ellipsoid`, but the
+  filter always measures the lengths between leaf centres on WGS84, even with
+  `ellipsoid="sphere"` (the centres themselves follow `ellipsoid`). The
+  comparison with `sigma_m` is therefore exact on WGS84 only; on the sphere the
+  two differ by up to about 0.5 %. Making the filter follow `ellipsoid` is a
+  follow-up, not part of these tools.
 - `leaf_area` is the surface of the ellipsoid divided by `12 * 4**level`
   (`healpix_cell_area`), so the areas of a full set add up to the ellipsoid
   area.

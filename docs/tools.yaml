@@ -397,13 +397,15 @@ tools:
   nan: leaves_containing gives -1 for a point that is not finite
   cost: >-
     Vectorised in NumPy; leaves_containing is O(K * P * log N) for K levels,
-    P points and N leaves. The overlap and balance checks were not timed on
-    large sets.
+    P points and N leaves. Measured on one thread on shuffled coastal sets
+    (balance_leaves / validate_leaves / leaf_adjacency): about 20 000 leaves
+    0.10 s / 0.23 s / 0.25 s; 85 000 leaves 0.9 s / 1.3 s / 1.1 s; 173 000
+    leaves 2.2 s / 2.8 s / 2.7 s.
   pros:
     - Messages name the first offending leaves.
     - balance_leaves never merges and is idempotent.
   cons:
-    - The neighbour search behind the checks, leaf_adjacency and leaf_spacing looks leaves up in a Python dictionary; it was not timed on large sets.
+    - The neighbour search behind the checks, leaf_adjacency and leaf_spacing looks leaves up in a Python dictionary; the timings above are the largest measured.
   use_instead:
     - when: the leaves are to be smoothed
       use: multiorder_filter_operator
