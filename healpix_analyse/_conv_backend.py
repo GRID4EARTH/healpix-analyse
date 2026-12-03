@@ -46,6 +46,19 @@ Neither backend ever materialises the gathered tensor ``[B, C, G, K, P]``
     instead (:func:`build_gather_map`): no atomics, the same bits at every
     run.  Memory: input + output + one tap.
 
+    On CPU, for float32 and float64, when the caller provides the CSR form of
+    the geometry (:func:`build_csr_geometry`, cached by ``HealPixConv``),
+    each tap is a sparse matrix product instead: ``S_pg x`` (one product
+    for the 4 neighbours and their weights) and ``S_pg^T gy`` for the
+    adjoint, with no ``index_add_``.  The stencil runs on whichever side has
+    fewer channels: it gathers the input channels when ``3 * C < Co``, and
+    otherwise contracts the channels first (``x W_gp``, then ``S_pg``) so
+    that it reads the ``Co`` output channels; ``S^T`` mirrors that rule.
+    The weight gradient keeps the tap loop when ``B == 1`` or
+    ``B * min(C, Co) < 16``, where the loop was measured faster.  A training
+    step is 2-8x shorter than with the tap loop on 8 cores; memory: the CSR
+    matrices, about twice the geometry.
+
 ``"triton"`` (CUDA, float32 / float16 / bfloat16, fp32 accumulation)
     Fused kernels.  ``S``: a gather-GEMM, one program per (batch, gauge,
     block of cells, block of output channels); the tap tile ``A_p`` is built
@@ -101,6 +114,8 @@ __all__ = [
     "tap_geometry",
     "build_transposed_map",
     "build_gather_map",
+    "build_csr_geometry",
+    "CsrGeometry",
     "gauge_conv",
     "gauge_conv_transpose",
     "GaugeConvFunction",
@@ -361,6 +376,206 @@ def _torch_grad_w(x, gy, idx, w, CO):
         # recomputed, never stored
         gW[..., p] = torch.bmm(_gather_tap(xt, idx[p], w[p]).transpose(1, 2), gyt)
     return gW
+
+
+# ===========================================================================
+# PyTorch backend on CPU: sparse CSR products
+# ===========================================================================
+
+#: dtypes of the CSR path (the sparse CPU kernels); others run the tap loop
+_CSR_DTYPES = (torch.float32, torch.float64)
+#: the stencil of S gathers the input channels when ``_CSR_RATIO * C < Co``,
+#: the output channels otherwise; S^T mirrors it (measured in #131)
+_CSR_RATIO = 3
+#: Gw runs the tap loop for a batch of one, or when the dense side of a sparse
+#: product would have fewer columns (B*C or B*Co) than this: measured, the
+#: sparse products are up to 4x slower than the loop there (B = 1, 16 channels)
+_CSR_MIN_COLS = 16
+
+
+class CsrGeometry:
+    """The tap geometry as sparse CSR matrices, for the PyTorch backend on CPU.
+
+    For tap ``p`` and gauge ``g``, ``S[p][g]`` is the ``[K, K_in]`` matrix of
+    the bilinear interpolation of the stencil point ``p`` of every centre
+    (duplicate neighbours summed, sorted columns) and ``ST[p][g]`` its
+    transpose ``[K_in, K]``, with the zero weights dropped.  ``Sp[p]`` is the
+    ``[G*K, K_in]`` matrix of the G gauges stacked; ``S[p][g]`` are its row
+    blocks and share its memory.  Indices are int32 when they fit.
+
+    A product ``torch.sparse.mm(S, X)`` replaces the 4 ``index_select``, the
+    4 products by the weights and the 3 sums of a tap of the loop, and the
+    product by ``ST`` replaces ``index_add_``: one pass over the data, no
+    temporary per neighbour, and each output row written by one thread, so
+    the result does not depend on the number of threads.  Memory: about
+    twice the tap geometry.
+    """
+
+    def __init__(self, idx, w, k_in):
+        P, J, G, K = idx.shape
+        k_in = int(k_in)
+        self.P, self.G, self.K, self.k_in = P, G, K, k_in
+        self.dtype = w.dtype
+        self.device = idx.device
+        small = max(4 * G * K, k_in, G * K) < 2**31 - 1
+        itype = torch.int32 if small else torch.int64
+        rows = torch.arange(G * K, dtype=torch.int64).view(G, K)
+        self.Sp, self.S, self.ST = [], [], []
+        for p in range(P):
+            src = idx[p].to(torch.int64)  # [4, G, K]
+            wp = w[p]
+            nz = wp != 0
+            r = rows.unsqueeze(0).expand(J, G, K)
+            sp = torch.sparse_coo_tensor(
+                torch.stack([r[nz], src[nz]]), wp[nz], (G * K, k_in), check_invariants=False
+            ).coalesce()
+            crow, col, val = self._csr_parts(sp, G * K)
+            col = col.to(itype)  # converted once: the row blocks below are views of it
+            self.Sp.append(self._csr(crow, col, val, (G * K, k_in), itype))
+            blocks, blocks_t = [], []
+            for g in range(G):
+                a, b = int(crow[g * K]), int(crow[(g + 1) * K])
+                crow_g = crow[g * K : (g + 1) * K + 1] - a
+                blocks.append(self._csr(crow_g, col[a:b], val[a:b], (K, k_in), itype))
+                nz = wp[:, g] != 0
+                k_ids = torch.arange(K, dtype=torch.int64).expand(J, K)
+                st = torch.sparse_coo_tensor(
+                    torch.stack([src[:, g][nz], k_ids[nz]]),
+                    wp[:, g][nz],
+                    (k_in, K),
+                    check_invariants=False,
+                ).coalesce()
+                blocks_t.append(self._csr(*self._csr_parts(st, k_in), (k_in, K), itype))
+            self.S.append(blocks)
+            self.ST.append(blocks_t)
+
+    @staticmethod
+    def _csr_parts(coo, n_rows):
+        r, c = coo.indices()
+        crow = torch.zeros(n_rows + 1, dtype=torch.int64)
+        crow[1:] = torch.bincount(r, minlength=n_rows).cumsum(0)
+        return crow, c, coo.values()
+
+    @staticmethod
+    def _csr(crow, col, val, size, itype):
+        with warnings.catch_warnings():
+            # "Sparse CSR tensor support is in beta": the products used here
+            # are tested against the tap loop
+            warnings.filterwarnings("ignore", message="Sparse CSR tensor support is in beta")
+            return torch.sparse_csr_tensor(
+                crow.to(itype), col.to(itype), val.contiguous(), size=size, check_invariants=False
+            )
+
+
+def build_csr_geometry(idx, w, k_in):
+    """:class:`CsrGeometry` of the tap geometry ``idx, w [P, 4, G, K]`` (CPU tensors)."""
+    return CsrGeometry(idx.cpu(), w.cpu(), k_in)
+
+
+def _gather_inputs(C, CO):
+    """True: the stencil gathers the C input channels; False: the CO output channels."""
+    return _CSR_RATIO * C < CO
+
+
+def _csr_forward(x, weight, bias, csr):
+    """S on CSR matrices: x [B, C, K_in] -> [B, G*CO, K]."""
+    B, C, k_in = x.shape
+    G, _, CO, P = weight.shape
+    K = csr.K
+    if _gather_inputs(C, CO):
+        # y_g += (S_pg x) W_gp: the stencil reads the C input channels
+        x2 = x.permute(2, 0, 1).reshape(k_in, B * C)
+        y = x.new_zeros(G, K * B, CO)
+        for p in range(P):
+            a = torch.sparse.mm(csr.Sp[p], x2).view(G, K * B, C)
+            y.baddbmm_(a, weight[..., p])
+    else:
+        # y_g += S_pg (x W_gp): the stencil reads the CO output channels
+        xt = x.permute(2, 0, 1).reshape(k_in * B, C)
+        wt = weight.permute(0, 3, 1, 2).contiguous()  # [G, P, C, CO]
+        y = x.new_zeros(G, K * B, CO)
+        h = x.new_empty(k_in * B, CO)
+        for g in range(G):
+            yg = y[g].view(K, B * CO)
+            for p in range(P):
+                torch.mm(xt, wt[g, p], out=h)
+                yg.add_(torch.sparse.mm(csr.S[p][g], h.view(k_in, B * CO)))
+    out = y.view(G, K, B, CO).permute(2, 0, 3, 1).reshape(B, G * CO, K).contiguous()
+    if bias is not None:
+        out.add_(bias.to(out.dtype).view(1, -1, 1))
+    return out
+
+
+def _csr_transpose(gy, weight, bias, csr, k_in):
+    """S^T on CSR matrices: gy [B, G*CO, K] -> [B, C, K_in] (+ bias [C])."""
+    B = gy.shape[0]
+    G, C, CO, P = weight.shape
+    K = csr.K
+    dt = weight.dtype
+    gyt = _gy_rows(gy.to(dt), G, CO, K)  # [G, K*B, CO]
+    if not _gather_inputs(CO, C):
+        # gx += S_pg^T (gy_g W_gp^T): the channels are contracted first and the
+        # stencil scatters C channels (the mirror of S: S^T is the forward
+        # pass of a convolution from CO to C channels)
+        gx = gyt.new_zeros(k_in, B * C)
+        h = gyt.new_empty(G, K * B, C)
+        for p in range(P):
+            torch.bmm(gyt, weight[..., p].transpose(1, 2), out=h)
+            for g in range(G):
+                gx.add_(torch.sparse.mm(csr.ST[p][g], h[g].view(K, B * C)))
+        gx = gx.view(k_in, B, C)
+    else:
+        # gx += (S_pg^T gy_g) W_gp^T: the stencil scatters the CO channels
+        gx = gyt.new_zeros(k_in * B, C)
+        for g in range(G):
+            gg = gyt[g].view(K, B * CO)
+            for p in range(P):
+                t = torch.sparse.mm(csr.ST[p][g], gg).view(k_in * B, CO)
+                gx.addmm_(t, weight[g, :, :, p].t())
+        gx = gx.view(k_in, B, C)
+    gx = gx.permute(1, 2, 0)
+    if bias is not None:
+        return gx + bias.to(dt).view(1, -1, 1)
+    return gx.contiguous()
+
+
+def _csr_grad_w(x, gy, csr, CO):
+    """Gw on CSR matrices: (x [B, C, K_in], gy [B, G*CO, K]) -> [G, C, CO, P]."""
+    B, C, k_in = x.shape
+    G, K, P = csr.G, csr.K, csr.P
+    gyt = _gy_rows(gy.to(x.dtype), G, CO, K)  # [G, K*B, CO]
+    gW = x.new_empty(G, C, CO, P)
+    if _gather_inputs(C, CO):
+        x2 = x.permute(2, 0, 1).reshape(k_in, B * C)
+        for p in range(P):
+            a = torch.sparse.mm(csr.Sp[p], x2).view(G, K * B, C)
+            gW[..., p] = torch.bmm(a.transpose(1, 2), gyt)
+    else:
+        xt = x.permute(2, 0, 1).reshape(k_in * B, C)
+        for g in range(G):
+            gg = gyt[g].view(K, B * CO)
+            for p in range(P):
+                t = torch.sparse.mm(csr.ST[p][g], gg).view(k_in * B, CO)
+                gW[g, :, :, p] = xt.t() @ t
+    return gW
+
+
+def _no_cpu_autocast():
+    """The CSR path runs in the dtype of the data, outside ``torch.autocast("cpu")``.
+
+    Autocast would cast the sparse products to bfloat16 / float16, which the
+    sparse CPU kernels do not implement; the products then run in float32,
+    with fp32 accumulation like the Triton kernels.
+    """
+    return torch.autocast("cpu", enabled=False)
+
+
+def _csr_of(device, dtype, opts):
+    """The CSR geometry for CPU data of ``dtype`` when the caller provides one, else None."""
+    if opts.csr is None or device.type != "cpu" or dtype not in _CSR_DTYPES:
+        return None
+    csr = opts.csr()
+    return csr if csr.dtype == dtype else None
 
 
 # ===========================================================================
@@ -1025,6 +1240,9 @@ class _Options:
     k_in: int | None = None
     #: map of the PyTorch gather of S^T (build_gather_map), cached by the caller
     gather_map: Callable[[], list] | None = None
+    #: CSR form of the geometry (build_csr_geometry), cached by the caller;
+    #: the PyTorch backend on CPU uses it (None: the tap loop)
+    csr: Callable[[], CsrGeometry] | None = None
 
 
 def _k_in(opts, idx):
@@ -1034,6 +1252,10 @@ def _k_in(opts, idx):
 def _op_s(x, weight, bias, idx, w, opts):
     if opts.use_triton:
         return _triton_forward(x, weight, bias, idx, w)
+    csr = _csr_of(x.device, x.dtype, opts)
+    if csr is not None:
+        with _no_cpu_autocast():
+            return _csr_forward(x, weight.to(x.dtype), bias, csr)
     return _torch_forward(x, weight, bias, idx, w)
 
 
@@ -1043,6 +1265,10 @@ def _op_st(gy, weight, bias, idx, w, opts):
         return _triton_transpose(
             gy, weight, bias, idx, w, k_in, opts.deterministic, opts.transposed
         )
+    csr = _csr_of(gy.device, weight.dtype, opts)
+    if csr is not None:
+        with _no_cpu_autocast():
+            return _csr_transpose(gy, weight, bias, csr, k_in)
     gmap = None
     if opts.deterministic and gy.is_cuda:
         # index_add_ runs with atomics on CUDA: gather on the transposed map
@@ -1054,6 +1280,11 @@ def _op_gw(x, gy, idx, w, opts):
     CO = gy.shape[1] // idx.shape[2]
     if opts.use_triton:
         return _triton_grad_w(x, gy, idx, w, CO)
+    csr = _csr_of(x.device, x.dtype, opts)
+    B, C = x.shape[0], x.shape[1]
+    if csr is not None and B > 1 and B * min(C, CO) >= _CSR_MIN_COLS:
+        with _no_cpu_autocast():
+            return _csr_grad_w(x, gy, csr, CO)
     return _torch_grad_w(x, gy, idx, w, CO)
 
 
@@ -1327,7 +1558,17 @@ def _prepare(x, weight, backend):
 
 
 def gauge_conv(
-    x, weight, bias, idx, w, *, backend="auto", deterministic=True, transposed=None, gather_map=None
+    x,
+    weight,
+    bias,
+    idx,
+    w,
+    *,
+    backend="auto",
+    deterministic=True,
+    transposed=None,
+    gather_map=None,
+    csr=None,
 ):
     """Gauge-equivariant convolution ``S`` on precomputed tap geometry.
 
@@ -1359,6 +1600,11 @@ def gauge_conv(
     gather_map : callable or None
         Returns the map of the PyTorch gather (:func:`build_gather_map`),
         likewise; called only by a deterministic PyTorch backward on CUDA.
+    csr : callable or None
+        Returns the CSR form of the geometry (:func:`build_csr_geometry`),
+        likewise; called by the PyTorch backend on CPU for float32 and
+        float64, which then runs sparse matrix products instead of the tap
+        loop (2-8x faster per training step).  None keeps the tap loop.
 
     Returns
     -------
@@ -1366,7 +1612,7 @@ def gauge_conv(
     """
     x, weight, use_triton = _prepare(x, weight, backend)
     deterministic = bool(deterministic) or torch.are_deterministic_algorithms_enabled()
-    opts = _Options(use_triton, deterministic, transposed, int(x.shape[-1]), gather_map)
+    opts = _Options(use_triton, deterministic, transposed, int(x.shape[-1]), gather_map, csr)
     return GaugeConvFunction.apply(x, weight, bias, idx, w, opts)
 
 
@@ -1382,6 +1628,7 @@ def gauge_conv_transpose(
     deterministic=True,
     transposed=None,
     gather_map=None,
+    csr=None,
 ):
     """Transposed gauge convolution ``S^T``, the adjoint of :func:`gauge_conv`.
 
@@ -1397,7 +1644,7 @@ def gauge_conv_transpose(
     idx, w : Tensor [P, 4, G, K]
     k_in : int
         Number of output cells (the input cells of ``S``).
-    backend, deterministic, transposed, gather_map
+    backend, deterministic, transposed, gather_map, csr
         As in :func:`gauge_conv`; ``deterministic`` selects the gather for
         the forward pass here.
 
@@ -1407,5 +1654,5 @@ def gauge_conv_transpose(
     """
     y, weight, use_triton = _prepare(y, weight, backend)
     deterministic = bool(deterministic) or torch.are_deterministic_algorithms_enabled()
-    opts = _Options(use_triton, deterministic, transposed, int(k_in), gather_map)
+    opts = _Options(use_triton, deterministic, transposed, int(k_in), gather_map, csr)
     return GaugeConvTransposeFunction.apply(y, weight, bias, idx, w, opts)
