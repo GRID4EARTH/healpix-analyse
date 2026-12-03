@@ -1,23 +1,21 @@
 """Tests of healpix_analyse.attention (issue #109, section 3)."""
 
-import math
-
 import numpy as np
 import pytest
 import torch
 import torch.nn.functional as F
 
 import healpix_analyse.attention as att
+from healpix_analyse._attention_backend import (
+    _HAS_TRITON,
+    neighbourhood_attention,
+    neighbourhood_attention_naive,
+)
 from healpix_analyse.attention import (
     DEFAULT_WINDOW_SHIFT,
     WINDOW_SHIFTS,
     HealPixNeighbourhoodAttention,
     HealPixWindowAttention,
-)
-from healpix_analyse._attention_backend import (
-    _HAS_TRITON,
-    neighbourhood_attention,
-    neighbourhood_attention_naive,
 )
 
 HAS_CUDA = torch.cuda.is_available()
@@ -28,22 +26,33 @@ F64 = torch.float64
 def _regional_ids(level=3, seed=0):
     """An unsorted regional domain with incomplete NESTED blocks."""
     rng = np.random.default_rng(seed)
-    ids = np.arange(37, 37 + 12 * 4 ** level // 3)
+    ids = np.arange(37, 37 + 12 * 4**level // 3)
     ids = ids[rng.random(ids.size) > 0.1]
     return rng.permutation(ids)
 
 
 def _na(level=3, cell_ids=None, G=1, kernel_sz=3, dtype=F64, device="cpu", **kw):
     return HealPixNeighbourhoodAttention(
-        level, 16, 2, kernel_sz=kernel_sz, n_gauges=G, cell_ids=cell_ids,
-        device=device, dtype=dtype, cache_dir=None, **kw)
+        level,
+        16,
+        2,
+        kernel_sz=kernel_sz,
+        n_gauges=G,
+        cell_ids=cell_ids,
+        device=device,
+        dtype=dtype,
+        cache_dir=None,
+        **kw,
+    )
 
 
 def _qkvb(na, B=2, D=8, dtype=F64, device="cpu", seed=1):
     g = torch.Generator().manual_seed(seed)
     H, N = na.num_heads, na.N
-    t = [torch.randn(B, H, N, D, generator=g, dtype=dtype).to(device).requires_grad_()
-         for _ in range(3)]
+    t = [
+        torch.randn(B, H, N, D, generator=g, dtype=dtype).to(device).requires_grad_()
+        for _ in range(3)
+    ]
     b = torch.randn(H, na.P, generator=g, dtype=dtype).to(device).requires_grad_()
     return (*t, b)
 
@@ -69,18 +78,20 @@ def _dense_reference(q, k, v, bias, idx, w, valid):
         M = torch.zeros(P, N, N, dtype=q.dtype)
         for p in range(P):
             for j in range(4):
-                M[p].index_put_((torch.arange(N), idx[p, j, g].long()),
-                                w[p, j, g].to(q.dtype), accumulate=True)
+                M[p].index_put_(
+                    (torch.arange(N), idx[p, j, g].long()), w[p, j, g].to(q.dtype), accumulate=True
+                )
         ks = torch.einsum("pnm,bhmd->bhpnd", M, k).reshape(B, H, P * N, D)
         vs = torch.einsum("pnm,bhmd->bhpnd", M, v).reshape(B, H, P * N, D)
         allowed = torch.zeros(N, P, N, dtype=torch.bool)
-        allowed[torch.arange(N), :, torch.arange(N)] = True if valid is None \
-            else valid[:, g].T.bool()
+        allowed[torch.arange(N), :, torch.arange(N)] = (
+            True if valid is None else valid[:, g].T.bool()
+        )
         mask = torch.full((H, N, P * N), float("-inf"), dtype=q.dtype)
         bias_cols = bias[:, :, None].expand(H, P, N).reshape(H, 1, P * N).expand(H, N, P * N)
         mask = torch.where(allowed.reshape(1, N, P * N), bias_cols, mask)
         outs.append(F.scaled_dot_product_attention(q, ks, vs, attn_mask=mask))
-    return torch.stack(outs, dim=1)                       # [B, G, H, N, D]
+    return torch.stack(outs, dim=1)  # [B, G, H, N, D]
 
 
 # ---------------------------------------------------------------------------
@@ -132,8 +143,9 @@ def test_neighbourhood_gradcheck():
     q, k, v, b = _qkvb(na, B=1, D=2)
 
     def f(q, k, v, b):
-        return neighbourhood_attention(q, k, v, b, na._tap_idx, na._tap_w, na._valid,
-                                       backend="torch")
+        return neighbourhood_attention(
+            q, k, v, b, na._tap_idx, na._tap_w, na._valid, backend="torch"
+        )
 
     assert torch.autograd.gradcheck(f, (q, k, v, b))
     assert torch.autograd.gradgradcheck(f, (q, k, v, b), fast_mode=True)
@@ -154,7 +166,6 @@ def test_neighbourhood_gauge_equivariance():
     """
     na = _na(level=2, G=4, gauge_type="projected_ref", singularity_lonlat=(20.0, 5.0))
     idx, w = na._tap_idx, na._tap_w
-    P = na.P
     perm = torch.as_tensor(_rot90_taps(3))
     q, k, v, b = _qkvb(na)
     out = neighbourhood_attention(q, k, v, b, idx, w, None, backend="torch")
@@ -190,7 +201,7 @@ def test_outside_options():
     assert m._valid is not None and c._valid is None
     c.load_state_dict(m.state_dict())
     x = torch.randn(1, 16, ids.size, dtype=F64)
-    inner = m._valid.all(dim=0).all(dim=0)                # cells with no masked tap
+    inner = m._valid.all(dim=0).all(dim=0)  # cells with no masked tap
     ym, yc = m(x), c(x)
     torch.testing.assert_close(ym[..., inner], yc[..., inner], rtol=0, atol=1e-12)
     assert not torch.allclose(ym[..., ~inner], yc[..., ~inner])
@@ -214,24 +225,42 @@ def test_module_float32_and_shapes():
 # Neighbourhood attention: Triton (CUDA)
 # ---------------------------------------------------------------------------
 
+
 @needs_triton
 @pytest.mark.parametrize("case", list(CASES))
 def test_triton_matches_torch(case):
     na = _make(case).to(device="cuda", dtype=torch.float32)
     q, k, v, b = _qkvb(na, D=16, dtype=torch.float32, device="cuda")
-    out = neighbourhood_attention(q, k, v, b, na._tap_idx, na._tap_w, na._valid, backend="triton",
-                                  transposed=na._transposed_map)
-    ref = neighbourhood_attention(*(t.double() for t in (q, k, v, b)), na._tap_idx,
-                                  na._tap_w.double(), na._valid, backend="torch")
+    out = neighbourhood_attention(
+        q,
+        k,
+        v,
+        b,
+        na._tap_idx,
+        na._tap_w,
+        na._valid,
+        backend="triton",
+        transposed=na._transposed_map,
+    )
+    ref = neighbourhood_attention(
+        *(t.double() for t in (q, k, v, b)),
+        na._tap_idx,
+        na._tap_w.double(),
+        na._valid,
+        backend="torch",
+    )
     torch.testing.assert_close(out.double(), ref, rtol=0, atol=1e-5)
     g = torch.randn_like(out)
     ga = torch.autograd.grad(out, (q, k, v, b), g)
     qd, kd, vd, bd = (t.detach().double().requires_grad_() for t in (q, k, v, b))
-    ref = neighbourhood_attention(qd, kd, vd, bd, na._tap_idx, na._tap_w.double(), na._valid,
-                                  backend="torch")
+    ref = neighbourhood_attention(
+        qd, kd, vd, bd, na._tap_idx, na._tap_w.double(), na._valid, backend="torch"
+    )
     gr = torch.autograd.grad(ref, (qd, kd, vd, bd), g.double())
     for a, r in zip(ga, gr):
-        torch.testing.assert_close(a.double(), r, rtol=0, atol=2e-5 * max(1.0, r.abs().max().item()))
+        torch.testing.assert_close(
+            a.double(), r, rtol=0, atol=2e-5 * max(1.0, r.abs().max().item())
+        )
 
 
 @needs_triton
@@ -278,11 +307,12 @@ def test_triton_double_backward_matches_torch():
 # Window attention
 # ---------------------------------------------------------------------------
 
+
 def _window_dense_reference(m, x):
     """Full attention over the N cells with a dense mask built from the plan."""
     N, C = m.N, m.embed_dim
     H, D = m.num_heads, m.head_dim
-    if m._kv_index is None:      # reshape path: blocks of consecutive positions
+    if m._kv_index is None:  # reshape path: blocks of consecutive positions
         T = m.window_len
         win = torch.arange(N) // T
         allowed = win[:, None] == win[None, :]
@@ -306,16 +336,18 @@ def _window_dense_reference(m, x):
 @pytest.mark.parametrize("domain", ["full", "regional"])
 def test_window_matches_dense_masked_attention(shift, shifted, domain):
     ids = None if domain == "full" else _regional_ids(3)
-    m = HealPixWindowAttention(3, 16, 2, 1, cell_ids=ids, shift=shift, shifted=shifted,
-                               device="cpu", dtype=F64)
+    m = HealPixWindowAttention(
+        3, 16, 2, 1, cell_ids=ids, shift=shift, shifted=shifted, device="cpu", dtype=F64
+    )
     assert m.fast == (domain == "full")
     x = torch.randn(2, 16, m.N, dtype=F64, requires_grad=True)
     y = m(x)
     ref = _window_dense_reference(m, x)
     torch.testing.assert_close(y, ref, rtol=0, atol=1e-12)
     g = torch.randn_like(y)
-    torch.testing.assert_close(torch.autograd.grad(y, x, g)[0],
-                               torch.autograd.grad(ref, x, g)[0], rtol=0, atol=1e-12)
+    torch.testing.assert_close(
+        torch.autograd.grad(y, x, g)[0], torch.autograd.grad(ref, x, g)[0], rtol=0, atol=1e-12
+    )
 
 
 def test_window_levels_and_default_shift():
@@ -341,12 +373,13 @@ def test_window_levels_and_default_shift():
 
 
 def test_window_sorted_complete_domain_takes_the_reshape():
-    ids = np.arange(64, 64 + 16 * 10)           # 10 complete level-2 blocks, sorted
+    ids = np.arange(64, 64 + 16 * 10)  # 10 complete level-2 blocks, sorted
     m = HealPixWindowAttention(3, 8, 2, 2, cell_ids=ids, shift="none", device="cpu", dtype=F64)
     assert m.fast and m._q_index is None and m._kv_index is None
     perm = np.random.default_rng(0).permutation(ids.size)
-    u = HealPixWindowAttention(3, 8, 2, 2, cell_ids=ids[perm], shift="none", device="cpu",
-                               dtype=F64)
+    u = HealPixWindowAttention(
+        3, 8, 2, 2, cell_ids=ids[perm], shift="none", device="cpu", dtype=F64
+    )
     assert not u.fast
     u.load_state_dict(m.state_dict())
     x = torch.randn(1, 8, ids.size, dtype=F64)
@@ -362,18 +395,22 @@ def test_window_default_is_a_module_constant(monkeypatch):
 # Window attention: Triton (CUDA)
 # ---------------------------------------------------------------------------
 
+
 def _window(shift, domain, shifted=False, device="cpu", dtype=F64, level=4, wl=2):
     ids = None if domain == "full" else _regional_ids(level)
-    return HealPixWindowAttention(level, 32, 2, wl, cell_ids=ids, shift=shift, shifted=shifted,
-                                  device=device, dtype=dtype)
+    return HealPixWindowAttention(
+        level, 32, 2, wl, cell_ids=ids, shift=shift, shifted=shifted, device=device, dtype=dtype
+    )
 
 
 @needs_triton
-@pytest.mark.parametrize("shift,shifted", [("none", False), ("alternate_level", True),
-                                           ("coarse_centred", False)])
+@pytest.mark.parametrize(
+    "shift,shifted", [("none", False), ("alternate_level", True), ("coarse_centred", False)]
+)
 @pytest.mark.parametrize("domain", ["full", "regional"])
 def test_window_triton_matches_torch(shift, shifted, domain):
     from healpix_analyse._attention_backend import window_attention
+
     m = _window(shift, domain, shifted, device="cuda", dtype=torch.float32)
     plan = m.plan()
     qkv = torch.randn(2, m.N, 3, 2, 16, device="cuda", requires_grad=True)
@@ -419,10 +456,11 @@ def test_window_triton_double_backward():
     m = _window("coarse_centred", "regional", device="cuda", dtype=torch.float32)
     x = torch.randn(1, 32, m.N, device="cuda", requires_grad=True)
     from healpix_analyse._attention_backend import _sdpa_math
+
     pens = []
     for backend in ("triton", "torch"):
         m.backend = backend
-        with _sdpa_math():      # the fused SDPA kernels have no double backward
+        with _sdpa_math():  # the fused SDPA kernels have no double backward
             (gx,) = torch.autograd.grad(m(x).square().sum(), x, create_graph=True)
             (ggx,) = torch.autograd.grad(gx.square().sum(), x)
         pens.append(ggx)
@@ -439,7 +477,7 @@ def test_window_colouring(domain):
     b = m._colour_bounds
     assert sorted(order.tolist()) == list(range(m.n_windows))
     for c in range(m.n_colours):
-        keys = kv[order[b[c]:b[c + 1]]].ravel()
+        keys = kv[order[b[c] : b[c + 1]]].ravel()
         keys = keys[keys < m.N]
         assert np.unique(keys).size == keys.size
     assert _window("none", domain)._colours is None
@@ -454,12 +492,12 @@ def test_window_colouring(domain):
 def test_coarse_centred_windows_overlap(wl, halo):
     """Every window of the default shift holds keys outside its own block."""
     m = HealPixWindowAttention(5, 8, 2, wl, halo=halo, device="cpu")
-    T = 4 ** wl
+    T = 4**wl
     kv = m._kv_index.numpy()
     for i in range(m.n_windows):
         keys = kv[i][kv[i] < m.N]
-        assert (keys // T == i).sum() == T           # the whole block
-        assert (keys // T != i).any(), i            # and cells of other blocks
+        assert (keys // T == i).sum() == T  # the whole block
+        assert (keys // T != i).any(), i  # and cells of other blocks
 
 
 @pytest.mark.parametrize("domain", ["full", "regional"])
@@ -474,7 +512,7 @@ def test_coarse_centred_keys_are_the_disc(domain, wl, halo):
     vec = att._unit_vectors(dom, level, "WGS84")
     blocks = m.window_cells.numpy()
     centres, radius = att._window_radius(blocks, level, wl, halo, "WGS84")
-    ang = np.arccos(np.clip(centres @ vec.T, -1.0, 1.0))           # [nW, N]
+    ang = np.arccos(np.clip(centres @ vec.T, -1.0, 1.0))  # [nW, N]
     kv = m._kv_index.numpy()
     for i in range(m.n_windows):
         want = np.nonzero(ang[i] <= radius[i] * (1 + 1e-9) + 1e-15)[0]

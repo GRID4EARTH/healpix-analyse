@@ -68,6 +68,7 @@ def _rot2(a):
 # Device lookup against healpix-geo / get_interp_weights
 # ---------------------------------------------------------------------------
 
+
 @pytest.mark.parametrize("order", [0, 1, 2, 3, 5])
 def test_ring_to_nest_all_cells(order):
     ring = np.arange(12 * 4**order, dtype=np.uint64)
@@ -91,9 +92,14 @@ def test_bilinear_matches_get_interp_weights(order):
     lat = np.degrees(np.arcsin(rng.uniform(-1, 1, 20000)))
     lat[:6] = [90, -90, 89.99, -89.99, 41.8103149, -41.8103149]  # poles, cap/belt edge
     pix, w = get_interp_weights(lon, lat, order)
-    v = np.stack([np.cos(np.radians(lat)) * np.cos(np.radians(lon)),
-                  np.cos(np.radians(lat)) * np.sin(np.radians(lon)),
-                  np.sin(np.radians(lat))], -1)
+    v = np.stack(
+        [
+            np.cos(np.radians(lat)) * np.cos(np.radians(lon)),
+            np.cos(np.radians(lat)) * np.sin(np.radians(lon)),
+            np.sin(np.radians(lat)),
+        ],
+        -1,
+    )
     pg, wg = ab.bilinear_nested(torch.from_numpy(v), order)
     np.testing.assert_array_equal(pg.numpy(), pix.astype(np.int64))
     np.testing.assert_allclose(wg.numpy(), w, atol=1e-11)
@@ -103,9 +109,10 @@ def test_bilinear_matches_get_interp_weights(order):
 # Identity
 # ---------------------------------------------------------------------------
 
+
 @pytest.mark.parametrize("dtype", [torch.float64, torch.float32])
 def test_identity_exact_regional(dtype):
-    ids = np.random.default_rng(0).permutation(BLOCK)        # any order
+    ids = np.random.default_rng(0).permutation(BLOCK)  # any order
     aug = HealPixAugment([RandomRotation((0.0, 0.0)), RandomZoom((1.0, 1.0))], LEVEL, ids)
     x = torch.randn(3, 2, ids.size, dtype=dtype)
     lab = torch.randint(0, 7, (3, ids.size))
@@ -135,6 +142,7 @@ def test_nan_input_propagates_and_identity_keeps_nan():
 # ---------------------------------------------------------------------------
 # Round trips and the full-sphere rotation
 # ---------------------------------------------------------------------------
+
 
 def test_rotation_then_inverse_regional():
     """Rotate by 0.7 rad about the centre, then by -0.7 rad (two gathers).
@@ -203,11 +211,13 @@ def test_so3_full_sphere_mean_power_and_analytic():
 
 def _quat_to_mat(q):
     w, x, y, z = q
-    return np.array([
-        [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
-        [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
-        [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
-    ])
+    return np.array(
+        [
+            [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+            [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+            [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
+        ]
+    )
 
 
 def test_so3_then_inverse_full_sphere():
@@ -227,8 +237,11 @@ def test_so3_then_inverse_full_sphere():
 # Composition
 # ---------------------------------------------------------------------------
 
+
 def test_fusion_into_one_gather():
-    aug = HealPixAugment([RandomShift(0.02), RandomRotation(), RandomZoom(), RandomFlip()], LEVEL, BLOCK)
+    aug = HealPixAugment(
+        [RandomShift(0.02), RandomRotation(), RandomZoom(), RandomFlip()], LEVEL, BLOCK
+    )
     assert len(aug.sample(2, torch.Generator().manual_seed(0)).groups) == 1
     aug2 = HealPixAugment([RandomZoom(), RandomShift(0.02)], LEVEL, BLOCK)
     assert len(aug2.sample(2, torch.Generator().manual_seed(0)).groups) == 2
@@ -280,12 +293,16 @@ def test_zoom_out_antialias_damps_checkerboard():
 # Labels, masks, crops, gauges, noise
 # ---------------------------------------------------------------------------
 
+
 def test_labels_nearest_and_fill():
     aug = HealPixAugment([RandomShift((0.05, 0.05)), RandomRotation()], LEVEL, BLOCK)
     lab = torch.randint(0, 5, (4, BLOCK.size))
     msk = torch.rand(4, BLOCK.size) > 0.5
-    out = aug(torch.randn(4, BLOCK.size), labels={"lab": lab, "m": msk},
-              generator=torch.Generator().manual_seed(2))
+    out = aug(
+        torch.randn(4, BLOCK.size),
+        labels={"lab": lab, "m": msk},
+        generator=torch.Generator().manual_seed(2),
+    )
     L, M = out.labels["lab"], out.labels["m"]
     assert L.dtype == lab.dtype and M.dtype == torch.bool
     assert ((L == -1) == ~out.valid).all()
@@ -323,7 +340,7 @@ def test_mask_ratio_and_mae_indices(block):
     assert (out.mask.sum(1) == (n_tok - n_keep) * block).all()
     assert (out.x[:, 0][out.mask] == 0).all() and (out.x[:, 0][~out.mask] > 5).all()
     tok = out.mask.view(3, n_tok, block)
-    assert (tok.all(-1) | ~tok.any(-1)).all()                  # whole tokens
+    assert (tok.all(-1) | ~tok.any(-1)).all()  # whole tokens
     kept = torch.gather(~tok[..., 0], 1, out.ids_keep)
     assert kept.all() and out.ids_keep.shape == (3, n_keep)
     assert out.ids_restore.shape == (3, n_tok)
@@ -356,9 +373,16 @@ def test_noise_per_sample_std_and_replay():
 # Determinism, gradients, errors
 # ---------------------------------------------------------------------------
 
+
 def _pipeline():
-    return [RandomShift(0.03), RandomRotation(), RandomZoom((0.7, 1.3)), RandomFlip(),
-            AdditiveNoise(0.05), RandomMask(0.5, block=16)]
+    return [
+        RandomShift(0.03),
+        RandomRotation(),
+        RandomZoom((0.7, 1.3)),
+        RandomFlip(),
+        AdditiveNoise(0.05),
+        RandomMask(0.5, block=16),
+    ]
 
 
 def test_determinism_fixed_seed():
@@ -380,8 +404,9 @@ def test_per_sample_parameters_differ():
 
 def test_gradcheck_small():
     ids = np.arange(4**3, dtype=np.int64) + 5 * 4**3
-    aug = HealPixAugment([RandomShift((0.02, 0.02)), RandomRotation(), RandomZoom((0.6, 0.6))],
-                         5, ids, fill=0.0)
+    aug = HealPixAugment(
+        [RandomShift((0.02, 0.02)), RandomRotation(), RandomZoom((0.6, 0.6))], 5, ids, fill=0.0
+    )
     plan = aug.sample(2, torch.Generator().manual_seed(0))
     x = torch.randn(2, 2, ids.size, dtype=torch.float64, requires_grad=True)
     assert torch.autograd.gradcheck(lambda t: plan.apply(t).x, (x,))
@@ -396,7 +421,7 @@ def test_gradient_of_pipeline_is_finite():
 
 def test_errors():
     with pytest.raises(ValueError):
-        HealPixAugment([RandomRotation()], 4)                  # tangent map on the full sphere
+        HealPixAugment([RandomRotation()], 4)  # tangent map on the full sphere
     with pytest.raises(ValueError):
         HealPixAugment([RandomCrop(16), RandomRotation()], LEVEL, BLOCK)
     with pytest.raises(ValueError):
@@ -410,13 +435,18 @@ def test_errors():
 # Triton (CUDA)
 # ---------------------------------------------------------------------------
 
+
 @needs_triton
 @pytest.mark.parametrize("dtype", [torch.float32, torch.float16, torch.bfloat16])
 @pytest.mark.parametrize("antialias", ["supersample", "pyramid"])
 def test_triton_matches_torch(dtype, antialias):
     dev = torch.device("cuda")
-    aug = HealPixAugment([RandomShift(0.03), RandomRotation(), RandomZoom((0.5, 1.3)), RandomFlip()],
-                         LEVEL, BLOCK, antialias=antialias).to(dev)
+    aug = HealPixAugment(
+        [RandomShift(0.03), RandomRotation(), RandomZoom((0.5, 1.3)), RandomFlip()],
+        LEVEL,
+        BLOCK,
+        antialias=antialias,
+    ).to(dev)
     plan = aug.sample(6, torch.Generator().manual_seed(1))
     x = torch.randn(6, 3, BLOCK.size, device=dev, dtype=dtype)
     aug.backend = "triton"
@@ -431,8 +461,13 @@ def test_triton_matches_torch(dtype, antialias):
 @pytest.mark.parametrize("deterministic", [True, False])
 def test_triton_backward(deterministic):
     dev = torch.device("cuda")
-    aug = HealPixAugment([RandomShift(0.03), RandomRotation(), RandomZoom((0.5, 2.0))],
-                         LEVEL, BLOCK, fill=0.0, deterministic=deterministic).to(dev)
+    aug = HealPixAugment(
+        [RandomShift(0.03), RandomRotation(), RandomZoom((0.5, 2.0))],
+        LEVEL,
+        BLOCK,
+        fill=0.0,
+        deterministic=deterministic,
+    ).to(dev)
     plan = aug.sample(4, torch.Generator().manual_seed(2))
     x = torch.randn(4, 3, BLOCK.size, device=dev, requires_grad=True)
     gy = torch.randn(4, 3, BLOCK.size, device=dev)
@@ -462,8 +497,13 @@ def test_triton_double_backward():
 @needs_triton
 def test_cuda_plan_matches_cpu_plan():
     """The same seed gives the same transformation on the CPU and on CUDA."""
-    aug = HealPixAugment([RandomShift(0.03), RandomRotation(), RandomZoom((0.7, 1.3))],
-                         LEVEL, BLOCK, fill=0.0, backend="torch")
+    aug = HealPixAugment(
+        [RandomShift(0.03), RandomRotation(), RandomZoom((0.7, 1.3))],
+        LEVEL,
+        BLOCK,
+        fill=0.0,
+        backend="torch",
+    )
     x = torch.randn(3, 1, BLOCK.size, dtype=torch.float64)
     y_cpu = aug.sample(3, torch.Generator().manual_seed(9)).apply(x).x
     aug.to("cuda")
@@ -475,13 +515,20 @@ def test_cuda_plan_matches_cpu_plan():
     not (ab._HAS_TRITON and os.environ.get("TRITON_INTERPRET", "0") == "1"),
     reason="runs the Triton kernels on the CPU under TRITON_INTERPRET=1",
 )
-@pytest.mark.parametrize("antialias,zoom", [("supersample", (0.5, 1.3)), ("pyramid", (0.3, 1.3)),
-                                            ("supersample", (1.0, 1.0))])
+@pytest.mark.parametrize(
+    "antialias,zoom",
+    [("supersample", (0.5, 1.3)), ("pyramid", (0.3, 1.3)), ("supersample", (1.0, 1.0))],
+)
 def test_fused_kernels_interpreter(antialias, zoom):
     """Fused forward / backward / labels against the torch reference."""
     ids = np.random.default_rng(0).permutation(np.arange(4**4) + 9 * 4**4)
-    aug = HealPixAugment([RandomShift(0.03), RandomRotation(), RandomZoom(zoom), RandomFlip()],
-                         6, ids, antialias=antialias, fill=0.0)
+    aug = HealPixAugment(
+        [RandomShift(0.03), RandomRotation(), RandomZoom(zoom), RandomFlip()],
+        6,
+        ids,
+        antialias=antialias,
+        fill=0.0,
+    )
     plan = aug.sample(3, torch.Generator().manual_seed(1))
     x = torch.randn(3, 3, ids.size, requires_grad=True)
     lab = torch.randint(0, 4, (3, ids.size))
@@ -493,7 +540,7 @@ def test_fused_kernels_interpreter(antialias, zoom):
         (g,) = torch.autograd.grad(o.x, x, gy)
         res[be] = (o.x.detach(), o.valid, o.labels, g)
     a, r = res["auto"], res["torch"]
-    assert torch.equal(a[0], r[0])          # bit-identical forward
+    assert torch.equal(a[0], r[0])  # bit-identical forward
     assert torch.equal(a[1], r[1]) and torch.equal(a[2], r[2])
     torch.testing.assert_close(a[3], r[3], rtol=1e-5, atol=1e-5)
 
@@ -508,12 +555,18 @@ def test_domain_lookup_tables(kind, table, monkeypatch):
         monkeypatch.setattr(am, "_RINGTAB_FACTOR", 0)
         monkeypatch.setattr(am, "_RINGTAB_MIN", 0)
     rng = np.random.default_rng(0)
-    ids = rng.permutation(BLOCK) if kind == "block" else 37 * 4**6 + rng.choice(4**6, 1500, replace=False)
+    ids = (
+        rng.permutation(BLOCK)
+        if kind == "block"
+        else 37 * 4**6 + rng.choice(4**6, 1500, replace=False)
+    )
     aug = HealPixAugment([RandomRotation()], LEVEL, ids)
     lk = aug.grid.nest_table(0, "cpu")
     assert lk[0] == table
     allc = np.arange(36 * 4**6, 39 * 4**6)
-    ring = torch.as_tensor(np.asarray(healpix_geo.nested.to_ring(allc.astype(np.uint64), LEVEL)).astype(np.int64))
+    ring = torch.as_tensor(
+        np.asarray(healpix_geo.nested.to_ring(allc.astype(np.uint64), LEVEL)).astype(np.int64)
+    )
     if table == "ringtab":
         tab, rmin = lk[1].long(), lk[2]
         rel = ring - rmin
@@ -523,15 +576,24 @@ def test_domain_lookup_tables(kind, table, monkeypatch):
         parent, block, kb = lk[1].long(), lk[2].long(), lk[3]
         nest = ab.ring_to_nest(ring, LEVEL)
         slot = parent[nest >> kb]
-        pos = torch.where(slot >= 0, block[slot.clamp_min(0) * (1 << kb) + (nest & ((1 << kb) - 1))],
-                          torch.full_like(nest, -1))
+        pos = torch.where(
+            slot >= 0,
+            block[slot.clamp_min(0) * (1 << kb) + (nest & ((1 << kb) - 1))],
+            torch.full_like(nest, -1),
+        )
     expect = torch.full((allc.size,), -1, dtype=torch.long)
     expect[torch.as_tensor(ids) - 36 * 4**6] = torch.arange(ids.size)
     assert torch.equal(pos, expect)
 
 
-@pytest.mark.parametrize("tr", [[RandomRotation((0.3, 0.3))], [RandomZoom((0.5, 0.5))],
-                                [RandomShift((0.03, 0.03)), RandomFlip(1.0)]])
+@pytest.mark.parametrize(
+    "tr",
+    [
+        [RandomRotation((0.3, 0.3))],
+        [RandomZoom((0.5, 0.5))],
+        [RandomShift((0.03, 0.03)), RandomFlip(1.0)],
+    ],
+)
 def test_float32_geometry_close_to_float64(tr):
     """geom_dtype=float32 (the fast GPU option) stays within 1e-4 of float64."""
     a32 = HealPixAugment(tr, LEVEL, BLOCK, fill=0.0, geom_dtype=torch.float32, backend="torch")
@@ -556,11 +618,16 @@ def test_triton_float32_geometry():
     ok = y32.valid & y64.valid
     assert ok.float().mean() > 0.3 and (y32.valid != y64.valid).float().mean() < 1e-3
     d = (y32.x - y64.x).abs()[ok.unsqueeze(1).expand_as(y32.x)]
-    assert d.max() < 2e-3   # random data: cell-scale features, worst case
+    assert d.max() < 2e-3  # random data: cell-scale features, worst case
 
 
-@pytest.mark.parametrize("tr", [[RandomShift(0.05), RandomRotation(), RandomZoom((0.6, 1.4)), RandomFlip()],
-                                [RandomRotation()]])
+@pytest.mark.parametrize(
+    "tr",
+    [
+        [RandomShift(0.05), RandomRotation(), RandomZoom((0.6, 1.4)), RandomFlip()],
+        [RandomRotation()],
+    ],
+)
 def test_float32_neighbours_differ_only_at_boundaries(tr):
     """float32 geometry may swap a neighbour only where its weight is ~0.
 
@@ -571,6 +638,7 @@ def test_float32_neighbours_differ_only_at_boundaries(tr):
     number of cells concerned by 1 %.
     """
     from healpix_analyse.augment import neighbour_mismatch
+
     a32 = HealPixAugment(tr, LEVEL, BLOCK, geom_dtype=torch.float32, backend="torch")
     a64 = HealPixAugment(tr, LEVEL, BLOCK, backend="torch")
     m32 = a32.sample(4, torch.Generator().manual_seed(3)).gather_maps[0]
@@ -586,11 +654,13 @@ def test_validity_across_two_gathers(fill):
     weight, a cell made invalid by the first gather must be invalid (review of
     #111: valid=True with x=NaN, or x=fill off by up to 1.44)."""
     level = 7
-    lon, lat = healpix_geo.nested.healpix_to_lonlat(np.arange(12 * 4**level, dtype=np.uint64), level)
+    lon, lat = healpix_geo.nested.healpix_to_lonlat(
+        np.arange(12 * 4**level, dtype=np.uint64), level
+    )
     lon, lat = np.radians(np.asarray(lon)), np.radians(np.asarray(lat))
     c = np.array([0.6, 0.3, 0.74]) / np.linalg.norm([0.6, 0.3, 0.74])
     xyz = np.stack([np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)], -1)
-    ids = np.nonzero(xyz @ c > np.cos(0.25))[0]                      # a regional disc
+    ids = np.nonzero(xyz @ c > np.cos(0.25))[0]  # a regional disc
     f = _smooth(_xyz(ids, level) * 4.0)
     x = torch.as_tensor(f).view(1, 1, -1).expand(4, 1, -1).clone()
     aug = HealPixAugment([RandomRotation(), RandomShift(0.05)], level, ids, fill=fill)
@@ -600,11 +670,12 @@ def test_validity_across_two_gathers(fill):
     v = out.valid.unsqueeze(1)
     assert not torch.isnan(out.x[v]).any()
     # reference: the two gathers one after the other, validity tracked exactly
-    a = HealPixAugment([plan.aug.transforms[0]], level, ids, fill=float("nan"))
+    HealPixAugment([plan.aug.transforms[0]], level, ids, fill=float("nan"))
     m1 = plan.groups[0].gather_map("torch")
     m2 = plan.groups[1].gather_map("torch")
     inv1 = (~m1.valid).double().unsqueeze(1)
     from healpix_analyse._augment_backend import gather_torch
+
     read_inv = gather_torch(inv1, m2, 1.0)[:, 0]
     expect_valid = m2.valid & (read_inv == 0)
     assert torch.equal(out.valid, expect_valid)
@@ -621,8 +692,9 @@ def _triton_device():
     return None
 
 
-needs_triton_any = pytest.mark.skipif(_triton_device() is None,
-                                      reason="needs CUDA + triton, or TRITON_INTERPRET=1")
+needs_triton_any = pytest.mark.skipif(
+    _triton_device() is None, reason="needs CUDA + triton, or TRITON_INTERPRET=1"
+)
 
 
 @needs_triton_any
@@ -661,8 +733,9 @@ def test_fused_lookup_modes(mode, monkeypatch):
 def test_triton_gather_kernel_on_stored_map():
     """apply_gather with a stored map (the non-fused Triton gather)."""
     dev = _triton_device()
-    aug = HealPixAugment([RandomShift(0.03), RandomRotation(), RandomZoom((0.6, 1.2))], LEVEL, BLOCK,
-                         fill=0.0).to(dev)
+    aug = HealPixAugment(
+        [RandomShift(0.03), RandomRotation(), RandomZoom((0.6, 1.2))], LEVEL, BLOCK, fill=0.0
+    ).to(dev)
     gm = aug.sample(2, torch.Generator().manual_seed(4)).gather_maps[0]
     x = torch.randn(2, 3, BLOCK.size, device=dev)
     y = ab.apply_gather(x, gm, 0.0, backend="triton")
@@ -673,10 +746,14 @@ def test_triton_gather_kernel_on_stored_map():
 def test_large_domain_without_tangent_transforms():
     """Only the tangent-plane transforms need the domain within a hemisphere."""
     level = 4
-    lon, lat = healpix_geo.nested.healpix_to_lonlat(np.arange(12 * 4**level, dtype=np.uint64), level)
+    lon, lat = healpix_geo.nested.healpix_to_lonlat(
+        np.arange(12 * 4**level, dtype=np.uint64), level
+    )
     ids = np.nonzero(np.asarray(lat) > -30)[0]
     aug = HealPixAugment([RandomShift(0.05), AdditiveNoise(0.1)], level, ids)
-    out = aug(torch.randn(2, ids.size, dtype=torch.float64), generator=torch.Generator().manual_seed(0))
+    out = aug(
+        torch.randn(2, ids.size, dtype=torch.float64), generator=torch.Generator().manual_seed(0)
+    )
     assert out.valid.float().mean() > 0.9
     with pytest.raises(ValueError, match="hemisphere"):
         HealPixAugment([RandomRotation()], level, ids)

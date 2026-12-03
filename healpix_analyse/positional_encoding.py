@@ -36,13 +36,12 @@ import hashlib
 import math
 import os
 from collections import OrderedDict
-from typing import Optional, Sequence
+from collections.abc import Sequence
 
+import healpix_geo
 import numpy as np
 import torch
 import torch.nn as nn
-
-import healpix_geo
 
 from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 
@@ -69,9 +68,22 @@ if _HAS_TRITON:
         tl.store(out_ptr + (row + 3) * N + offs, tl.cos(a).to(out_ptr.dtype.element_ty), mask=m)
 
     @triton.jit
-    def _posenc_kernel(xyz_ptr, alpha_ptr, f_ptr, out_ptr, N, NF, ROW0, GROW, LROW, level_val,
-                       HAS_XYZ: tl.constexpr, HAS_GAUGE: tl.constexpr,
-                       HAS_LEVEL: tl.constexpr, BLOCK: tl.constexpr):
+    def _posenc_kernel(
+        xyz_ptr,
+        alpha_ptr,
+        f_ptr,
+        out_ptr,
+        N,
+        NF,
+        ROW0,
+        GROW,
+        LROW,
+        level_val,
+        HAS_XYZ: tl.constexpr,
+        HAS_GAUGE: tl.constexpr,
+        HAS_LEVEL: tl.constexpr,
+        BLOCK: tl.constexpr,
+    ):
         """All the features of BLOCK cells in one pass: reads 3 float64 (+1),
         writes F values per cell."""
         offs = (tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)).to(tl.int64)
@@ -95,9 +107,11 @@ if _HAS_TRITON:
             tl.store(out_ptr + GROW * N + offs, tl.cos(al).to(ty), mask=m)
             tl.store(out_ptr + (GROW + 1) * N + offs, tl.sin(al).to(ty), mask=m)
         if HAS_LEVEL:
-            tl.store(out_ptr + LROW * N + offs,
-                     (tl.zeros([BLOCK], tl.float32) + level_val).to(ty), mask=m)
-
+            tl.store(
+                out_ptr + LROW * N + offs,
+                (tl.zeros([BLOCK], tl.float32) + level_val).to(ty),
+                mask=m,
+            )
 
 
 __all__ = [
@@ -109,7 +123,7 @@ __all__ = [
 
 GAUGE_TYPES = ("phi", "cosmo", "projected_ref", "two_ref")
 _MAX_LEVEL = 29
-_CACHE: "OrderedDict[tuple, dict]" = OrderedDict()
+_CACHE: OrderedDict[tuple, dict] = OrderedDict()
 _CACHE_MAX = 8
 _CACHE_STATS = {"hits": 0, "misses": 0}
 
@@ -175,7 +189,8 @@ def _geometry(level, ids, ellipsoid, gauge_type, ref_direction):
         return hit
     _CACHE_STATS["misses"] += 1
     lon, lat = healpix_geo.nested.healpix_to_lonlat(
-        ids.astype(np.uint64), int(level), ellipsoid=ellipsoid)
+        ids.astype(np.uint64), int(level), ellipsoid=ellipsoid
+    )
     lon = np.deg2rad(np.asarray(lon, dtype=np.float64))
     lat = np.deg2rad(np.asarray(lat, dtype=np.float64))
     cl = np.cos(lat)
@@ -183,8 +198,10 @@ def _geometry(level, ids, ellipsoid, gauge_type, ref_direction):
     alpha = None
     if gauge_type is not None:
         alpha = _gauge_angle(np.pi / 2 - lat, lon, gauge_type, ref_direction)
-    entry = {"xyz": torch.from_numpy(xyz), "alpha": None if alpha is None
-             else torch.from_numpy(alpha)}
+    entry = {
+        "xyz": torch.from_numpy(xyz),
+        "alpha": None if alpha is None else torch.from_numpy(alpha),
+    }
     _CACHE[key] = entry
     while len(_CACHE) > _CACHE_MAX:
         _CACHE.popitem(last=False)
@@ -194,8 +211,12 @@ def _geometry(level, ids, ellipsoid, gauge_type, ref_direction):
 def positional_encoding_cache_info() -> dict:
     """Hits, misses and number of domains of the geometry cache (in memory,
     per process, at most 8 domains, least recently used dropped first)."""
-    return {"hits": _CACHE_STATS["hits"], "misses": _CACHE_STATS["misses"],
-            "size": len(_CACHE), "maxsize": _CACHE_MAX}
+    return {
+        "hits": _CACHE_STATS["hits"],
+        "misses": _CACHE_STATS["misses"],
+        "size": len(_CACHE),
+        "maxsize": _CACHE_MAX,
+    }
 
 
 def clear_positional_encoding_cache() -> None:
@@ -214,7 +235,7 @@ def _frequencies(level, n_frequencies, frequencies):
     n = min(int(level) + 1, 16) if n_frequencies is None else int(n_frequencies)
     if n < 0:
         raise ValueError("n_frequencies must be >= 0.")
-    return [float(2 ** k) for k in range(n)]
+    return [float(2**k) for k in range(n)]
 
 
 def _feature_names(freqs, include_xyz, gauge_type, include_level):
@@ -234,10 +255,10 @@ def healpix_positional_encoding(
     level: int,
     cell_ids=None,
     *,
-    n_frequencies: Optional[int] = None,
-    frequencies: Optional[Sequence[float]] = None,
+    n_frequencies: int | None = None,
+    frequencies: Sequence[float] | None = None,
     include_xyz: bool = True,
-    gauge_type: Optional[str] = None,
+    gauge_type: str | None = None,
     ref_direction=None,
     include_level: bool = False,
     ellipsoid: str = "WGS84",
@@ -295,12 +316,15 @@ def healpix_positional_encoding(
 
     dev = torch.device(device) if device is not None else torch.device("cpu")
     interp = os.environ.get("TRITON_INTERPRET") == "1" and backend == "triton"
-    use_triton = (_HAS_TRITON and (dev.type == "cuda" or interp)
-                  and backend in ("auto", "triton")
-                  and dtype in (torch.float32, torch.float16, torch.bfloat16))
+    use_triton = (
+        _HAS_TRITON
+        and (dev.type == "cuda" or interp)
+        and backend in ("auto", "triton")
+        and dtype in (torch.float32, torch.float16, torch.bfloat16)
+    )
     if backend == "triton" and not use_triton:
         raise RuntimeError("backend='triton' needs triton, a CUDA device and a 16/32-bit dtype.")
-    xyz = _on_device(geom, "xyz", dev)                          # [3, N] float64
+    xyz = _on_device(geom, "xyz", dev)  # [3, N] float64
     N = xyz.shape[1]
     F = (3 if include_xyz else 0) + 6 * len(freqs) + (2 if gauge_type else 0) + int(include_level)
     if use_triton:
@@ -314,15 +338,28 @@ def healpix_positional_encoding(
         lrow = grow + (2 if gauge_type else 0)
         BLOCK = 512
         _posenc_kernel[(triton.cdiv(N, BLOCK),)](
-            xyz, alpha, fr, out, N, len(freqs), row0, grow, lrow, float(level) / _MAX_LEVEL,
-            HAS_XYZ=include_xyz, HAS_GAUGE=gauge_type is not None,
-            HAS_LEVEL=include_level, BLOCK=BLOCK, num_warps=4)
+            xyz,
+            alpha,
+            fr,
+            out,
+            N,
+            len(freqs),
+            row0,
+            grow,
+            lrow,
+            float(level) / _MAX_LEVEL,
+            HAS_XYZ=include_xyz,
+            HAS_GAUGE=gauge_type is not None,
+            HAS_LEVEL=include_level,
+            BLOCK=BLOCK,
+            num_warps=4,
+        )
         return out
     feats = [xyz] if include_xyz else []
     if freqs:
         f = torch.tensor(freqs, dtype=torch.float64, device=xyz.device)
-        t = f.view(-1, 1, 1) * xyz.unsqueeze(0)                  # [nf, 3, N]
-        arg = (t - 2.0 * torch.floor(0.5 * t)) * math.pi         # reduced modulo 2 pi
+        t = f.view(-1, 1, 1) * xyz.unsqueeze(0)  # [nf, 3, N]
+        arg = (t - 2.0 * torch.floor(0.5 * t)) * math.pi  # reduced modulo 2 pi
         feats.append(torch.cat([arg.sin(), arg.cos()], dim=1).reshape(-1, N))
     if gauge_type is not None:
         a = _on_device(geom, "alpha", dev)
@@ -366,11 +403,22 @@ class HealPixPositionalEncoding(nn.Module):
     cell_ids : numpy.ndarray
     """
 
-    def __init__(self, level: int, cell_ids=None, *, n_frequencies: Optional[int] = None,
-                 frequencies: Optional[Sequence[float]] = None, include_xyz: bool = True,
-                 gauge_type: Optional[str] = None, ref_direction=None,
-                 include_level: bool = False, ellipsoid: str = "WGS84",
-                 device=None, dtype: torch.dtype = torch.float32, backend: str = "auto"):
+    def __init__(
+        self,
+        level: int,
+        cell_ids=None,
+        *,
+        n_frequencies: int | None = None,
+        frequencies: Sequence[float] | None = None,
+        include_xyz: bool = True,
+        gauge_type: str | None = None,
+        ref_direction=None,
+        include_level: bool = False,
+        ellipsoid: str = "WGS84",
+        device=None,
+        dtype: torch.dtype = torch.float32,
+        backend: str = "auto",
+    ):
         super().__init__()
         self.level = int(level)
         self.cell_ids = _cell_ids_array(level, cell_ids)
@@ -380,25 +428,37 @@ class HealPixPositionalEncoding(nn.Module):
         self.include_xyz = bool(include_xyz)
         self.frequencies = _frequencies(level, n_frequencies, frequencies)
         enc = healpix_positional_encoding(
-            level, self.cell_ids, frequencies=self.frequencies or None,
+            level,
+            self.cell_ids,
+            frequencies=self.frequencies or None,
             n_frequencies=0 if not self.frequencies else None,
-            include_xyz=include_xyz, gauge_type=gauge_type, ref_direction=ref_direction,
-            include_level=include_level, ellipsoid=self.ellipsoid, device=device, dtype=dtype,
-            backend=backend)
+            include_xyz=include_xyz,
+            gauge_type=gauge_type,
+            ref_direction=ref_direction,
+            include_level=include_level,
+            ellipsoid=self.ellipsoid,
+            device=device,
+            dtype=dtype,
+            backend=backend,
+        )
         self.register_buffer("encoding", enc, persistent=False)
-        self.feature_names = _feature_names(self.frequencies, include_xyz, gauge_type,
-                                            include_level)
+        self.feature_names = _feature_names(
+            self.frequencies, include_xyz, gauge_type, include_level
+        )
         self.num_features = enc.shape[0]
 
     def extra_repr(self) -> str:  # pragma: no cover
-        return (f"level={self.level}, n_cells={self.cell_ids.size}, "
-                f"num_features={self.num_features}, ellipsoid={self.ellipsoid!r}")
+        return (
+            f"level={self.level}, n_cells={self.cell_ids.size}, "
+            f"num_features={self.num_features}, ellipsoid={self.ellipsoid!r}"
+        )
 
-    def forward(self, x: Optional[torch.Tensor] = None) -> torch.Tensor:
+    def forward(self, x: torch.Tensor | None = None) -> torch.Tensor:
         if x is None:
             return self.encoding
         if x.dim() != 3 or x.shape[-1] != self.encoding.shape[1]:
             raise ValueError(
-                f"x must have shape [B, C, {self.encoding.shape[1]}]; got {tuple(x.shape)}.")
+                f"x must have shape [B, C, {self.encoding.shape[1]}]; got {tuple(x.shape)}."
+            )
         enc = self.encoding.to(x.dtype).unsqueeze(0).expand(x.shape[0], -1, -1)
         return torch.cat([x, enc], dim=1)

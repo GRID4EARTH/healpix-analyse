@@ -59,9 +59,13 @@ def stats(values: np.ndarray) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--domain", default=os.path.join(HERE, "data", "fft_domain_level10.npz"))
-    parser.add_argument("--sigmas", type=float, nargs="+", default=[0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0])
+    parser.add_argument(
+        "--sigmas", type=float, nargs="+", default=[0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0]
+    )
     parser.add_argument("--batch", type=int, default=256)
-    parser.add_argument("--n-width-cells", type=int, default=150, help="interior cells used for the effective width")
+    parser.add_argument(
+        "--n-width-cells", type=int, default=150, help="interior cells used for the effective width"
+    )
     parser.add_argument("--json", default=None)
     args = parser.parse_args()
 
@@ -89,8 +93,14 @@ def main() -> None:
             kernel_sz = max(5, 2 * math.ceil(5 * sigma) + 1)
             t0 = time.time()
             layer = HealPixFFTConv(
-                level, 1, 1, kernel_sz, cell_ids=ids, dtype=torch.float64,
-                device="cpu", **extra,
+                level,
+                1,
+                1,
+                kernel_sz,
+                cell_ids=ids,
+                dtype=torch.float64,
+                device="cpu",
+                **extra,
             ).eval()
             layer.set_kernel(gaussian_weight(sigma, kernel_sz))
             tr = layer.transform
@@ -126,9 +136,7 @@ def main() -> None:
                 row = layer(torch.ones(n, dtype=torch.float64)).reshape(n).numpy()
 
             floor = (
-                float(np.median(layer.blur_floor_px()))
-                if hasattr(layer, "blur_floor_px")
-                else None
+                float(np.median(layer.blur_floor_px())) if hasattr(layer, "blur_floor_px") else None
             )
             rows.append(
                 {

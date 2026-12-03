@@ -11,7 +11,7 @@ from healpix_analyse.alm import AlmCoeffs
 
 c = AlmCoeffs(alm=alm, l=l, m=m, meta={"grid": "ERA5"})
 c.n_modes, c.is_batched
-c_gpu = c.to("cuda")       # also .cpu(), .cuda(), .clone()
+c_gpu = c.to("cuda")  # also .cpu(), .cuda(), .clone()
 ```
 
 Fields: `alm` (a complex `torch.Tensor` of shape `[K]` or `[B, K]`), `l`

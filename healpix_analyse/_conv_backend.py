@@ -80,8 +80,8 @@ from __future__ import annotations
 import math
 import os
 import warnings
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable, Optional
 
 import torch
 
@@ -120,6 +120,7 @@ def triton_available() -> bool:
 # ===========================================================================
 # Geometry helpers
 # ===========================================================================
+
 
 def tap_geometry(pos_safe, w_norm, sort_order, G, K, P):
     """Tap-major geometry from the bound stencil.
@@ -234,8 +235,9 @@ def build_gather_map(idx, w, K):
     P, J, G, K_out = idx.shape
     K = int(K)
     dev = idx.device
-    tgt_all = (torch.arange(G, device=dev, dtype=torch.int64).view(G, 1) * K_out
-               + torch.arange(K_out, device=dev, dtype=torch.int64).view(1, K_out))
+    tgt_all = torch.arange(G, device=dev, dtype=torch.int64).view(G, 1) * K_out + torch.arange(
+        K_out, device=dev, dtype=torch.int64
+    ).view(1, K_out)
     tgt_all = tgt_all.view(1, G, K_out).expand(J, G, K_out)
     out = []
     for p in range(P):
@@ -255,7 +257,7 @@ def build_gather_map(idx, w, K):
         o2 = torch.argsort(rank * K + where[src])
         r_max = int(counts.max()) if K else 0
         hist = torch.bincount(counts, minlength=r_max + 1)
-        n = (K - torch.cumsum(hist, 0)[:r_max]).tolist()       # n[r] = #(counts > r)
+        n = (K - torch.cumsum(hist, 0)[:r_max]).tolist()  # n[r] = #(counts > r)
         out.append((where.to(torch.int32), tgt[o2].to(torch.int32), tw[o2], n))
     return out
 
@@ -263,6 +265,7 @@ def build_gather_map(idx, w, K):
 # ===========================================================================
 # PyTorch backend: tap loop
 # ===========================================================================
+
 
 def _gather_tap(xt, idx_p, w_p):
     """xt [K_in, B, C]; idx_p, w_p [4, G, K] -> [G, K*B, C] = sum_j w * xt[idx]."""
@@ -284,7 +287,7 @@ def _torch_forward(x, weight, bias, idx, w):
     G, _, CO, P = weight.shape
     K = idx.shape[-1]
     w = w.to(x.dtype)
-    xt = x.permute(2, 0, 1).contiguous()                       # [K_in, B, C]
+    xt = x.permute(2, 0, 1).contiguous()  # [K_in, B, C]
     y = x.new_zeros(G, K * B, CO)
     for p in range(P):
         y.baddbmm_(_gather_tap(xt, idx[p], w[p]), weight[..., p])
@@ -314,13 +317,14 @@ def _torch_transpose(gy, weight, bias, idx, w, k_in, gmap=None):
     gx_flat = gyt.new_zeros(k_in, B * C)
     acc = gyt.new_empty(k_in, B * C) if gmap is not None else None
     for p in range(P):
-        h = torch.bmm(gyt, weight[..., p].transpose(1, 2))        # [G, K*B, C]
+        h = torch.bmm(gyt, weight[..., p].transpose(1, 2))  # [G, K*B, C]
         if gmap is None:
             h = h.view(G, K, B * C)
             wp = w[p].to(dt)
             for j in range(4):
                 gx_flat.index_add_(
-                    0, idx[p, j].reshape(-1).long(),
+                    0,
+                    idx[p, j].reshape(-1).long(),
                     (h * wp[j].view(G, K, 1)).view(G * K, B * C),
                 )
         else:
@@ -329,7 +333,7 @@ def _torch_transpose(gy, weight, bias, idx, w, k_in, gmap=None):
             tw = tw.to(dt)
             off = 0
             for r, nr in enumerate(n):
-                v = h.index_select(0, tgt[off:off + nr]) * tw[off:off + nr, None]
+                v = h.index_select(0, tgt[off : off + nr]) * tw[off : off + nr, None]
                 if r == 0:
                     acc[:nr] = v
                     acc[nr:] = 0
@@ -363,6 +367,7 @@ def _torch_grad_w(x, gy, idx, w, CO):
 # Triton backend
 # ===========================================================================
 
+
 def _next_pow2(n):
     return 1 << max(0, int(n) - 1).bit_length()
 
@@ -375,7 +380,7 @@ def _block_nc(C, CO):
 def _precision(dtype):
     if dtype == torch.float32 and not torch.backends.cuda.matmul.allow_tf32:
         return "ieee"
-    return "tf32"   # TF32 for float32 when allowed; ignored for 16-bit inputs
+    return "tf32"  # TF32 for float32 when allowed; ignored for 16-bit inputs
 
 
 # programs of the grad-W kernel per streaming multiprocessor (row chunks)
@@ -417,18 +422,46 @@ if _HAS_TRITON:
     # HEALPIXCONV_AUTOTUNE=small keeps the two likeliest tiles of each kernel
     # (short benchmark jobs, CI); the default searches the full space
     _SMALL = os.environ.get("HEALPIXCONV_AUTOTUNE", "").lower() == "small"
-    _FWD_CONFIGS = _configs(((64, 4, 1), (128, 4, 1)) if _SMALL else
-                            ((32, 2, 1), (32, 4, 1), (64, 2, 1), (64, 4, 1), (128, 4, 1), (128, 8, 1)))
-    _BWD_W_CONFIGS = _configs(((64, 4, 1), (128, 8, 1)) if _SMALL else
-                              ((32, 2, 1), (32, 4, 1), (64, 4, 1), (64, 8, 1), (128, 8, 1)))
-    _BWD_X_CONFIGS = _configs(((64, 4, 1), (128, 4, 1)) if _SMALL else
-                              ((32, 2, 1), (64, 2, 1), (64, 4, 1), (128, 4, 1)))
-    _BWD_X_CSR_CONFIGS = _configs(((64, 4, 1), (128, 4, 1)) if _SMALL else
-                                  ((32, 2, 1), (32, 4, 1), (64, 2, 1), (64, 4, 1), (128, 4, 1), (128, 8, 1)))
+    _FWD_CONFIGS = _configs(
+        ((64, 4, 1), (128, 4, 1))
+        if _SMALL
+        else ((32, 2, 1), (32, 4, 1), (64, 2, 1), (64, 4, 1), (128, 4, 1), (128, 8, 1))
+    )
+    _BWD_W_CONFIGS = _configs(
+        ((64, 4, 1), (128, 8, 1))
+        if _SMALL
+        else ((32, 2, 1), (32, 4, 1), (64, 4, 1), (64, 8, 1), (128, 8, 1))
+    )
+    _BWD_X_CONFIGS = _configs(
+        ((64, 4, 1), (128, 4, 1)) if _SMALL else ((32, 2, 1), (64, 2, 1), (64, 4, 1), (128, 4, 1))
+    )
+    _BWD_X_CSR_CONFIGS = _configs(
+        ((64, 4, 1), (128, 4, 1))
+        if _SMALL
+        else ((32, 2, 1), (32, 4, 1), (64, 2, 1), (64, 4, 1), (128, 4, 1), (128, 8, 1))
+    )
 
     @triton.jit
-    def _gather_taps_io(xt_ptr, idx_ptr, w_ptr, p0, g, b, k, c, k_ok, c_ok, K, K_IN, C, G, P,
-                        BLOCK_M: tl.constexpr, TP: tl.constexpr, BLOCK_C: tl.constexpr):
+    def _gather_taps_io(
+        xt_ptr,
+        idx_ptr,
+        w_ptr,
+        p0,
+        g,
+        b,
+        k,
+        c,
+        k_ok,
+        c_ok,
+        K,
+        K_IN,
+        C,
+        G,
+        P,
+        BLOCK_M: tl.constexpr,
+        TP: tl.constexpr,
+        BLOCK_C: tl.constexpr,
+    ):
         """A[m, t, c] = sum_j w[p0+t, j, g, k_m] * xt[b, idx[p0+t, j, g, k_m], c], in fp32.
 
         ``xt`` is ``[B, K_IN, C]``, ``idx`` and ``w`` are ``[P, 4, G, K]``;
@@ -437,28 +470,62 @@ if _HAS_TRITON:
         validity in one pass) replaces it.
         """
         p = p0 + tl.arange(0, TP)
-        m2 = k_ok[:, None] & (p < P)[None, :]                          # [BM, TP]
+        m2 = k_ok[:, None] & (p < P)[None, :]  # [BM, TP]
         a = tl.zeros((BLOCK_M, TP, BLOCK_C), dtype=tl.float32)
         x_base = xt_ptr + b.to(tl.int64) * K_IN * C
         for j in tl.static_range(4):
             off = ((p * 4 + j) * G + g).to(tl.int64)[None, :] * K + k[:, None]
             src = tl.load(idx_ptr + off, mask=m2, other=0).to(tl.int64)
             ww = tl.load(w_ptr + off, mask=m2, other=0.0).to(tl.float32)
-            xv = tl.load(x_base + src[:, :, None] * C + c[None, None, :],
-                         mask=m2[:, :, None] & c_ok[None, None, :], other=0.0)
+            xv = tl.load(
+                x_base + src[:, :, None] * C + c[None, None, :],
+                mask=m2[:, :, None] & c_ok[None, None, :],
+                other=0.0,
+            )
             a += ww[:, :, None] * xv.to(tl.float32)
         return a
 
     @triton.jit
-    def _gather_taps(xt_ptr, idx_ptr, w_ptr, p0, g, b, k, c, k_ok, c_ok, K, C, G, P,
-                     BLOCK_M: tl.constexpr, TP: tl.constexpr, BLOCK_C: tl.constexpr):
+    def _gather_taps(
+        xt_ptr,
+        idx_ptr,
+        w_ptr,
+        p0,
+        g,
+        b,
+        k,
+        c,
+        k_ok,
+        c_ok,
+        K,
+        C,
+        G,
+        P,
+        BLOCK_M: tl.constexpr,
+        TP: tl.constexpr,
+        BLOCK_C: tl.constexpr,
+    ):
         """:func:`_gather_taps_io` with as many input cells as centres (stride 1)."""
-        return _gather_taps_io(xt_ptr, idx_ptr, w_ptr, p0, g, b, k, c, k_ok, c_ok, K, K, C, G, P,
-                               BLOCK_M, TP, BLOCK_C)
+        return _gather_taps_io(
+            xt_ptr, idx_ptr, w_ptr, p0, g, b, k, c, k_ok, c_ok, K, K, C, G, P, BLOCK_M, TP, BLOCK_C
+        )
 
     @triton.jit
-    def _weight_taps(wt_ptr, p0, g, c, o, c_ok, o_ok, C, CO, P,
-                     TP: tl.constexpr, BLOCK_C: tl.constexpr, BLOCK_N: tl.constexpr):
+    def _weight_taps(
+        wt_ptr,
+        p0,
+        g,
+        c,
+        o,
+        c_ok,
+        o_ok,
+        C,
+        CO,
+        P,
+        TP: tl.constexpr,
+        BLOCK_C: tl.constexpr,
+        BLOCK_N: tl.constexpr,
+    ):
         """W2[(t, c), o] = W[g, p0+t, c, o] as a [TP*BLOCK_C, BLOCK_N] tile.
 
         ``wt`` is ``[G, P, C, CO]``.  The kernels do not assume what these taps
@@ -466,17 +533,35 @@ if _HAS_TRITON:
         coverage) reads its own array here.
         """
         p = p0 + tl.arange(0, TP)
-        rows = ((g * P + p)[:, None] * C + c[None, :]).to(tl.int64)     # [TP, BC]
+        rows = ((g * P + p)[:, None] * C + c[None, :]).to(tl.int64)  # [TP, BC]
         m = ((p < P)[:, None] & c_ok[None, :])[:, :, None] & o_ok[None, None, :]
         w3 = tl.load(wt_ptr + rows[:, :, None] * CO + o[None, None, :], mask=m, other=0.0)
         return tl.reshape(w3, (TP * BLOCK_C, BLOCK_N))
 
     @triton.autotune(configs=_FWD_CONFIGS, key=["C", "CO", "P", "SIZE"])
     @triton.jit
-    def _fwd_kernel(xt_ptr, idx_ptr, w_ptr, wt_ptr, bias_ptr, y_ptr,
-                    K, K_IN, C, CO, G, P, B, SIZE,
-                    HAS_BIAS: tl.constexpr, PRECISION: tl.constexpr, TP: tl.constexpr,
-                    BLOCK_M: tl.constexpr, BLOCK_N: tl.constexpr, BLOCK_C: tl.constexpr):
+    def _fwd_kernel(
+        xt_ptr,
+        idx_ptr,
+        w_ptr,
+        wt_ptr,
+        bias_ptr,
+        y_ptr,
+        K,
+        K_IN,
+        C,
+        CO,
+        G,
+        P,
+        B,
+        SIZE,
+        HAS_BIAS: tl.constexpr,
+        PRECISION: tl.constexpr,
+        TP: tl.constexpr,
+        BLOCK_M: tl.constexpr,
+        BLOCK_N: tl.constexpr,
+        BLOCK_C: tl.constexpr,
+    ):
         """y[b, g*CO + o, k] = bias + sum_p A_p[g, b, k, :] @ W[g, p]; y is [B, G*CO, K].
 
         ``xt`` is ``[B, K_IN, C]``.  TP taps are contracted by one ``tl.dot``
@@ -484,8 +569,8 @@ if _HAS_TRITON:
         """
         pid = tl.program_id(0)
         pid_n = tl.program_id(1)
-        b = pid % B                      # batch fastest: the same idx / w tiles
-        rest = pid // B                  # are reused from L2 across the batch
+        b = pid % B  # batch fastest: the same idx / w tiles
+        rest = pid // B  # are reused from L2 across the batch
         g = rest % G
         kb = rest // G
         k = kb * BLOCK_M + tl.arange(0, BLOCK_M)
@@ -498,32 +583,71 @@ if _HAS_TRITON:
             for c0 in range(0, C, BLOCK_C):
                 c = c0 + offs_c
                 c_ok = c < C
-                a = _gather_taps_io(xt_ptr, idx_ptr, w_ptr, p0, g, b, k, c, k_ok, c_ok,
-                                    K, K_IN, C, G, P, BLOCK_M, TP, BLOCK_C)
-                w2 = _weight_taps(wt_ptr, p0, g, c, offs_n, c_ok, n_ok, C, CO, P,
-                                  TP, BLOCK_C, BLOCK_N)
+                a = _gather_taps_io(
+                    xt_ptr,
+                    idx_ptr,
+                    w_ptr,
+                    p0,
+                    g,
+                    b,
+                    k,
+                    c,
+                    k_ok,
+                    c_ok,
+                    K,
+                    K_IN,
+                    C,
+                    G,
+                    P,
+                    BLOCK_M,
+                    TP,
+                    BLOCK_C,
+                )
+                w2 = _weight_taps(
+                    wt_ptr, p0, g, c, offs_n, c_ok, n_ok, C, CO, P, TP, BLOCK_C, BLOCK_N
+                )
                 a2 = tl.reshape(a, (BLOCK_M, TP * BLOCK_C))
                 acc = tl.dot(a2.to(w2.dtype), w2, acc, input_precision=PRECISION)
         if HAS_BIAS:
             bv = tl.load(bias_ptr + g * CO + offs_n, mask=n_ok, other=0.0).to(tl.float32)
             acc += bv[None, :]
         ch = (b.to(tl.int64) * G + g) * CO + offs_n
-        tl.store(y_ptr + ch[None, :] * K + k[:, None], acc.to(y_ptr.dtype.element_ty),
-                 mask=k_ok[:, None] & n_ok[None, :])
+        tl.store(
+            y_ptr + ch[None, :] * K + k[:, None],
+            acc.to(y_ptr.dtype.element_ty),
+            mask=k_ok[:, None] & n_ok[None, :],
+        )
 
     @triton.autotune(configs=_BWD_W_CONFIGS, key=["C", "CO", "P", "SIZE"])
     @triton.jit
-    def _bwd_w_kernel(xt_ptr, idx_ptr, w_ptr, gy_ptr, part_ptr,
-                      K, K_IN, C, CO, G, P, B, N_SPLIT, SIZE,
-                      PRECISION: tl.constexpr, TP: tl.constexpr,
-                      BLOCK_M: tl.constexpr, BLOCK_N: tl.constexpr, BLOCK_C: tl.constexpr):
+    def _bwd_w_kernel(
+        xt_ptr,
+        idx_ptr,
+        w_ptr,
+        gy_ptr,
+        part_ptr,
+        K,
+        K_IN,
+        C,
+        CO,
+        G,
+        P,
+        B,
+        N_SPLIT,
+        SIZE,
+        PRECISION: tl.constexpr,
+        TP: tl.constexpr,
+        BLOCK_M: tl.constexpr,
+        BLOCK_N: tl.constexpr,
+        BLOCK_C: tl.constexpr,
+    ):
         """part[s, g, p, c, o] = sum over the rows of chunk s of A_p[g, r, c] * gy[g, r, o].
 
         One program: TP taps x one channel tile x one output tile, for gauge g
         and row chunk s; the product is [TP*BLOCK_C, BLOCK_M] @ [BLOCK_M, BLOCK_N].
         """
-        pid0 = tl.program_id(0)          # tap block fastest: the programs of one
-        pid1 = tl.program_id(1)          # row chunk run together and share gy in L2
+        pid0 = tl.program_id(0)  # tap block fastest: the programs of one
+        pid1 = tl.program_id(1)  # row chunk run together and share gy in L2
         n_tb = tl.cdiv(P, TP)
         tb = pid0 % n_tb
         cn = pid0 // n_tb
@@ -546,26 +670,59 @@ if _HAS_TRITON:
             kb = t // B
             k = kb * BLOCK_M + tl.arange(0, BLOCK_M)
             k_ok = k < K
-            a = _gather_taps_io(xt_ptr, idx_ptr, w_ptr, p0, g, b, k, c, k_ok, c_ok,
-                                K, K_IN, C, G, P, BLOCK_M, TP, BLOCK_C)
+            a = _gather_taps_io(
+                xt_ptr,
+                idx_ptr,
+                w_ptr,
+                p0,
+                g,
+                b,
+                k,
+                c,
+                k_ok,
+                c_ok,
+                K,
+                K_IN,
+                C,
+                G,
+                P,
+                BLOCK_M,
+                TP,
+                BLOCK_C,
+            )
             a2 = tl.reshape(a, (BLOCK_M, TP * BLOCK_C))
             ch = (b.to(tl.int64) * G + g) * CO + o
-            gy = tl.load(gy_ptr + ch[None, :] * K + k[:, None],
-                         mask=k_ok[:, None] & o_ok[None, :], other=0.0)
+            gy = tl.load(
+                gy_ptr + ch[None, :] * K + k[:, None], mask=k_ok[:, None] & o_ok[None, :], other=0.0
+            )
             acc = tl.dot(tl.trans(a2.to(gy.dtype)), gy, acc, input_precision=PRECISION)
         acc3 = tl.reshape(acc, (TP, BLOCK_C, BLOCK_N))
         p = p0 + tl.arange(0, TP)
-        rows = (((s * G + g) * P + p).to(tl.int64)[:, None] * C + c[None, :])    # [TP, BC]
+        rows = ((s * G + g) * P + p).to(tl.int64)[:, None] * C + c[None, :]  # [TP, BC]
         m = ((p < P)[:, None] & c_ok[None, :])[:, :, None] & o_ok[None, None, :]
         tl.store(part_ptr + rows[:, :, None] * CO + o[None, None, :], acc3, mask=m)
 
-    @triton.autotune(configs=_BWD_X_CONFIGS, key=["C", "CO", "P", "SIZE"],
-                     reset_to_zero=["gx_ptr"])
+    @triton.autotune(configs=_BWD_X_CONFIGS, key=["C", "CO", "P", "SIZE"], reset_to_zero=["gx_ptr"])
     @triton.jit
-    def _bwd_x_atomic_kernel(gy_ptr, idx_ptr, w_ptr, wt_ptr, gx_ptr,
-                             K, K_IN, C, CO, G, P, B, SIZE,
-                             PRECISION: tl.constexpr,
-                             BLOCK_M: tl.constexpr, BLOCK_N: tl.constexpr, BLOCK_C: tl.constexpr):
+    def _bwd_x_atomic_kernel(
+        gy_ptr,
+        idx_ptr,
+        w_ptr,
+        wt_ptr,
+        gx_ptr,
+        K,
+        K_IN,
+        C,
+        CO,
+        G,
+        P,
+        B,
+        SIZE,
+        PRECISION: tl.constexpr,
+        BLOCK_M: tl.constexpr,
+        BLOCK_N: tl.constexpr,
+        BLOCK_C: tl.constexpr,
+    ):
         """gx[b, idx_j, c] += w_j * (gy[g, b, k, :] @ W[g, p]^T); gx is fp32 [B, K_IN, C]."""
         pid = tl.program_id(0)
         pid_c = tl.program_id(1)
@@ -585,24 +742,53 @@ if _HAS_TRITON:
                 o = n0 + offs_n
                 o_ok = o < CO
                 ch = (b.to(tl.int64) * G + g) * CO + o
-                gy = tl.load(gy_ptr + ch[None, :] * K + k[:, None],
-                             mask=k_ok[:, None] & o_ok[None, :], other=0.0)
-                wT = tl.load(wt_ptr + ((g * P + p) * C + c)[None, :] * CO + o[:, None],
-                             mask=o_ok[:, None] & c_ok[None, :], other=0.0)
+                gy = tl.load(
+                    gy_ptr + ch[None, :] * K + k[:, None],
+                    mask=k_ok[:, None] & o_ok[None, :],
+                    other=0.0,
+                )
+                wT = tl.load(
+                    wt_ptr + ((g * P + p) * C + c)[None, :] * CO + o[:, None],
+                    mask=o_ok[:, None] & c_ok[None, :],
+                    other=0.0,
+                )
                 h = tl.dot(gy, wT, h, input_precision=PRECISION)
             for j in tl.static_range(4):
                 off = ((p * 4 + j) * G + g).to(tl.int64) * K + k
                 src = tl.load(idx_ptr + off, mask=k_ok, other=0).to(tl.int64)
                 ww = tl.load(w_ptr + off, mask=k_ok, other=0.0).to(tl.float32)
-                tl.atomic_add(gx_base + src[:, None] * C + c[None, :], ww[:, None] * h,
-                              mask=k_ok[:, None] & c_ok[None, :], sem="relaxed")
+                tl.atomic_add(
+                    gx_base + src[:, None] * C + c[None, :],
+                    ww[:, None] * h,
+                    mask=k_ok[:, None] & c_ok[None, :],
+                    sem="relaxed",
+                )
 
     @triton.autotune(configs=_BWD_X_CSR_CONFIGS, key=["C", "CO", "P", "SIZE"])
     @triton.jit
-    def _bwd_x_csr_kernel(gyt_ptr, tptr_ptr, tbase_ptr, tk_ptr, tw_ptr, wt_ptr, bias_ptr, gx_ptr,
-                          K, K_IN, C, CO, G, P, B, SIZE,
-                          HAS_BIAS: tl.constexpr, PRECISION: tl.constexpr,
-                          BLOCK_M: tl.constexpr, BLOCK_N: tl.constexpr, BLOCK_C: tl.constexpr):
+    def _bwd_x_csr_kernel(
+        gyt_ptr,
+        tptr_ptr,
+        tbase_ptr,
+        tk_ptr,
+        tw_ptr,
+        wt_ptr,
+        bias_ptr,
+        gx_ptr,
+        K,
+        K_IN,
+        C,
+        CO,
+        G,
+        P,
+        B,
+        SIZE,
+        HAS_BIAS: tl.constexpr,
+        PRECISION: tl.constexpr,
+        BLOCK_M: tl.constexpr,
+        BLOCK_N: tl.constexpr,
+        BLOCK_C: tl.constexpr,
+    ):
         """gx[b, c, s] = bias[c] + sum_{g,p} (sum_e tw_e gy[b, g, tk_e, :]) @ W[g, p]^T, no atomics.
 
         ``gyt`` is ``[B, G, K, CO]``; gx is written as ``[B, C, K_IN]``.
@@ -616,7 +802,7 @@ if _HAS_TRITON:
         c = pid_c * BLOCK_C + tl.arange(0, BLOCK_C)
         c_ok = c < C
         offs_n = tl.arange(0, BLOCK_N)
-        GK1 = (G * K_IN + 1).to(tl.int64)    # row stride of ptr [P, G*K_IN + 1]
+        GK1 = (G * K_IN + 1).to(tl.int64)  # row stride of ptr [P, G*K_IN + 1]
         s64 = s.to(tl.int64)
         acc = tl.zeros((BLOCK_M, BLOCK_C), dtype=tl.float32)
         for g in range(0, G):
@@ -636,17 +822,26 @@ if _HAS_TRITON:
                         e = base + start.to(tl.int64) + jj
                         kk = tl.load(tk_ptr + e, mask=m, other=0).to(tl.int64)
                         ww = tl.load(tw_ptr + e, mask=m, other=0.0).to(tl.float32)
-                        v = tl.load(gy_base + kk[:, None] * CO + o[None, :],
-                                    mask=m[:, None] & o_ok[None, :], other=0.0)
+                        v = tl.load(
+                            gy_base + kk[:, None] * CO + o[None, :],
+                            mask=m[:, None] & o_ok[None, :],
+                            other=0.0,
+                        )
                         at += ww[:, None] * v.to(tl.float32)
-                    wT = tl.load(wt_ptr + ((g * P + p) * C + c)[None, :] * CO + o[:, None],
-                                 mask=o_ok[:, None] & c_ok[None, :], other=0.0)
+                    wT = tl.load(
+                        wt_ptr + ((g * P + p) * C + c)[None, :] * CO + o[:, None],
+                        mask=o_ok[:, None] & c_ok[None, :],
+                        other=0.0,
+                    )
                     acc = tl.dot(at.to(wT.dtype), wT, acc, input_precision=PRECISION)
         if HAS_BIAS:
             bv = tl.load(bias_ptr + c, mask=c_ok, other=0.0).to(tl.float32)
             acc += bv[None, :]
-        tl.store(gx_ptr + (b.to(tl.int64) * C + c)[None, :] * K_IN + s[:, None],
-                 acc.to(gx_ptr.dtype.element_ty), mask=s_ok[:, None] & c_ok[None, :])
+        tl.store(
+            gx_ptr + (b.to(tl.int64) * C + c)[None, :] * K_IN + s[:, None],
+            acc.to(gx_ptr.dtype.element_ty),
+            mask=s_ok[:, None] & c_ok[None, :],
+        )
 
 
 def _check_triton_inputs(x, weight, idx, w):
@@ -663,8 +858,8 @@ def _triton_forward(x, weight, bias, idx, w):
     B, C, K_in = x.shape
     G, _, CO, P = weight.shape
     K = idx.shape[-1]
-    xt = x.transpose(1, 2).contiguous()                       # [B, K_in, C]
-    wt = weight.permute(0, 3, 1, 2).contiguous()              # [G, P, C, CO]
+    xt = x.transpose(1, 2).contiguous()  # [B, K_in, C]
+    wt = weight.permute(0, 3, 1, 2).contiguous()  # [G, P, C, CO]
     y = torch.empty(B, G * CO, K, device=x.device, dtype=x.dtype)
     BLOCK_C, BLOCK_N = _block_nc(C, CO)
 
@@ -673,10 +868,25 @@ def _triton_forward(x, weight, bias, idx, w):
 
     with torch.cuda.device(x.device):
         _fwd_kernel[grid](
-            xt, idx, w, wt, bias if bias is not None else wt, y,
-            K, K_in, C, CO, G, P, B, _size_class(B * K),
-            HAS_BIAS=bias is not None, PRECISION=_precision(x.dtype),
-            TP=1, BLOCK_N=BLOCK_N, BLOCK_C=BLOCK_C,     # see _taps_per_block
+            xt,
+            idx,
+            w,
+            wt,
+            bias if bias is not None else wt,
+            y,
+            K,
+            K_in,
+            C,
+            CO,
+            G,
+            P,
+            B,
+            _size_class(B * K),
+            HAS_BIAS=bias is not None,
+            PRECISION=_precision(x.dtype),
+            TP=1,
+            BLOCK_N=BLOCK_N,
+            BLOCK_C=BLOCK_C,  # see _taps_per_block
         )
     return y
 
@@ -687,7 +897,7 @@ def _n_split(x, n_rows, G, P, n_cn, C, CO):
     ``P`` is the number of tap blocks of the kernel."""
     sms = torch.cuda.get_device_properties(x.device).multi_processor_count
     n = triton.cdiv(_SPLIT_PROGRAMS_PER_SM * sms, max(1, G * P * n_cn))
-    n = max(1, min(n, triton.cdiv(n_rows, 8 * 128)))      # >= ~8 row tiles each
+    n = max(1, min(n, triton.cdiv(n_rows, 8 * 128)))  # >= ~8 row tiles each
     # bound the buffer of partial sums to ~256 MB
     n = max(1, min(n, (2**26) // max(1, G * P * C * CO)))
     return int(n)
@@ -707,11 +917,27 @@ def _triton_grad_w(x, gy, idx, w, CO):
         n_split = _n_split(x, B * K, G, n_tb, n_cn, C, CO)
         part = torch.empty(n_split, G, P, C, CO, device=x.device, dtype=torch.float32)
         _bwd_w_kernel[(n_tb * n_cn, G * n_split)](
-            xt, idx, w, gy, part, K, K_in, C, CO, G, P, B, n_split, _size_class(B * K),
-            PRECISION=_precision(x.dtype), TP=tp, BLOCK_N=BLOCK_N, BLOCK_C=BLOCK_C,
+            xt,
+            idx,
+            w,
+            gy,
+            part,
+            K,
+            K_in,
+            C,
+            CO,
+            G,
+            P,
+            B,
+            n_split,
+            _size_class(B * K),
+            PRECISION=_precision(x.dtype),
+            TP=tp,
+            BLOCK_N=BLOCK_N,
+            BLOCK_C=BLOCK_C,
         )
         del xt
-        gW = part.sum(0).permute(0, 2, 3, 1).to(x.dtype)        # [G, C, CO, P]
+        gW = part.sum(0).permute(0, 2, 3, 1).to(x.dtype)  # [G, C, CO, P]
     return gW
 
 
@@ -721,24 +947,40 @@ def _triton_transpose(gy, weight, bias, idx, w, k_in, deterministic, transposed)
     K = idx.shape[-1]
     B = gy.shape[0]
     gy = gy.to(weight.dtype).contiguous()
-    wt = weight.permute(0, 3, 1, 2).contiguous()              # [G, P, C, CO]
+    wt = weight.permute(0, 3, 1, 2).contiguous()  # [G, P, C, CO]
     BLOCK_C, BLOCK_N = _block_nc(C, CO)
     prec = _precision(weight.dtype)
     with torch.cuda.device(gy.device):
         if deterministic:
-            tmap = (transposed() if transposed is not None
-                    else build_transposed_map(idx, w, k_in))
+            tmap = transposed() if transposed is not None else build_transposed_map(idx, w, k_in)
             tptr, tbase, tk, tw = tmap
-            gyt = gy.view(B, G, CO, K).transpose(2, 3).contiguous()   # [B, G, K, CO]
+            gyt = gy.view(B, G, CO, K).transpose(2, 3).contiguous()  # [B, G, K, CO]
             gx = torch.empty(B, C, k_in, device=gy.device, dtype=weight.dtype)
 
             def grid(meta):
                 return (B * triton.cdiv(k_in, meta["BLOCK_M"]), triton.cdiv(C, BLOCK_C))
 
             _bwd_x_csr_kernel[grid](
-                gyt, tptr, tbase, tk, tw, wt, bias if bias is not None else wt, gx,
-                K, k_in, C, CO, G, P, B, _size_class(B * k_in),
-                HAS_BIAS=bias is not None, PRECISION=prec, BLOCK_N=BLOCK_N, BLOCK_C=BLOCK_C,
+                gyt,
+                tptr,
+                tbase,
+                tk,
+                tw,
+                wt,
+                bias if bias is not None else wt,
+                gx,
+                K,
+                k_in,
+                C,
+                CO,
+                G,
+                P,
+                B,
+                _size_class(B * k_in),
+                HAS_BIAS=bias is not None,
+                PRECISION=prec,
+                BLOCK_N=BLOCK_N,
+                BLOCK_C=BLOCK_C,
             )
             return gx
         gxt = torch.zeros(B, k_in, C, device=gy.device, dtype=torch.float32)
@@ -747,8 +989,22 @@ def _triton_transpose(gy, weight, bias, idx, w, k_in, deterministic, transposed)
             return (B * G * triton.cdiv(K, meta["BLOCK_M"]), triton.cdiv(C, BLOCK_C))
 
         _bwd_x_atomic_kernel[grid](
-            gy, idx, w, wt, gxt, K, k_in, C, CO, G, P, B, _size_class(B * K),
-            PRECISION=prec, BLOCK_N=BLOCK_N, BLOCK_C=BLOCK_C,
+            gy,
+            idx,
+            w,
+            wt,
+            gxt,
+            K,
+            k_in,
+            C,
+            CO,
+            G,
+            P,
+            B,
+            _size_class(B * K),
+            PRECISION=prec,
+            BLOCK_N=BLOCK_N,
+            BLOCK_C=BLOCK_C,
         )
         if bias is not None:
             gxt += bias.to(torch.float32).view(1, 1, -1)
@@ -759,15 +1015,16 @@ def _triton_transpose(gy, weight, bias, idx, w, k_in, deterministic, transposed)
 # The three operators S, S^T, Gw, each an autograd Function
 # ===========================================================================
 
+
 @dataclass(frozen=True)
 class _Options:
     use_triton: bool
     deterministic: bool
-    transposed: Optional[Callable[[], tuple]] = None
+    transposed: Callable[[], tuple] | None = None
     #: number of input cells (None: as many as stencil centres, stride 1)
-    k_in: Optional[int] = None
+    k_in: int | None = None
     #: map of the PyTorch gather of S^T (build_gather_map), cached by the caller
-    gather_map: Optional[Callable[[], list]] = None
+    gather_map: Callable[[], list] | None = None
 
 
 def _k_in(opts, idx):
@@ -783,8 +1040,9 @@ def _op_s(x, weight, bias, idx, w, opts):
 def _op_st(gy, weight, bias, idx, w, opts):
     k_in = _k_in(opts, idx)
     if opts.use_triton:
-        return _triton_transpose(gy, weight, bias, idx, w, k_in,
-                                 opts.deterministic, opts.transposed)
+        return _triton_transpose(
+            gy, weight, bias, idx, w, k_in, opts.deterministic, opts.transposed
+        )
     gmap = None
     if opts.deterministic and gy.is_cuda:
         # index_add_ runs with atomics on CUDA: gather on the transposed map
@@ -800,7 +1058,7 @@ def _op_gw(x, gy, idx, w, opts):
 
 
 def _bias_grad(g, dtype):
-    acc = torch.promote_types(g.dtype, torch.float32)        # fp32 for 16-bit
+    acc = torch.promote_types(g.dtype, torch.float32)  # fp32 for 16-bit
     return g.sum(dim=(0, 2), dtype=acc).to(dtype)
 
 
@@ -823,8 +1081,7 @@ def _check_geometry_unbatched(in_dims, name):
 
 def _vmap_loop(fn, info, in_dims, args):
     """Fallback vmap rule: one call per vmapped element, stacked on dim 0."""
-    outs = [fn(*(_sel(a, d, i) for a, d in zip(args, in_dims)))
-            for i in range(info.batch_size)]
+    outs = [fn(*(_sel(a, d, i) for a, d in zip(args, in_dims))) for i in range(info.batch_size)]
     return torch.stack(outs), 0
 
 
@@ -936,8 +1193,7 @@ class GaugeConvTransposeFunction(torch.autograd.Function):
             out = _add(out, GaugeConvTransposeFunction.apply(gy, tW, None, idx, w, opts))
         if tb is not None:
             tb = tb.view(1, -1, 1)
-            out = (tb.expand(gy.shape[0], -1, _k_in(opts, idx)).clone() if out is None
-                   else out + tb)
+            out = tb.expand(gy.shape[0], -1, _k_in(opts, idx)).clone() if out is None else out + tb
         return out
 
     @staticmethod
@@ -1007,6 +1263,7 @@ class GaugeConvGradWFunction(torch.autograd.Function):
 # Entry points
 # ===========================================================================
 
+
 def _autocast_dtype(device_type):
     try:
         if torch.is_autocast_enabled(device_type):
@@ -1030,7 +1287,7 @@ def _warn_no_triton():
             "optional 'triton' package (pip install healpix-analyse[triton]) "
             "for the fused kernels.",
             RuntimeWarning,
-            stacklevel=5,       # the caller of HealPixConv.forward
+            stacklevel=5,  # the caller of HealPixConv.forward
         )
 
 
@@ -1060,7 +1317,7 @@ def _prepare(x, weight, backend):
     """Backend choice and casts: autocast dtype on Triton, the weight dtype otherwise."""
     use_triton = _use_triton(x, backend)
     if use_triton:
-        x = x.to(_compute_dtype(x))           # autocast: 16-bit inputs, fp32 accumulation
+        x = x.to(_compute_dtype(x))  # autocast: 16-bit inputs, fp32 accumulation
         if weight.dtype != x.dtype:
             weight = weight.to(x.dtype)
         x = x.contiguous()
@@ -1069,8 +1326,9 @@ def _prepare(x, weight, backend):
     return x, weight, use_triton
 
 
-def gauge_conv(x, weight, bias, idx, w, *, backend="auto", deterministic=True,
-               transposed=None, gather_map=None):
+def gauge_conv(
+    x, weight, bias, idx, w, *, backend="auto", deterministic=True, transposed=None, gather_map=None
+):
     """Gauge-equivariant convolution ``S`` on precomputed tap geometry.
 
     Parameters
@@ -1112,8 +1370,19 @@ def gauge_conv(x, weight, bias, idx, w, *, backend="auto", deterministic=True,
     return GaugeConvFunction.apply(x, weight, bias, idx, w, opts)
 
 
-def gauge_conv_transpose(y, weight, bias, idx, w, *, k_in, backend="auto",
-                         deterministic=True, transposed=None, gather_map=None):
+def gauge_conv_transpose(
+    y,
+    weight,
+    bias,
+    idx,
+    w,
+    *,
+    k_in,
+    backend="auto",
+    deterministic=True,
+    transposed=None,
+    gather_map=None,
+):
     """Transposed gauge convolution ``S^T``, the adjoint of :func:`gauge_conv`.
 
     ``<gauge_conv(x, W, None, idx, w), y> = <x, gauge_conv_transpose(y, W, None, idx, w)>``.

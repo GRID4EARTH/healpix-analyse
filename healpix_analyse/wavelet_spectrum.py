@@ -25,23 +25,23 @@ Design and validation: ``docs/sht/wavelet_spectrum.md``.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable, Optional, Sequence, Union
 
 import numpy as np
 import torch
 import torch.nn as nn
 
-from healpix_analyse.convol import HealPixConv, _DEFAULT_CACHE_DIR
-from healpix_analyse.down import HealPixDown
 from healpix_analyse._ellipsoid import canonicalize_ellipsoid
+from healpix_analyse.convol import _DEFAULT_CACHE_DIR, HealPixConv
+from healpix_analyse.down import HealPixDown
 
-ArrayLike = Union[np.ndarray, torch.Tensor]
+ArrayLike = np.ndarray | torch.Tensor
 KernelFn = Callable[[np.ndarray, np.ndarray], np.ndarray]
 
 _EARTH_RADIUS_KM = 6371.0
-_ALPHA0 = math.sqrt(4.0 * math.pi / 12.0)       # pixel size at level 0 (rad)
-_TRUNCATION_MAX = 1e-3                          # envelope energy allowed outside the stencil
+_ALPHA0 = math.sqrt(4.0 * math.pi / 12.0)  # pixel size at level 0 (rad)
+_TRUNCATION_MAX = 1e-3  # envelope energy allowed outside the stencil
 
 # Default (k0 [rad/pixel], sigma [pixel]) per number of scales per octave.
 # sigma * k0 ~ 1.9 Q keeps the overlap of neighbouring bands about constant.
@@ -52,6 +52,7 @@ _DEFAULTS_ISO = {1: (2.0, 1.0), 2: (2.4, 1.6)}
 # ===========================================================================
 # Wavelet profiles  (convention fn(rho_pix, phi_rad) of kernel_pyramid)
 # ===========================================================================
+
 
 def wavelet_morlet(sigma_pix: float = 0.8, k0: float = 2.4) -> KernelFn:
     """Complex Morlet profile ``fn(rho_pix, phi_rad)``.
@@ -78,8 +79,9 @@ def wavelet_morlet(sigma_pix: float = 0.8, k0: float = 2.4) -> KernelFn:
     return fn
 
 
-def wavelet_morlet_isotropic(sigma_pix: float = 1.0, k0: float = 2.0,
-                             n_angles: int = 64) -> KernelFn:
+def wavelet_morlet_isotropic(
+    sigma_pix: float = 1.0, k0: float = 2.0, n_angles: int = 64
+) -> KernelFn:
     """Angle average of :func:`wavelet_morlet`: a real, radial profile.
 
     ``psi(rho) = exp(-rho^2 / 2 sigma^2) (J0(k0 rho) - exp(-k0^2 sigma^2 / 2))``,
@@ -126,7 +128,7 @@ def _envelope_truncation(kernel_sz: int, sigma_pix: float) -> float:
     half = max(40, int(8 * sigma_pix) + kernel_sz)
     g = np.arange(-half, half + 1)
     xx, yy = np.meshgrid(g, g)
-    e = np.exp(-(xx ** 2 + yy ** 2) / sigma_pix ** 2)
+    e = np.exp(-(xx**2 + yy**2) / sigma_pix**2)
     h = kernel_sz // 2
     inside = (np.abs(xx) <= h) & (np.abs(yy) <= h)
     return float(1.0 - e[inside].sum() / e.sum())
@@ -137,12 +139,13 @@ def _kernel_size_for(sigma_max: float) -> int:
 
 
 def _corner_deg(kernel_sz: int, level: int) -> float:
-    return math.degrees((kernel_sz // 2) * math.sqrt(2.0) * _ALPHA0 / 2 ** level)
+    return math.degrees((kernel_sz // 2) * math.sqrt(2.0) * _ALPHA0 / 2**level)
 
 
 # ===========================================================================
 # Outputs
 # ===========================================================================
+
 
 @dataclass(frozen=True)
 class WaveletSpectrum:
@@ -152,30 +155,30 @@ class WaveletSpectrum:
     G = number of orientations (absent for the isotropic class).
     """
 
-    power: torch.Tensor            # [..., S, G] (isotropic: [..., S])
-    power_total: torch.Tensor      # [..., S], summed over orientations
-    s1: Optional[torch.Tensor]     # like power, mean |y|; None unless s1=True
-    monopole: torch.Tensor         # [...], frequency 0: mean of the valid pixels
-    lowpass_var: torch.Tensor      # [...], variance of the level-0 pixels around it
-    n_eff: torch.Tensor            # [..., S], sum of the weights (smallest over orientations); 0 -> NaN
-    levels: torch.Tensor           # [S], HEALPix level of each scale
-    voices: torch.Tensor           # [S], voice q (0 .. Q-1) of each scale
-    ell_nominal: torch.Tensor      # [S], k0 / (a_q * pixel size): nominal multipole
-    scale_km: torch.Tensor         # [S], 2 pi R / (ell_nominal + 1/2)
-    local_power: Optional[list]    # per level, [..., G*Q, N_j] maps of |y|^2
+    power: torch.Tensor  # [..., S, G] (isotropic: [..., S])
+    power_total: torch.Tensor  # [..., S], summed over orientations
+    s1: torch.Tensor | None  # like power, mean |y|; None unless s1=True
+    monopole: torch.Tensor  # [...], frequency 0: mean of the valid pixels
+    lowpass_var: torch.Tensor  # [...], variance of the level-0 pixels around it
+    n_eff: torch.Tensor  # [..., S], sum of the weights (smallest over orientations); 0 -> NaN
+    levels: torch.Tensor  # [S], HEALPix level of each scale
+    voices: torch.Tensor  # [S], voice q (0 .. Q-1) of each scale
+    ell_nominal: torch.Tensor  # [S], k0 / (a_q * pixel size): nominal multipole
+    scale_km: torch.Tensor  # [S], 2 pi R / (ell_nominal + 1/2)
+    local_power: list | None  # per level, [..., G*Q, N_j] maps of |y|^2
 
 
 @dataclass(frozen=True)
 class WaveletCrossSpectrum:
     """Output of ``cross``: co-spectrum and coherence per scale."""
 
-    co: torch.Tensor               # [..., S, G] (isotropic: [..., S]), Re <y_x conj y_y>
-    quad: Optional[torch.Tensor]   # [..., S, G], Im part (anisotropic only)
-    co_total: torch.Tensor         # [..., S]
-    coherence: torch.Tensor        # [..., S], co_total / sqrt(power_x * power_y)
-    power_x: torch.Tensor          # [..., S], on the joint weights
-    power_y: torch.Tensor          # [..., S], on the joint weights
-    n_eff: torch.Tensor            # [..., S]
+    co: torch.Tensor  # [..., S, G] (isotropic: [..., S]), Re <y_x conj y_y>
+    quad: torch.Tensor | None  # [..., S, G], Im part (anisotropic only)
+    co_total: torch.Tensor  # [..., S]
+    coherence: torch.Tensor  # [..., S], co_total / sqrt(power_x * power_y)
+    power_x: torch.Tensor  # [..., S], on the joint weights
+    power_y: torch.Tensor  # [..., S], on the joint weights
+    n_eff: torch.Tensor  # [..., S]
     levels: torch.Tensor
     voices: torch.Tensor
 
@@ -189,10 +192,10 @@ class WaveletWindows:
     ``E[lowpass_var] = sum_ell C_ell * lowpass[ell]``.
     """
 
-    ell: torch.Tensor              # [lmax + 1]
-    response: torch.Tensor         # [S, lmax + 1]
-    lowpass: torch.Tensor          # [lmax + 1]
-    ell_eff: torch.Tensor          # [S], centroid of response / (2 ell + 1)
+    ell: torch.Tensor  # [lmax + 1]
+    response: torch.Tensor  # [S, lmax + 1]
+    lowpass: torch.Tensor  # [lmax + 1]
+    ell_eff: torch.Tensor  # [S], centroid of response / (2 ell + 1)
 
 
 @dataclass(frozen=True)
@@ -204,19 +207,22 @@ class LittlewoodPaley:
     (``(max - min) / mean`` of the fitted sum of windows over ell >= 1).
     """
 
-    constants: torch.Tensor        # [S]
-    lowpass: torch.Tensor          # []
-    ripple: torch.Tensor           # []
+    constants: torch.Tensor  # [S]
+    lowpass: torch.Tensor  # []
+    ripple: torch.Tensor  # []
 
 
 # ===========================================================================
 # Engine
 # ===========================================================================
 
+
 def _safe_div(num, den, eps=0.0):
     ok = den > eps
-    return torch.where(ok, num / torch.where(ok, den, torch.ones_like(den)),
-                       torch.zeros_like(num)), ok
+    return (
+        torch.where(ok, num / torch.where(ok, den, torch.ones_like(den)), torch.zeros_like(num)),
+        ok,
+    )
 
 
 def _forked_rng(device: torch.device):
@@ -240,11 +246,11 @@ class _WaveletSpectrumBase(nn.Module):
     def __init__(
         self,
         level: int,
-        cell_ids: Optional[ArrayLike],
+        cell_ids: ArrayLike | None,
         n_scales: int,
-        wavelet: Optional[KernelFn],
+        wavelet: KernelFn | None,
         scales_per_octave: int,
-        kernel_sz: Optional[int],
+        kernel_sz: int | None,
         n_gauges: int,
         gauge_type: str,
         singularity_lonlat,
@@ -280,8 +286,11 @@ class _WaveletSpectrumBase(nn.Module):
             # maxpool lets a missing child (q = 0) win, smooth_conservative
             # adds separate offsets to q and m that bias q/m near coasts
             raise ValueError("down_mode must be 'smooth' or 'mean'.")
-        if (isinstance(n_scales, bool) or int(n_scales) != n_scales
-                or not (int(n_scales) == -1 or int(n_scales) >= 1)):
+        if (
+            isinstance(n_scales, bool)
+            or int(n_scales) != n_scales
+            or not (int(n_scales) == -1 or int(n_scales) >= 1)
+        ):
             raise ValueError("n_scales must be -1 (all levels) or an integer >= 1.")
         if device is None:
             device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -302,16 +311,18 @@ class _WaveletSpectrumBase(nn.Module):
         defaults = _DEFAULTS_ISO if self._isotropic else _DEFAULTS_ANISO
         if wavelet is None:
             k0, sig = defaults[Q]
-            wavelet = (wavelet_morlet_isotropic(sig, k0) if self._isotropic
-                       else wavelet_morlet(sig, k0))
+            wavelet = (
+                wavelet_morlet_isotropic(sig, k0) if self._isotropic else wavelet_morlet(sig, k0)
+            )
         self.wavelet = wavelet
         sig = getattr(wavelet, "sigma_pix", None)
         k0 = getattr(wavelet, "k0", None)
         dil = [2.0 ** (q / Q) for q in range(Q)]
         if kernel_sz is None:
             if sig is None:
-                raise ValueError("kernel_sz is required for a custom wavelet "
-                                 "without a sigma_pix attribute.")
+                raise ValueError(
+                    "kernel_sz is required for a custom wavelet " "without a sigma_pix attribute."
+                )
             kernel_sz = _kernel_size_for(sig * dil[-1])
         kernel_sz = int(kernel_sz)
         if kernel_sz < 3 or kernel_sz % 2 == 0:
@@ -330,8 +341,9 @@ class _WaveletSpectrumBase(nn.Module):
         # fall-back 5x5 dyadic wavelet for the coarse levels where the wide
         # stencil would go past the antipode
         k0f, sigf = _DEFAULTS_ANISO[1]
-        fallback = (wavelet_morlet_isotropic(sigf, k0f) if self._isotropic
-                    else wavelet_morlet(sigf, k0f))
+        fallback = (
+            wavelet_morlet_isotropic(sigf, k0f) if self._isotropic else wavelet_morlet(sigf, k0f)
+        )
 
         J = self.level
         j_min = 0 if int(n_scales) == -1 else max(0, J - int(n_scales) + 1)
@@ -350,7 +362,7 @@ class _WaveletSpectrumBase(nn.Module):
                 ksz = kernel_sz if use_wide else 5
                 if use_wide:
                     taps = np.stack([_sample_taps(wavelet, ksz, d) for d in dil])
-                    env_sig = (sig if sig is not None else 1.0)
+                    env_sig = sig if sig is not None else 1.0
                 else:
                     taps = _sample_taps(fallback, ksz)[None]
                     env_sig = fallback.sigma_pix
@@ -361,11 +373,21 @@ class _WaveletSpectrumBase(nn.Module):
                 # stream of a training script untouched
                 with _forked_rng(self.device):
                     conv = HealPixConv(
-                        level=j, in_channels=1, out_channels=1, kernel_sz=ksz,
-                        n_gauges=self.G, gauge_type=gauge_type,
-                        singularity_lonlat=singularity_lonlat, ref_direction=ref_direction,
-                        cell_ids=ids, ellipsoid=ellipsoid, dtype=dtype, device=self.device,
-                        cache_dir=cache_dir, missing="local_mean", local_mean_weights=env,
+                        level=j,
+                        in_channels=1,
+                        out_channels=1,
+                        kernel_sz=ksz,
+                        n_gauges=self.G,
+                        gauge_type=gauge_type,
+                        singularity_lonlat=singularity_lonlat,
+                        ref_direction=ref_direction,
+                        cell_ids=ids,
+                        ellipsoid=ellipsoid,
+                        dtype=dtype,
+                        device=self.device,
+                        cache_dir=cache_dir,
+                        missing="local_mean",
+                        local_mean_weights=env,
                     )
                 with torch.no_grad():
                     for p in conv.parameters():
@@ -381,8 +403,14 @@ class _WaveletSpectrumBase(nn.Module):
                 band_q.append(0)
                 wide.append(True)
             if j >= 1:
-                down = HealPixDown(level=j, mode=down_mode, ellipsoid=ellipsoid,
-                                   cell_ids=ids, device=self.device, dtype=dtype)
+                down = HealPixDown(
+                    level=j,
+                    mode=down_mode,
+                    ellipsoid=ellipsoid,
+                    cell_ids=ids,
+                    device=self.device,
+                    dtype=dtype,
+                )
                 downs.append(down)
                 # HealPixDown(mode="mean") divides by the number n_P of
                 # children present in cell_ids.  Times n_P / 4, a coarse
@@ -390,11 +418,14 @@ class _WaveletSpectrumBase(nn.Module):
                 # counting 0 (area-weighted): then sum_k q_j = sum_k q_J / 4^(J-j)
                 # on a regional domain as on the full sphere, m stays in
                 # [0, 1], and a pixel outside cell_ids counts like a NaN.
-                area.append(torch.as_tensor(down.coverage, dtype=dtype)
-                            if down_mode == "mean" and ids is not None else None)
+                area.append(
+                    torch.as_tensor(down.coverage, dtype=dtype)
+                    if down_mode == "mean" and ids is not None
+                    else None
+                )
                 ids = None if ids is None else np.asarray(down.cell_ids_out, dtype=np.int64)
         self.convs = nn.ModuleList([c for c in convs if c is not None])
-        self._conv_of_level = convs          # per level J..0, None without a band
+        self._conv_of_level = convs  # per level J..0, None without a band
         self.downs = nn.ModuleList(downs)
         self._area = []
         for i, a in enumerate(area):
@@ -427,13 +458,14 @@ class _WaveletSpectrumBase(nn.Module):
                 voi.append(q)
                 kk = k0 if (wd and k0 is not None) else fallback.k0
                 a = 2.0 ** (q / Q) if wd else 1.0
-                ell.append(kk / a / (_ALPHA0 / 2 ** j))
+                ell.append(kk / a / (_ALPHA0 / 2**j))
         self.register_buffer("_levels", torch.tensor(lev), persistent=False)
         self.register_buffer("_voices", torch.tensor(voi), persistent=False)
         ell_t = torch.tensor(ell, dtype=torch.float64)
         self.register_buffer("_ell", ell_t, persistent=False)
-        self.register_buffer("_scale_km", 2 * math.pi * _EARTH_RADIUS_KM / (ell_t + 0.5),
-                             persistent=False)
+        self.register_buffer(
+            "_scale_km", 2 * math.pi * _EARTH_RADIUS_KM / (ell_t + 0.5), persistent=False
+        )
         self.n_scale = len(lev)
         self.to(self.device)
 
@@ -480,7 +512,7 @@ class _WaveletSpectrumBase(nn.Module):
         # direct mean of the valid pixels: the monopole with "smooth" (which
         # does not conserve the mean); with "mean", the centring constant Mc,
         # corrected at level 0 below
-        M, ok_m = _safe_div(q.sum(-1), m.sum(-1))          # [B]
+        M, ok_m = _safe_div(q.sum(-1), m.sum(-1))  # [B]
         M = torch.where(ok_m, M, torch.full_like(M, float("nan")))
         Mc = torch.where(ok_m, M, torch.zeros_like(M))[:, None]
         # Centre before the descent: q/m is then the centred field at every
@@ -496,9 +528,9 @@ class _WaveletSpectrumBase(nn.Module):
             vj = ((f >= self.min_valid) & (m > 0)).to(self.dtype)
             conv = self._conv_of_level[li]
             if conv is not None:
-                taps = getattr(self, self._taps[li])                 # [Qj, P]
+                taps = getattr(self, self._taps[li])  # [Qj, P]
                 z, cov = conv._local_mean_stencil(xj[:, None, :], vj[:, None, :])
-                z, cov = z[:, 0], cov[:, 0]                           # [B, G, K, P]
+                z, cov = z[:, 0], cov[:, 0]  # [B, G, K, P]
                 if self.edge == "none":
                     z = torch.where(cov > 1e-6, z, torch.zeros_like(z)) * cov
                 if self._isotropic:
@@ -507,9 +539,9 @@ class _WaveletSpectrumBase(nn.Module):
                     yr = torch.einsum("bgkp,qp->bgqk", z, taps.real)
                     yi = torch.einsum("bgkp,qp->bgqk", z, taps.imag)
                     y = torch.complex(yr, yi)
-                a2 = taps.abs() ** 2                                   # [Qj, P]
+                a2 = taps.abs() ** 2  # [Qj, P]
                 e = torch.einsum("bgkp,qp->bgqk", cov, a2) / a2.sum(-1)[None, None, :, None]
-                base = (m * vj)[:, None, None, :]                      # [B, 1, 1, K]
+                base = (m * vj)[:, None, None, :]  # [B, 1, 1, K]
                 if self.edge == "mean_corrected":
                     d = e
                     u = base * (e if self.coverage_weight else torch.ones_like(e))
@@ -529,7 +561,7 @@ class _WaveletSpectrumBase(nn.Module):
                 q, m, f = self._down_step(di, q, m, f)
                 di += 1
         # level 0: frequency 0 and low-pass residual around it
-        x0, _ = _safe_div(q, m)                             # centred on Mc
+        x0, _ = _safe_div(q, m)  # centred on Mc
         x0 = torch.where(m > 0, x0, torch.zeros_like(x0))
         if self.down_mode == "mean":
             # The area-weighted mean descent conserves the sums, so the
@@ -539,12 +571,12 @@ class _WaveletSpectrumBase(nn.Module):
             dM, _ = _safe_div(q.sum(-1), m.sum(-1))
             M = M + dM
             x0 = torch.where(m > 0, x0 - dM[:, None], torch.zeros_like(x0))
-        P_low, ok_low = _safe_div((m * x0 ** 2).sum(-1), m.sum(-1))
+        P_low, ok_low = _safe_div((m * x0**2).sum(-1), m.sum(-1))
         P_low = torch.where(ok_low & ok_m, P_low, torch.full_like(P_low, float("nan")))
         return out, M, P_low
 
     # ------------------------------------------------------------------
-    def forward(self, x: ArrayLike, weights: Optional[ArrayLike] = None) -> WaveletSpectrum:
+    def forward(self, x: ArrayLike, weights: ArrayLike | None = None) -> WaveletSpectrum:
         """Band powers of ``x`` ([..., N]; NaN = missing; ``weights`` in [0, 1])."""
         t, w, lead = self._prepare(x, weights)
         bands, M, P_low = self._run(t, w)
@@ -552,12 +584,12 @@ class _WaveletSpectrumBase(nn.Module):
         nan = float("nan")
         for b in bands:
             y, d, u = b["y"], b["d"], b["u"]
-            a2 = y.real ** 2 + y.imag ** 2 if torch.is_complex(y) else y ** 2
+            a2 = y.real**2 + y.imag**2 if torch.is_complex(y) else y**2
             p2, _ = _safe_div(a2, d)
-            den = u.sum(-1)                                          # [B, G, Qj]
+            den = u.sum(-1)  # [B, G, Qj]
             P, ok = _safe_div((u * p2).sum(-1), den)
             pw.append(torch.where(ok, P, torch.full_like(P, nan)))
-            neff.append(den.amin(1))                                 # [B, Qj], worst orientation
+            neff.append(den.amin(1))  # [B, Qj], worst orientation
             if self.s1:
                 ab = torch.abs(y)
                 r, _ = _safe_div(ab, torch.sqrt(torch.clamp(d, min=0.0)))
@@ -566,8 +598,8 @@ class _WaveletSpectrumBase(nn.Module):
             if self.local_maps:
                 B, G, Qj, K = p2.shape
                 maps.append(p2.reshape(B, G * Qj, K).reshape(lead + (G * Qj, K)))
-        power = torch.cat(pw, dim=2).transpose(1, 2)                 # [B, S, G]
-        n_eff = torch.cat(neff, dim=1)                               # [B, S]
+        power = torch.cat(pw, dim=2).transpose(1, 2)  # [B, S, G]
+        n_eff = torch.cat(neff, dim=1)  # [B, S]
         power_total = power.sum(-1)
         s1_t = torch.cat(s1, dim=2).transpose(1, 2) if self.s1 else None
         S = power.shape[1]
@@ -596,9 +628,13 @@ class _WaveletSpectrumBase(nn.Module):
         )
 
     # ------------------------------------------------------------------
-    def cross(self, x: ArrayLike, y: Optional[ArrayLike] = None,
-              weights_x: Optional[ArrayLike] = None,
-              weights_y: Optional[ArrayLike] = None) -> WaveletCrossSpectrum:
+    def cross(
+        self,
+        x: ArrayLike,
+        y: ArrayLike | None = None,
+        weights_x: ArrayLike | None = None,
+        weights_y: ArrayLike | None = None,
+    ) -> WaveletCrossSpectrum:
         """Co-spectrum and coherence of two fields on the same cells.
 
         ``x`` and ``y`` have the same shape ``[..., N]`` (same cells, same
@@ -611,7 +647,7 @@ class _WaveletSpectrumBase(nn.Module):
             if xt.dim() < 2:
                 raise ValueError("with y=None, x must be [..., C, N].")
             C = xt.shape[-2]
-            t, w, lead = self._prepare(xt, weights_x)                # lead = (..., C)
+            t, w, lead = self._prepare(xt, weights_x)  # lead = (..., C)
             outer = lead[:-1]
             bands, _, _ = self._run(t, w)
             return self._cross_reduce(bands, C, outer, pair=None)
@@ -630,21 +666,24 @@ class _WaveletSpectrumBase(nn.Module):
             y, d, u = b["y"], b["d"], b["u"]
             if pair is not None:
                 B = pair[0]
-                ya, yb = y[:B, None], y[B:, None]                    # [B, 1, G, Q, K]
+                ya, yb = y[:B, None], y[B:, None]  # [B, 1, G, Q, K]
                 da, db = d[:B, None], d[B:, None]
                 ua, ub = u[:B, None], u[B:, None]
             else:
                 shp = (-1, C) + tuple(y.shape[1:])
                 y_, d_, u_ = y.reshape(shp), d.reshape(shp), u.reshape(shp)
-                ya, yb = y_[:, :, None], y_[:, None, :]              # [B, C, C, G, Q, K]
+                ya, yb = y_[:, :, None], y_[:, None, :]  # [B, C, C, G, Q, K]
                 da, db = d_[:, :, None], d_[:, None, :]
                 ua, ub = u_[:, :, None], u_[:, None, :]
             # joint weight: geometric mean, so that cross(x, x) is the auto
             # spectrum; for binary masks it is the intersection
             prod_u = ua * ub
             pos_u = prod_u > 0
-            uab = torch.where(pos_u, torch.sqrt(torch.where(pos_u, prod_u, torch.ones_like(prod_u))),
-                              torch.zeros_like(prod_u))
+            uab = torch.where(
+                pos_u,
+                torch.sqrt(torch.where(pos_u, prod_u, torch.ones_like(prod_u))),
+                torch.zeros_like(prod_u),
+            )
             den = uab.sum(-1)
             sd, _ = _safe_div(torch.ones_like(da * db), torch.sqrt(da * db))
             if torch.is_complex(y):
@@ -654,8 +693,8 @@ class _WaveletSpectrumBase(nn.Module):
                 cre, cim = ya * yb * sd, None
             ia, _ = _safe_div(torch.ones_like(da), da)
             ib, _ = _safe_div(torch.ones_like(db), db)
-            pa = (ya.real ** 2 + ya.imag ** 2 if torch.is_complex(ya) else ya ** 2) * ia
-            pb = (yb.real ** 2 + yb.imag ** 2 if torch.is_complex(yb) else yb ** 2) * ib
+            pa = (ya.real**2 + ya.imag**2 if torch.is_complex(ya) else ya**2) * ia
+            pb = (yb.real**2 + yb.imag**2 if torch.is_complex(yb) else yb**2) * ib
             c, ok = _safe_div((uab * cre).sum(-1), den)
             co.append(torch.where(ok, c, torch.full_like(c, nan)))
             if cim is not None:
@@ -666,7 +705,7 @@ class _WaveletSpectrumBase(nn.Module):
             px.append(torch.where(ok, a_, torch.full_like(a_, nan)))
             py.append(torch.where(ok, b_, torch.full_like(b_, nan)))
             neff.append(den.amin(-2))
-        cat = lambda lst: torch.cat(lst, dim=-1).transpose(-1, -2)   # [..., S, G]
+        cat = lambda lst: torch.cat(lst, dim=-1).transpose(-1, -2)  # [..., S, G]
         co_g, px_g, py_g = cat(co), cat(px), cat(py)
         co_t, px_t, py_t = co_g.sum(-1), px_g.sum(-1), py_g.sum(-1)
         coh, ok = _safe_div(co_t, torch.sqrt(px_t * py_t))
@@ -687,13 +726,19 @@ class _WaveletSpectrumBase(nn.Module):
             co_o = r(co_g, (S, self.G))
             quad_o = r(cat(quad), (S, self.G))
         return WaveletCrossSpectrum(
-            co=co_o, quad=quad_o, co_total=r(co_t, (S,)), coherence=r(coh, (S,)),
-            power_x=r(px_t, (S,)), power_y=r(py_t, (S,)), n_eff=r(n_eff, (S,)),
-            levels=self._levels, voices=self._voices,
+            co=co_o,
+            quad=quad_o,
+            co_total=r(co_t, (S,)),
+            coherence=r(coh, (S,)),
+            power_x=r(px_t, (S,)),
+            power_y=r(py_t, (S,)),
+            n_eff=r(n_eff, (S,)),
+            levels=self._levels,
+            voices=self._voices,
         )
 
     # ------------------------------------------------------------------
-    def windows(self, lmax: Optional[int] = None, batch: int = 256) -> WaveletWindows:
+    def windows(self, lmax: int | None = None, batch: int = 256) -> WaveletWindows:
         """Measure the response of each scale to unit-power multipoles.
 
         Full sphere only.  For every ell, the 2 ell + 1 real orthonormal
@@ -735,11 +780,11 @@ class _WaveletSpectrumBase(nn.Module):
         low = torch.zeros(L + 1, dtype=torch.float64)
         with torch.no_grad():
             for s0 in range(0, len(rows), batch):
-                alm = torch.as_tensor(np.stack(rows[s0:s0 + batch]))
+                alm = torch.as_tensor(np.stack(rows[s0 : s0 + batch]))
                 maps = sht.alm2map(alm, nest=True).real
                 out = self.forward(maps.to(self.dtype))
-                pt = out.power_total.to(torch.float64).cpu()         # [b, S]
-                le = row_ell[s0:s0 + batch]
+                pt = out.power_total.to(torch.float64).cpu()  # [b, S]
+                le = row_ell[s0 : s0 + batch]
                 resp.index_add_(1, le, pt.T)
                 low.index_add_(0, le, out.lowpass_var.to(torch.float64).cpu())
         ell = torch.arange(L + 1, dtype=torch.float64)
@@ -747,8 +792,9 @@ class _WaveletSpectrumBase(nn.Module):
         ell_eff = (wts * ell).sum(-1) / wts.sum(-1)
         return WaveletWindows(ell=ell, response=resp, lowpass=low, ell_eff=ell_eff)
 
-    def littlewood_paley(self, windows: Optional[WaveletWindows] = None,
-                         lmax: Optional[int] = None) -> LittlewoodPaley:
+    def littlewood_paley(
+        self, windows: WaveletWindows | None = None, lmax: int | None = None
+    ) -> LittlewoodPaley:
         """Fit one constant per band and one for the low-pass (least squares).
 
         The variance of a full-sphere map around its mean is
@@ -761,8 +807,7 @@ class _WaveletSpectrumBase(nn.Module):
         ell = win.ell
         sel = ell >= 1
         norm = (4 * math.pi / (2 * ell + 1))[sel]
-        A = torch.cat([(win.response[:, sel] * norm).T,
-                       (win.lowpass[sel] * norm)[:, None]], dim=1)
+        A = torch.cat([(win.response[:, sel] * norm).T, (win.lowpass[sel] * norm)[:, None]], dim=1)
         rhs = torch.ones(A.shape[0], 1, dtype=A.dtype)
         c = torch.linalg.lstsq(A, rhs).solution[:, 0]
         fit = A @ c
@@ -773,6 +818,7 @@ class _WaveletSpectrumBase(nn.Module):
 # ===========================================================================
 # Public classes and function
 # ===========================================================================
+
 
 class HealPixWaveletSpectrum(_WaveletSpectrumBase):
     """Wavelet power spectrum of HEALPix maps, oriented (complex Morlet, G gauges).
@@ -845,12 +891,12 @@ class HealPixWaveletSpectrum(_WaveletSpectrumBase):
     def __init__(
         self,
         level: int,
-        cell_ids: Optional[ArrayLike] = None,
+        cell_ids: ArrayLike | None = None,
         n_scales: int = -1,
-        wavelet: Optional[KernelFn] = None,
+        wavelet: KernelFn | None = None,
         scales_per_octave: int = 1,
-        kernel_sz: Optional[int] = None,
-        n_gauges: Optional[int] = None,
+        kernel_sz: int | None = None,
+        n_gauges: int | None = None,
         gauge_type: str = "phi",
         singularity_lonlat=None,
         ref_direction=None,
@@ -869,11 +915,28 @@ class HealPixWaveletSpectrum(_WaveletSpectrumBase):
     ):
         ellipsoid = canonicalize_ellipsoid(ellipsoid)
         super().__init__(
-            level, cell_ids, n_scales, wavelet, scales_per_octave, kernel_sz,
+            level,
+            cell_ids,
+            n_scales,
+            wavelet,
+            scales_per_octave,
+            kernel_sz,
             4 * int(scales_per_octave) if n_gauges is None else int(n_gauges),
-            gauge_type, singularity_lonlat, ref_direction, down_mode, edge,
-            coverage_weight, min_coverage, min_valid, s1, local_maps,
-            max_stencil_deg, ellipsoid, dtype, device, cache_dir,
+            gauge_type,
+            singularity_lonlat,
+            ref_direction,
+            down_mode,
+            edge,
+            coverage_weight,
+            min_coverage,
+            min_valid,
+            s1,
+            local_maps,
+            max_stencil_deg,
+            ellipsoid,
+            dtype,
+            device,
+            cache_dir,
         )
 
 
@@ -892,11 +955,11 @@ class HealPixIsotropicWaveletSpectrum(_WaveletSpectrumBase):
     def __init__(
         self,
         level: int,
-        cell_ids: Optional[ArrayLike] = None,
+        cell_ids: ArrayLike | None = None,
         n_scales: int = -1,
-        wavelet: Optional[KernelFn] = None,
+        wavelet: KernelFn | None = None,
         scales_per_octave: int = 1,
-        kernel_sz: Optional[int] = None,
+        kernel_sz: int | None = None,
         down_mode: str = "mean",
         edge: str = "mean_corrected",
         coverage_weight: bool = True,
@@ -912,16 +975,39 @@ class HealPixIsotropicWaveletSpectrum(_WaveletSpectrumBase):
     ):
         ellipsoid = canonicalize_ellipsoid(ellipsoid)
         super().__init__(
-            level, cell_ids, n_scales, wavelet, scales_per_octave, kernel_sz,
-            1, "phi", None, None, down_mode, edge, coverage_weight, min_coverage,
-            min_valid, s1, local_maps, max_stencil_deg, ellipsoid, dtype, device,
+            level,
+            cell_ids,
+            n_scales,
+            wavelet,
+            scales_per_octave,
+            kernel_sz,
+            1,
+            "phi",
+            None,
+            None,
+            down_mode,
+            edge,
+            coverage_weight,
+            min_coverage,
+            min_valid,
+            s1,
+            local_maps,
+            max_stencil_deg,
+            ellipsoid,
+            dtype,
+            device,
             cache_dir,
         )
 
 
-def wavelet_power_spectrum(x: ArrayLike, level: int, cell_ids: Optional[ArrayLike] = None,
-                           weights: Optional[ArrayLike] = None, isotropic: bool = False,
-                           **kwargs) -> WaveletSpectrum:
+def wavelet_power_spectrum(
+    x: ArrayLike,
+    level: int,
+    cell_ids: ArrayLike | None = None,
+    weights: ArrayLike | None = None,
+    isotropic: bool = False,
+    **kwargs,
+) -> WaveletSpectrum:
     """One-call wavelet power spectrum: builds the operator and applies it.
 
     ``isotropic=True`` uses :class:`HealPixIsotropicWaveletSpectrum`, else

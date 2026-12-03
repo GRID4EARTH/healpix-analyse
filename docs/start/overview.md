@@ -155,11 +155,11 @@ import numpy as np
 from healpix_geo import nested
 from healpix_analyse import build_rings_from_latlon, anafast_latlon
 
-depth = 6                              # HEALPix level, nside = 64
-npix  = 12 * 4 ** depth
-lmax  = 3 * 2 ** depth - 1
+depth = 6  # HEALPix level, nside = 64
+npix = 12 * 4**depth
+lmax = 3 * 2**depth - 1
 
-im = np.random.randn(npix)             # the map to analyse, NESTED order
+im = np.random.randn(npix)  # the map to analyse, NESTED order
 
 # Where the cells are: healpix-geo returns degrees, the transform wants radians
 lon, lat = nested.healpix_to_lonlat(np.arange(npix, dtype=np.uint64), depth)
@@ -170,10 +170,14 @@ ring_theta, ring_phi_list, ring_counts, sort_idx = build_rings_from_latlon(
     theta, phi, convention="colatitude_rad"
 )
 cl = anafast_latlon(
-    im[sort_idx], ring_theta, ring_phi_list, ring_counts,
-    lmax=lmax, quadrature="equal_area",
+    im[sort_idx],
+    ring_theta,
+    ring_phi_list,
+    ring_counts,
+    lmax=lmax,
+    quadrature="equal_area",
 )
-print(cl.shape)                        # torch.Size([192])
+print(cl.shape)  # torch.Size([192])
 ```
 
 On a whole-sphere HEALPix map, {doc}`/sht/healpix_sht` does the same with

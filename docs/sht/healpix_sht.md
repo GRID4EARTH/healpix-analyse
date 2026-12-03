@@ -46,19 +46,19 @@ print(sht)
 # HEALPixSHT(level=6, nside=64, lmax=191, n_rings=255, n_alm=18528, dtype=torch.float32, device=cpu)
 
 # --- analysis: map → alm ---
-alm = sht.map2alm(t_map)           # torch.Tensor, shape (18528,), complex64
-alm_hp = hp.map2alm(t_map, iter=0) # healpy reference
+alm = sht.map2alm(t_map)  # torch.Tensor, shape (18528,), complex64
+alm_hp = hp.map2alm(t_map, iter=0)  # healpy reference
 
 # --- synthesis: alm → map ---
-t_rec = sht.alm2map(alm)           # torch.Tensor, shape (49152,), float32
+t_rec = sht.alm2map(alm)  # torch.Tensor, shape (49152,), float32
 
 # --- power spectrum ---
-cl     = sht.anafast(t_map)        # shape (192,)
-cl_hp  = hp.anafast(t_map, iter=0)
+cl = sht.anafast(t_map)  # shape (192,)
+cl_hp = hp.anafast(t_map, iter=0)
 
 # --- verify against healpy ---
 print(np.max(np.abs(alm.cpu().numpy() - alm_hp)))  # < 1e-6 (float32)
-print(np.max(np.abs(cl.cpu().numpy()  - cl_hp)))   # < 1e-10
+print(np.max(np.abs(cl.cpu().numpy() - cl_hp)))  # < 1e-10
 ```
 
 ### NESTED ordering
@@ -66,7 +66,7 @@ print(np.max(np.abs(cl.cpu().numpy()  - cl_hp)))   # < 1e-10
 Both analysis and synthesis accept a `nest=True` keyword for NESTED-ordered maps:
 
 ```python
-alm   = sht.map2alm(t_map_nested, nest=True)
+alm = sht.map2alm(t_map_nested, nest=True)
 t_rec = sht.alm2map(alm, nest=True)
 ```
 
@@ -75,9 +75,9 @@ t_rec = sht.alm2map(alm, nest=True)
 The leading dimensions are arbitrary, so you can process a whole batch at once:
 
 ```python
-batch = torch.randn(16, 12 * nside**2)   # 16 maps
-alm   = sht.map2alm(batch)               # shape (16, 18528)
-t_rec = sht.alm2map(alm)                 # shape (16, 49152)
+batch = torch.randn(16, 12 * nside**2)  # 16 maps
+alm = sht.map2alm(batch)  # shape (16, 18528)
+t_rec = sht.alm2map(alm)  # shape (16, 49152)
 ```
 
 ---
@@ -93,7 +93,7 @@ import healpy as hp
 from healpix_analyse.healpix_sht import HEALPixSHT
 
 nside = 64
-sht   = HEALPixSHT(level=6)
+sht = HEALPixSHT(level=6)
 
 Q = np.random.randn(12 * nside**2).astype(np.float32)
 U = np.random.randn(12 * nside**2).astype(np.float32)
@@ -110,15 +110,18 @@ almE_hp, almB_hp = hp.map2alm_spin(np.vstack([Q, U]), 2)
 print(np.max(np.abs(almE.numpy() - almE_hp)))  # < 1e-5
 
 # --- EE / BB / EB power spectra ---
-maps_QU = torch.stack([
-    torch.as_tensor(Q),
-    torch.as_tensor(U),
-], dim=-2)   # shape (2, N)
+maps_QU = torch.stack(
+    [
+        torch.as_tensor(Q),
+        torch.as_tensor(U),
+    ],
+    dim=-2,
+)  # shape (2, N)
 
-cl_EEB = sht.anafast(maps_QU, spin=2)   # shape (3, lmax+1)
-cl_EE  = cl_EEB[0]
-cl_BB  = cl_EEB[1]
-cl_EB  = cl_EEB[2]
+cl_EEB = sht.anafast(maps_QU, spin=2)  # shape (3, lmax+1)
+cl_EE = cl_EEB[0]
+cl_BB = cl_EEB[1]
+cl_EB = cl_EEB[2]
 ```
 
 ---
@@ -167,14 +170,14 @@ from healpix_analyse.healpix_sht import HEALPixSHT
 import numpy as np
 
 nside = 64
-sht   = HEALPixSHT(level=6)
+sht = HEALPixSHT(level=6)
 
 # Wind or ocean current field in m/s: u = east component, v = north component
 u = np.random.randn(12 * nside**2).astype(np.float32)
 v = np.random.randn(12 * nside**2).astype(np.float32)
 
 # --- one call: vector field → divergence and relative vorticity ---
-div, curl = sht.uv_to_curl_div(u, v)          # radius defaults to 6 371 008.8 m
+div, curl = sht.uv_to_curl_div(u, v)  # radius defaults to 6 371 008.8 m
 # div  : divergence,          shape (N,) real Tensor, in s⁻¹
 # curl : relative vorticity,  shape (N,) real Tensor, in s⁻¹
 ```
@@ -198,7 +201,7 @@ any ℓ factor: `almE, almB = map2alm_spin(-v, u, spin=1)`, then
 These are the maps that `uv_to_curl_div` returned before #94.
 
 ```python
-E, B = sht.uv_to_eb(u, v)   # gradient (E) and rotational (B) parts, in m/s
+E, B = sht.uv_to_eb(u, v)  # gradient (E) and rotational (B) parts, in m/s
 ```
 
 ### Step-by-step version
@@ -221,7 +224,7 @@ for m in range(sht.lmax + 1):
     ell = torch.arange(m, sht.lmax + 1, dtype=sht.dtype, device=sht.device)
     fac[sht._alm_slice(m)] = -torch.sqrt(ell * (ell + 1.0)) / R
 
-div  = sht.alm2map(almE * fac)   # same as uv_to_curl_div
+div = sht.alm2map(almE * fac)  # same as uv_to_curl_div
 curl = sht.alm2map(almB * fac)
 ```
 
@@ -237,7 +240,7 @@ domain or a mask, see {doc}`/stats/compare_divcurl`.
 ```python
 # Decompose ERA5-style wind into rotational and divergent parts
 nside = 128
-sht   = HEALPixSHT(level=7)
+sht = HEALPixSHT(level=7)
 
 # u10, v10: 10-metre wind components on a HEALPix grid, ring-ordered
 div, curl = sht.uv_to_curl_div(u10, v10)
@@ -269,20 +272,20 @@ spectrum through `AlmTransform` and is deprecated — see
 ### Scalar auto-spectrum
 
 ```python
-cl = sht.anafast(t_map)                     # shape (lmax+1,)
+cl = sht.anafast(t_map)  # shape (lmax+1,)
 ```
 
 ### Scalar cross-spectrum
 
 ```python
-cl_cross = sht.anafast(t_map1, map2=t_map2) # shape (lmax+1,)
+cl_cross = sht.anafast(t_map1, map2=t_map2)  # shape (lmax+1,)
 ```
 
 ### Polarisation (spin-2) spectra: EE, BB, EB
 
 ```python
-maps_QU  = torch.stack([torch.as_tensor(Q), torch.as_tensor(U)], dim=-2)  # (2, N)
-cl3      = sht.anafast(maps_QU, spin=2)   # shape (3, lmax+1)
+maps_QU = torch.stack([torch.as_tensor(Q), torch.as_tensor(U)], dim=-2)  # (2, N)
+cl3 = sht.anafast(maps_QU, spin=2)  # shape (3, lmax+1)
 cl_EE, cl_BB, cl_EB = cl3[0], cl3[1], cl3[2]
 ```
 
@@ -290,7 +293,7 @@ cl_EE, cl_BB, cl_EB = cl3[0], cl3[1], cl3[2]
 
 ```python
 maps_batch = torch.randn(32, 12 * nside**2)
-cl_batch   = sht.anafast(maps_batch)        # shape (32, lmax+1)
+cl_batch = sht.anafast(maps_batch)  # shape (32, lmax+1)
 ```
 
 ---
@@ -309,8 +312,8 @@ directly inside a neural network or an optimisation loop:
 import torch
 from healpix_analyse.healpix_sht import HEALPixSHT
 
-nside  = 64
-sht    = HEALPixSHT(level=6, dtype=torch.float64)
+nside = 64
+sht = HEALPixSHT(level=6, dtype=torch.float64)
 target = torch.randn(12 * nside**2, dtype=torch.float64)
 
 # Learnable map
@@ -320,11 +323,11 @@ optimizer = torch.optim.Adam([x], lr=1e-2)
 for step in range(200):
     optimizer.zero_grad()
 
-    alm  = sht.map2alm(x)
-    cl   = sht.anafast(x)
+    alm = sht.map2alm(x)
+    cl = sht.anafast(x)
     loss = ((cl - sht.anafast(target)) ** 2).mean()
 
-    loss.backward()   # gradients flow through fft and einsum
+    loss.backward()  # gradients flow through fft and einsum
     optimizer.step()
 
     if step % 50 == 0:
@@ -337,15 +340,13 @@ for step in range(200):
 class SpectralLayer(torch.nn.Module):
     def __init__(self, level, lmax_out):
         super().__init__()
-        self.sht  = HEALPixSHT(level=level)
-        self.weight = torch.nn.Parameter(
-            torch.ones(self.sht.n_alm, dtype=torch.complex64)
-        )
+        self.sht = HEALPixSHT(level=level)
+        self.weight = torch.nn.Parameter(torch.ones(self.sht.n_alm, dtype=torch.complex64))
 
     def forward(self, x):
-        alm = self.sht.map2alm(x)           # analysis
-        alm = alm * self.weight             # learnable spectral filter
-        return self.sht.alm2map(alm)        # synthesis
+        alm = self.sht.map2alm(x)  # analysis
+        alm = alm * self.weight  # learnable spectral filter
+        return self.sht.alm2map(alm)  # synthesis
 ```
 
 ---

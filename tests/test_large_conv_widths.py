@@ -5,22 +5,22 @@ from __future__ import annotations
 import math
 import warnings
 
+import healpix_geo.nested as hgn
 import numpy as np
 import pytest
 import torch
-import healpix_geo.nested as hgn
 
-from healpix_analyse import LargeConv, down_up_blur, gaussian_plan
-from healpix_analyse import large_conv
+from healpix_analyse import LargeConv, down_up_blur, gaussian_plan, large_conv
 from healpix_analyse.large_conv import (
     _blur_cached,
-    _edge_distance,
     _calibration,
+    _edge_distance,
     _impulse_width,
     _kernel_plan,
     _nominal_cell,
     _patch,
 )
+
 
 def _old_plan(kernel_sz, max_compact):
     fine_radius = (kernel_sz - 1) // 2
@@ -32,7 +32,6 @@ def _old_plan(kernel_sz, max_compact):
         n += 1
         r = math.ceil(fine_radius / 2**n)
     return n, 2 * r + 1
-
 
 
 LEVEL = 10
@@ -83,7 +82,6 @@ def test_bad_n_levels_is_rejected(bad):
 def test_too_many_levels_for_the_resolution_is_rejected():
     with pytest.raises(ValueError):
         LargeConv(3, 1, 1, 9, n_levels=4, device="cpu", cache_dir=None)
-
 
 
 def test_n_levels_and_max_compact_kernel_sz_are_exclusive():
@@ -171,16 +169,23 @@ def dense():
                     b = mid
             switches.append(b)
             prev = gaussian_plan(LEVEL, hi * CELL).n_levels
-    sigmas = sorted(
-        sweep + [w * (1 + e) for w in switches for e in (-2e-3, -1e-3, 1e-3, 2e-3)]
-    )
+    sigmas = sorted(sweep + [w * (1 + e) for w in switches for e in (-2e-3, -1e-3, 1e-3, 2e-3)])
     plans = [gaussian_plan(LEVEL, s * CELL) for s in sigmas]
     biggest = {}
     for p in plans:
         biggest[p.n_levels] = max(biggest.get(p.n_levels, 1), p.fine_kernel_sz)
     layers = {
-        n: LargeConv(LEVEL, 1, 1, k, n_levels=n, cell_ids=ids, dtype=torch.float64,
-                     device="cpu", cache_dir=None)
+        n: LargeConv(
+            LEVEL,
+            1,
+            1,
+            k,
+            n_levels=n,
+            cell_ids=ids,
+            dtype=torch.float64,
+            device="cpu",
+            cache_dir=None,
+        )
         for n, k in biggest.items()
     }
     eff = []
@@ -234,8 +239,17 @@ def test_reference_cell_calibrates_on_another_patch():
     for sigma in (3.2 * cell, 4.0 * cell, 6.0 * cell):
         plan = gaussian_plan(level, sigma, patch_depth=depth, reference_cell=ref)
         if layer is None or layer.n_levels != plan.n_levels:
-            layer = LargeConv(level, 1, 1, plan.fine_kernel_sz, n_levels=plan.n_levels,
-                              cell_ids=ids, dtype=torch.float64, device="cpu", cache_dir=None)
+            layer = LargeConv(
+                level,
+                1,
+                1,
+                plan.fine_kernel_sz,
+                n_levels=plan.n_levels,
+                cell_ids=ids,
+                dtype=torch.float64,
+                device="cpu",
+                cache_dir=None,
+            )
         layer.set_gaussian_kernel(plan.compact_sigma)
         assert _impulse_width(layer, centre, dist, ids.size) == pytest.approx(sigma, rel=2e-3)
 
@@ -244,8 +258,15 @@ def test_reference_cell_calibrates_on_another_patch():
 def test_gaussian_kernel_preserves_constants(n_levels):
     ids = np.arange(12 * 4**5, dtype=np.int64)
     layer = LargeConv(
-        5, 1, 1, 33, n_levels=n_levels, cell_ids=ids,
-        dtype=torch.float64, device="cpu", cache_dir=None,
+        5,
+        1,
+        1,
+        33,
+        n_levels=n_levels,
+        cell_ids=ids,
+        dtype=torch.float64,
+        device="cpu",
+        cache_dir=None,
     )
     layer.set_gaussian_kernel(0.5)
     y = layer(np.full(ids.size, 3.0))
@@ -277,8 +298,15 @@ def test_from_gaussian_equals_the_manual_construction():
     )
     plan = gaussian_plan(level, sigma, patch_depth=7, cell_ids=ids)
     manual = LargeConv(
-        level, 1, 1, plan.fine_kernel_sz, n_levels=plan.n_levels, cell_ids=ids,
-        dtype=torch.float64, device="cpu", cache_dir=None,
+        level,
+        1,
+        1,
+        plan.fine_kernel_sz,
+        n_levels=plan.n_levels,
+        cell_ids=ids,
+        dtype=torch.float64,
+        device="cpu",
+        cache_dir=None,
     )
     manual.set_gaussian_kernel(plan)
     x = np.random.default_rng(3).normal(size=ids.size)
@@ -315,14 +343,21 @@ def test_wrong_layer_for_a_plan_is_refused():
     plan = gaussian_plan(level, 8.0 * _nominal_cell(level), patch_depth=7)
     ids = _small_domain()
     # forgetting n_levels: the automatic rule picks other levels
-    wrong = LargeConv(level, 1, 1, plan.fine_kernel_sz, cell_ids=ids,
-                      device="cpu", cache_dir=None)
+    wrong = LargeConv(level, 1, 1, plan.fine_kernel_sz, cell_ids=ids, device="cpu", cache_dir=None)
     if wrong.n_levels != plan.n_levels:
         with pytest.raises(ValueError, match="n_levels"):
             wrong.set_gaussian_kernel(plan)
     # kernel_sz in place of fine_kernel_sz: compact kernel too small
-    small = LargeConv(level, 1, 1, plan.kernel_sz, n_levels=plan.n_levels,
-                      cell_ids=ids, device="cpu", cache_dir=None)
+    small = LargeConv(
+        level,
+        1,
+        1,
+        plan.kernel_sz,
+        n_levels=plan.n_levels,
+        cell_ids=ids,
+        device="cpu",
+        cache_dir=None,
+    )
     with pytest.raises(ValueError, match="fine_kernel_sz"):
         small.set_gaussian_kernel(plan)
 
@@ -378,8 +413,13 @@ def test_partial_domain_edge_is_a_zero_padding_effect():
     lon, lat = hgn.healpix_to_lonlat(allids, level, ellipsoid="WGS84")
     lon, lat = np.deg2rad(lon), np.deg2rad(lat)
     xyz = np.stack([np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)], -1)
-    c0 = np.array([math.cos(math.radians(40)) * math.cos(0.5),
-                   math.cos(math.radians(40)) * math.sin(0.5), math.sin(math.radians(40))])
+    c0 = np.array(
+        [
+            math.cos(math.radians(40)) * math.cos(0.5),
+            math.cos(math.radians(40)) * math.sin(0.5),
+            math.sin(math.radians(40)),
+        ]
+    )
     radius = math.radians(8.0)
     ids = allids[np.arccos(np.clip(xyz @ c0, -1, 1)) < radius]
     pos = xyz[ids]
@@ -398,9 +438,9 @@ def test_partial_domain_edge_is_a_zero_padding_effect():
 
     w_in, t_in = width_total(0.0)
     w_edge, t_edge = width_total(0.95)
-    assert 0.97 < w_in < 1.03          # interior: close to the request
-    assert w_edge < w_in - 0.02        # edge: narrower, zero padding removes the tail
-    assert 0.85 < t_edge < 1.1         # the total of one cell is not conserved
+    assert 0.97 < w_in < 1.03  # interior: close to the request
+    assert w_edge < w_in - 0.02  # edge: narrower, zero padding removes the tail
+    assert 0.85 < t_edge < 1.1  # the total of one cell is not conserved
     const = np.asarray(layer(np.ones(ids.size))).ravel()
     assert const[np.argmin(r)] == pytest.approx(1.0, abs=1e-3)
     # a constant stays 1 up to the edge (it dropped to 0.9-1.0 while the
@@ -448,8 +488,17 @@ def test_wide_plan_is_accurate_on_a_larger_domain_and_too_wide_is_refused(monkey
     assert 7.0 * cell < widest < 8.0 * cell
     sigma = 0.98 * widest
     plan = gaussian_plan(level, sigma, patch_depth=depth)
-    layer = LargeConv(level, 1, 1, plan.fine_kernel_sz, n_levels=plan.n_levels,
-                      cell_ids=big, dtype=torch.float64, device="cpu", cache_dir=None)
+    layer = LargeConv(
+        level,
+        1,
+        1,
+        plan.fine_kernel_sz,
+        n_levels=plan.n_levels,
+        cell_ids=big,
+        dtype=torch.float64,
+        device="cpu",
+        cache_dir=None,
+    )
     layer.set_gaussian_kernel(plan)
     assert _impulse_width(layer, k, dist, big.size) == pytest.approx(sigma, rel=2e-3)
     # wider: the tail would be cut at the patch border, so it is refused
@@ -460,8 +509,17 @@ def test_wide_plan_is_accurate_on_a_larger_domain_and_too_wide_is_refused(monkey
     monkeypatch.setattr(large_conv, "_EDGE_SIGMAS", 1.0)
     sigma = 1.6 * widest
     plan = gaussian_plan(level, sigma, patch_depth=depth)
-    layer = LargeConv(level, 1, 1, plan.fine_kernel_sz, n_levels=plan.n_levels,
-                      cell_ids=big, dtype=torch.float64, device="cpu", cache_dir=None)
+    layer = LargeConv(
+        level,
+        1,
+        1,
+        plan.fine_kernel_sz,
+        n_levels=plan.n_levels,
+        cell_ids=big,
+        dtype=torch.float64,
+        device="cpu",
+        cache_dir=None,
+    )
     layer.set_gaussian_kernel(plan)
     assert _impulse_width(layer, k, dist, big.size) / sigma > 1.01
 
@@ -470,15 +528,31 @@ def test_plan_measured_with_other_options_is_refused():
     level = 8
     plan = gaussian_plan(level, 4.0 * _nominal_cell(level), patch_depth=7)
     ids = _small_domain()
-    for kw, name in (({"up_norm": "adjoint"}, "up_norm"),
-                     ({"weight_norm": "l2"}, "weight_norm")):
-        layer = LargeConv(level, 1, 1, plan.fine_kernel_sz, n_levels=plan.n_levels,
-                          cell_ids=ids, device="cpu", cache_dir=None, **kw)
+    for kw, name in (({"up_norm": "adjoint"}, "up_norm"), ({"weight_norm": "l2"}, "weight_norm")):
+        layer = LargeConv(
+            level,
+            1,
+            1,
+            plan.fine_kernel_sz,
+            n_levels=plan.n_levels,
+            cell_ids=ids,
+            device="cpu",
+            cache_dir=None,
+            **kw,
+        )
         with pytest.raises(ValueError, match=name):
             layer.set_gaussian_kernel(plan)
     # a small level-9 domain (children of the level-8 one), not the whole sky
-    other = LargeConv(level + 1, 1, 1, plan.fine_kernel_sz, n_levels=plan.n_levels,
-                      cell_ids=4 * ids, device="cpu", cache_dir=None)
+    other = LargeConv(
+        level + 1,
+        1,
+        1,
+        plan.fine_kernel_sz,
+        n_levels=plan.n_levels,
+        cell_ids=4 * ids,
+        device="cpu",
+        cache_dir=None,
+    )
     with pytest.raises(ValueError, match="level=9"):
         other.set_gaussian_kernel(plan)
     # the bare compact width is not checked

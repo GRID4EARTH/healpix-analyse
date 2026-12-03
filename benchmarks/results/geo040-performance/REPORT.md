@@ -8,12 +8,12 @@ Most of the ANALYSE integration speed-up remains without the batch API. In the f
 
 Median of 3 runs each, in seconds.
 
-| level | size (m) | cells | main + GEO 0.4.0 | integration + GEO 0.4.0 | integration + GEO batch | published / batch |
-|---:|---:|---:|---:|---:|---:|---:|
-| 19 | 600 | 3,883 | 2.4181 | 0.0794 | 0.0431 | 1.84× |
-| 20 | 600 | 15,069 | 14.9453 | 1.1130 | 0.7752 | 1.44× |
-| 19 | 3,600 | 133,002 | 66.1529 | 2.7849 | 1.4904 | 1.87× |
-| 20 | 1,200 | 59,426 | not measured | 4.6338 | 3.2948 | 1.41× |
+| level | size (m) |   cells | main + GEO 0.4.0 | integration + GEO 0.4.0 | integration + GEO batch | published / batch |
+| ----: | -------: | ------: | ---------------: | ----------------------: | ----------------------: | ----------------: |
+|    19 |      600 |   3,883 |           2.4181 |                  0.0794 |                  0.0431 |             1.84× |
+|    20 |      600 |  15,069 |          14.9453 |                  1.1130 |                  0.7752 |             1.44× |
+|    19 |    3,600 | 133,002 |          66.1529 |                  2.7849 |                  1.4904 |             1.87× |
+|    20 |    1,200 |  59,426 |     not measured |                  4.6338 |                  3.2948 |             1.41× |
 
 The comparison with main was also measured newly for this report. Even with the published release, speed-ups over main of 30.4×, 13.4× and 23.8× remain, in table order.
 
@@ -22,11 +22,11 @@ The comparison with main was also measured newly for this report. Even with the 
 Within the same GEO integration build, only `cone_coverage_many` was enabled or disabled. The execution order in each repetition was shuffled with a fixed seed. Times in seconds.
 
 | level / size | total scalar | total batch | total ratio | search scalar | search batch | search ratio |
-|---|---|---|---|---|---|---|
-| 19 / 600 m | 0.0776 | 0.0431 | 1.80× | 0.0399 | 0.0053 | 7.52× |
-| 20 / 600 m | 1.0769 | 0.7752 | 1.39× | 0.3655 | 0.0607 | 6.02× |
-| 19 / 3,600 m | 2.7045 | 1.4904 | 1.81× | 1.4094 | 0.1781 | 7.91× |
-| 20 / 1,200 m | 4.5489 | 3.2948 | 1.38× | 1.5139 | 0.2533 | 5.98× |
+| ------------ | ------------ | ----------- | ----------- | ------------- | ------------ | ------------ |
+| 19 / 600 m   | 0.0776       | 0.0431      | 1.80×       | 0.0399        | 0.0053       | 7.52×        |
+| 20 / 600 m   | 1.0769       | 0.7752      | 1.39×       | 0.3655        | 0.0607       | 6.02×        |
+| 19 / 3,600 m | 2.7045       | 1.4904      | 1.81×       | 1.4094        | 0.1781       | 7.91×        |
+| 20 / 1,200 m | 4.5489       | 3.2948      | 1.38×       | 1.5139        | 0.2533       | 5.98×        |
 
 The search time is the whole of `_cone_candidate_csr` (including the assembly of the CSR arrays), not only the time of the native call. Geodesic distance computation, domain matching, weight construction and aggregation remain after the search is accelerated. For that reason, a 6 to 8 times speed-up of the search alone does not become a 6 to 8 times speed-up of the whole Gaussian.
 
@@ -37,11 +37,11 @@ The comparison between the published release and the integration build also cont
 The same cells and parameters were re-run with the input values changed to `values + 1`. Times in seconds.
 
 | level / size | published, default capacity | batch, default capacity | cache hit | published, enlarged capacity |
-|---|---:|---:|---|---:|
-| 19 / 600 m | 0.0031 | 0.0029 | yes | not measured |
-| 20 / 600 m | 0.0610 | 0.0588 | yes | not measured |
-| 19 / 3,600 m | 2.7790 | 1.4968 | no | 0.1100 |
-| 20 / 1,200 m | 4.6255 | 3.2878 | no | 0.2543 |
+| ------------ | --------------------------: | ----------------------: | --------- | ---------------------------: |
+| 19 / 600 m   |                      0.0031 |                  0.0029 | yes       |                 not measured |
+| 20 / 600 m   |                      0.0610 |                  0.0588 | yes       |                 not measured |
+| 19 / 3,600 m |                      2.7790 |                  1.4968 | no        |                       0.1100 |
+| 20 / 1,200 m |                      4.6255 |                  3.2878 | no        |                       0.2543 |
 
 The default limits are 192 MiB for geometry and 96 MiB for weights. The two large cases exceed both limits and rebuild every time. In the enlarged-capacity experiment both limits were set to 1024 MiB. This is not a setting that reserves 2 GiB permanently.
 

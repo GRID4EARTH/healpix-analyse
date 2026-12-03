@@ -10,26 +10,25 @@ and outward-normal scalar curl.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import math
-from typing import Iterator, Optional, Sequence, Union
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
 
 import healpix_geo
 import numpy as np
 import torch
 import torch.nn as nn
 
+from healpix_analyse._ellipsoid import canonicalize_ellipsoid
+from healpix_analyse._stencil_backend import divcurl_contract, divcurl_embed
 from healpix_analyse.convol import (
-    HealPixConv,
     _DEFAULT_CACHE_DIR,
+    HealPixConv,
     _build_rotation_matrices,
 )
 from healpix_analyse.decomp import HealPixDecomp, HealPixPyramid
-from healpix_analyse._ellipsoid import canonicalize_ellipsoid
-from healpix_analyse._stencil_backend import divcurl_contract, divcurl_embed
 
-
-ArrayLike = Union[np.ndarray, torch.Tensor]
+ArrayLike = np.ndarray | torch.Tensor
 
 
 def _select_component(array: ArrayLike, component: int) -> ArrayLike:
@@ -160,7 +159,7 @@ class HealPixDivCurl(nn.Module):
         cell_ids=None,
         *,
         kernel_sz: int = 3,
-        sigma_pix: Optional[float] = None,
+        sigma_pix: float | None = None,
         n_gauges: int = 1,
         gauge_type: str = "phi",
         gauge_reduce: str = "mean",
@@ -169,7 +168,7 @@ class HealPixDivCurl(nn.Module):
         ref_direction=None,
         ellipsoid: str = "sphere",
         dtype: torch.dtype = torch.float32,
-        device: Optional[Union[str, torch.device]] = None,
+        device: str | torch.device | None = None,
         cache_dir=_DEFAULT_CACHE_DIR,
     ) -> None:
         ellipsoid = canonicalize_ellipsoid(ellipsoid)
@@ -196,9 +195,7 @@ class HealPixDivCurl(nn.Module):
         self.level = int(level)
         self.nside = 2**self.level
         self.kernel_sz = int(kernel_sz)
-        self.sigma_pix = (
-            float(sigma_pix) if sigma_pix is not None else self.kernel_sz / 3.0
-        )
+        self.sigma_pix = float(sigma_pix) if sigma_pix is not None else self.kernel_sz / 3.0
         if not np.isfinite(self.sigma_pix) or self.sigma_pix <= 0:
             raise ValueError("sigma_pix must be a positive finite value")
         self.n_gauges = int(n_gauges)
@@ -232,12 +229,8 @@ class HealPixDivCurl(nn.Module):
         sin_lon, cos_lon = np.sin(lon_rad), np.cos(lon_rad)
         sin_lat, cos_lat = np.sin(lat_rad), np.cos(lat_rad)
 
-        east = np.stack(
-            [-sin_lon, cos_lon, np.zeros_like(lon_rad)], axis=0
-        )
-        north = np.stack(
-            [-sin_lat * cos_lon, -sin_lat * sin_lon, cos_lat], axis=0
-        )
+        east = np.stack([-sin_lon, cos_lon, np.zeros_like(lon_rad)], axis=0)
+        north = np.stack([-sin_lat * cos_lon, -sin_lat * sin_lon, cos_lat], axis=0)
         self.register_buffer(
             "_east",
             torch.as_tensor(east, dtype=dtype, device=resolved_device),
@@ -281,12 +274,8 @@ class HealPixDivCurl(nn.Module):
         )
         # Columns zero and one are precisely the two tangent axes used to
         # rotate the North-Pole kernel grid in HealPixConv.
-        self.register_buffer(
-            "_axis_a", rotations[..., :, 0].permute(1, 2, 0).contiguous()
-        )
-        self.register_buffer(
-            "_axis_b", rotations[..., :, 1].permute(1, 2, 0).contiguous()
-        )
+        self.register_buffer("_axis_a", rotations[..., :, 0].permute(1, 2, 0).contiguous())
+        self.register_buffer("_axis_b", rotations[..., :, 1].permute(1, 2, 0).contiguous())
 
         derivative_a, derivative_b = _derivative_kernels(
             self.kernel_sz, self.sigma_pix, self.pixel_spacing_m
@@ -333,20 +322,14 @@ class HealPixDivCurl(nn.Module):
         self.conv.dtype = self.dtype
         return result
 
-    def _prepare_velocity(
-        self, velocity: ArrayLike
-    ) -> tuple[torch.Tensor, tuple[int, ...], bool]:
+    def _prepare_velocity(self, velocity: ArrayLike) -> tuple[torch.Tensor, tuple[int, ...], bool]:
         is_numpy = isinstance(velocity, np.ndarray)
         if not is_numpy and not torch.is_tensor(velocity):
             raise TypeError("velocity must be a numpy.ndarray or torch.Tensor")
-        if (np.iscomplexobj(velocity) if is_numpy else torch.is_complex(velocity)):
+        if np.iscomplexobj(velocity) if is_numpy else torch.is_complex(velocity):
             raise TypeError("velocity must be real-valued")
         tensor = torch.as_tensor(velocity, device=self.device).to(dtype=self.dtype)
-        if (
-            tensor.ndim < 2
-            or tensor.shape[-2] != 2
-            or tensor.shape[-1] != self.n_pixels
-        ):
+        if tensor.ndim < 2 or tensor.shape[-2] != 2 or tensor.shape[-1] != self.n_pixels:
             raise ValueError(
                 "velocity must have shape [..., 2, N] with "
                 f"N={self.n_pixels}; got {tuple(tensor.shape)}"
@@ -362,9 +345,7 @@ class HealPixDivCurl(nn.Module):
         # healpix_analyse._stencil_backend.
         cartesian = divcurl_embed(tensor, self._east, self._north)
         derivatives = self.conv(cartesian)
-        derivatives = derivatives.reshape(
-            tensor.shape[0], self.n_gauges, 6, self.n_pixels
-        )
+        derivatives = derivatives.reshape(tensor.shape[0], self.n_gauges, 6, self.n_pixels)
         output = divcurl_contract(
             derivatives,
             self._axis_a,
@@ -375,9 +356,7 @@ class HealPixDivCurl(nn.Module):
         if self.gauge_reduce == "mean":
             output = output.reshape(*leading_shape, 2, self.n_pixels)
         else:
-            output = output.reshape(
-                *leading_shape, self.n_gauges, 2, self.n_pixels
-            )
+            output = output.reshape(*leading_shape, self.n_gauges, 2, self.n_pixels)
         if is_numpy:
             return output.detach().cpu().numpy()
         return output
@@ -410,16 +389,16 @@ class HealPixMultiScaleDivCurl(nn.Module):
         decomp: HealPixDecomp,
         *,
         kernel_sz: int = 3,
-        sigma_pix: Optional[float] = None,
+        sigma_pix: float | None = None,
         n_gauges: int = 1,
         gauge_type: str = "phi",
         gauge_reduce: str = "mean",
         radius_m: float = 6_371_008.8,
         singularity_lonlat=None,
         ref_direction=None,
-        ellipsoid: Optional[str] = None,
-        dtype: Optional[torch.dtype] = None,
-        device: Optional[Union[str, torch.device]] = None,
+        ellipsoid: str | None = None,
+        dtype: torch.dtype | None = None,
+        device: str | torch.device | None = None,
         cache_dir=_DEFAULT_CACHE_DIR,
     ) -> None:
         if ellipsoid is not None:
@@ -460,26 +439,18 @@ class HealPixMultiScaleDivCurl(nn.Module):
                 for level, ids in zip(self.levels, self.cell_ids_per_scale)
             ]
         )
-        self.pixel_spacing_m = tuple(
-            layer.pixel_spacing_m for layer in self.layers
-        )
+        self.pixel_spacing_m = tuple(layer.pixel_spacing_m for layer in self.layers)
 
     def _validate_metadata(self, pyramid: HealPixPyramid) -> None:
         if tuple(pyramid.levels) != self.levels:
-            raise ValueError(
-                f"Pyramid levels {tuple(pyramid.levels)} do not match {self.levels}"
-            )
+            raise ValueError(f"Pyramid levels {tuple(pyramid.levels)} do not match {self.levels}")
         if len(pyramid.cell_ids) != self.n_bands:
             raise ValueError("Pyramid contains an invalid number of cell-id arrays")
-        for index, (actual, expected) in enumerate(
-            zip(pyramid.cell_ids, self.cell_ids_per_scale)
-        ):
+        for index, (actual, expected) in enumerate(zip(pyramid.cell_ids, self.cell_ids_per_scale)):
             if not np.array_equal(np.asarray(actual), expected):
                 raise ValueError(f"Pyramid cell_ids do not match at band {index}")
 
-    def forward(
-        self, pyramid: Union[HealPixPyramid, Sequence[ArrayLike]]
-    ) -> HealPixDivCurlPyramid:
+    def forward(self, pyramid: HealPixPyramid | Sequence[ArrayLike]) -> HealPixDivCurlPyramid:
         """Return one divergence/curl map for every native-resolution band."""
         if isinstance(pyramid, HealPixPyramid):
             self._validate_metadata(pyramid)
@@ -498,9 +469,7 @@ class HealPixMultiScaleDivCurl(nn.Module):
             gauge_reduce=self.gauge_reduce,
         )
 
-    def compute(
-        self, pyramid: Union[HealPixPyramid, Sequence[ArrayLike]]
-    ) -> HealPixDivCurlPyramid:
+    def compute(self, pyramid: HealPixPyramid | Sequence[ArrayLike]) -> HealPixDivCurlPyramid:
         """Alias for :meth:`forward`."""
         return self.forward(pyramid)
 

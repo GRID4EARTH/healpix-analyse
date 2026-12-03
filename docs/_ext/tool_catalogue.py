@@ -93,8 +93,19 @@ def _check(cat, public, qual, srcdir, eval_set, require_complete=True):
     seen = Counter()
     for tool in cat["tools"]:
         tid = tool.get("id", "?")
-        for key in ("id", "family", "page", "summary", "tasks", "pros", "cons",
-                    "use_instead", "domain", "differentiable", "cost"):
+        for key in (
+            "id",
+            "family",
+            "page",
+            "summary",
+            "tasks",
+            "pros",
+            "cons",
+            "use_instead",
+            "domain",
+            "differentiable",
+            "cost",
+        ):
             if key not in tool:
                 errors.append(f"{tid}: missing field {key!r}")
         if tool.get("status", "stable") not in STATUSES:
@@ -107,8 +118,10 @@ def _check(cat, public, qual, srcdir, eval_set, require_complete=True):
         for name in tool.get("symbols", []):
             seen[name] += 1
             if name not in public:
-                errors.append(f"{tid}: {name!r} is not in healpix_analyse.__all__ "
-                              "(list it under 'not_exported' with its module path)")
+                errors.append(
+                    f"{tid}: {name!r} is not in healpix_analyse.__all__ "
+                    "(list it under 'not_exported' with its module path)"
+                )
         for item in tool.get("use_instead", []):
             if "page" in item and not os.path.exists(
                 os.path.join(srcdir, item["page"].split("#")[0] + ".md")
@@ -136,12 +149,15 @@ def _check(cat, public, qual, srcdir, eval_set, require_complete=True):
     for case in (eval_set or {}).get("cases", []):
         for ans in case.get("expected", []):
             if ans.split(".")[0] not in known:
-                errors.append(f"eval case {case.get('id')!r}: expected answer {ans!r} "
-                              "is not a catalogued symbol")
+                errors.append(
+                    f"eval case {case.get('id')!r}: expected answer {ans!r} "
+                    "is not a catalogued symbol"
+                )
     errors += _check_ai(cat, known, srcdir)
     if errors:
-        raise ExtensionError("tool catalogue (docs/tools.yaml) is inconsistent:\n  - "
-                             + "\n  - ".join(errors))
+        raise ExtensionError(
+            "tool catalogue (docs/tools.yaml) is inconsistent:\n  - " + "\n  - ".join(errors)
+        )
 
 
 AI_FIELDS = ("role", "does", "api", "shapes", "grad", "gpu_kernel", "deterministic")
@@ -201,7 +217,7 @@ def _fmt_args(fn, skip_first):
         args.args = args.args[1:]
         # defaults belong to the last arguments: drop the one of self, if any
         if len(args.defaults) > len(args.args):
-            args.defaults = args.defaults[len(args.defaults) - len(args.args):]
+            args.defaults = args.defaults[len(args.defaults) - len(args.args) :]
     return ast.unparse(args)
 
 
@@ -219,8 +235,10 @@ def _signatures(srcdir, qual):
     """
     parts = qual.split(".")
     if parts[0] != "healpix_analyse" or len(parts) not in (3, 4):
-        raise LookupError("expected healpix_analyse.<module>.<name> or "
-                          "healpix_analyse.<module>.<Class>.<method>")
+        raise LookupError(
+            "expected healpix_analyse.<module>.<name> or "
+            "healpix_analyse.<module>.<Class>.<method>"
+        )
     path = os.path.join(srcdir, "..", *parts[:2]) + ".py"
     with open(path, encoding="utf-8") as fh:
         tree = ast.parse(fh.read())
@@ -239,8 +257,7 @@ def _signatures(srcdir, qual):
             methods = {m.name: m for m in node.body if isinstance(m, ast.FunctionDef)}
             # forward inherited from a base class of the same module
             bases = [b.id for b in node.bases if isinstance(b, ast.Name)]
-            for base in (n for n in tree.body
-                         if isinstance(n, ast.ClassDef) and n.name in bases):
+            for base in (n for n in tree.body if isinstance(n, ast.ClassDef) and n.name in bases):
                 for m in base.body:
                     if isinstance(m, ast.FunctionDef) and m.name == "forward":
                         methods.setdefault("forward", m)
@@ -258,15 +275,19 @@ def _signatures(srcdir, qual):
 def _ai_table(cat):
     """The building-block table of docs/ai/index.md."""
     roles = cat["ai"]["roles"]
-    out = ["| Block | Role | What it does | Shapes | Differentiable | GPU kernel "
-           "| Deterministic backward | Page |\n|---|---|---|---|---|---|---|---|\n"]
+    out = [
+        "| Block | Role | What it does | Shapes | Differentiable | GPU kernel "
+        "| Deterministic backward | Page |\n|---|---|---|---|---|---|---|---|\n"
+    ]
     for role in roles:
         for tool in (t for t in _ai_tools(cat) if t["ai"]["role"] == role):
             a = tool["ai"]
             names = ", ".join(f"`{_api_name(q)}`" for q in a["api"])
-            out.append(f"| {names} | {role} | {_cell(a['does'])} | {_cell(a['shapes'])} "
-                       f"| {_cell(a['grad'])} | {_cell(a['gpu_kernel'])} "
-                       f"| {_cell(a['deterministic'])} | {_doc_link(tool['page'])} |\n")
+            out.append(
+                f"| {names} | {role} | {_cell(a['does'])} | {_cell(a['shapes'])} "
+                f"| {_cell(a['grad'])} | {_cell(a['gpu_kernel'])} "
+                f"| {_cell(a['deterministic'])} | {_doc_link(tool['page'])} |\n"
+            )
     return "".join(out)
 
 
@@ -275,8 +296,11 @@ def _ai_architectures(cat, link):
     out = ["| Architecture | Blocks | Recipe |\n|---|---|---|\n"]
     for arch in cat["ai"].get("architectures", []):
         rec = recipes.get(arch.get("recipe"))
-        out.append(f"| {_cell(arch['name'])} | {_cell(arch['blocks'])} | "
-                   + (link(rec) if rec else "—") + " |\n")
+        out.append(
+            f"| {_cell(arch['name'])} | {_cell(arch['blocks'])} | "
+            + (link(rec) if rec else "—")
+            + " |\n"
+        )
     return "".join(out)
 
 
@@ -285,13 +309,15 @@ def _ai_card(tool, srcdir, md=True):
     a = tool["ai"]
     sigs = [s for q in a["api"] for s in _signatures(srcdir, q)]
     imports = ", ".join(dict.fromkeys(_api_name(q).split(".")[0] for q in a["api"]))
-    lines = [f"Role: {a['role']} — {_cell(a['does'])}",
-             f"Import: from healpix_analyse import {imports}",
-             f"Shapes: {_cell(a['shapes'])}",
-             f"GPU and device: {_cell(tool.get('gpu', ''))}",
-             f"Gradient: {_cell(a['grad'])}",
-             f"GPU kernel: {_cell(a['gpu_kernel'])}",
-             f"Deterministic backward: {_cell(a['deterministic'])}"]
+    lines = [
+        f"Role: {a['role']} — {_cell(a['does'])}",
+        f"Import: from healpix_analyse import {imports}",
+        f"Shapes: {_cell(a['shapes'])}",
+        f"GPU and device: {_cell(tool.get('gpu', ''))}",
+        f"Gradient: {_cell(a['grad'])}",
+        f"GPU kernel: {_cell(a['gpu_kernel'])}",
+        f"Deterministic backward: {_cell(a['deterministic'])}",
+    ]
     if tool.get("nan"):
         lines.append(f"Missing values (NaN): {_cell(tool['nan'])}")
     notes = a.get("notes", [])
@@ -356,8 +382,10 @@ def _decision_table(tools, with_family=None):
         for task, use, page, status in _decision_rows([tool]):
             tag = "" if status == "stable" else f" *({status})*"
             if with_family:
-                out.append(f"| {_cell(task)} | {use}{tag} | {with_family[tool['family']]} "
-                           f"| {_doc_link(page)} |\n")
+                out.append(
+                    f"| {_cell(task)} | {use}{tag} | {with_family[tool['family']]} "
+                    f"| {_doc_link(page)} |\n"
+                )
             else:
                 out.append(f"| {_cell(task)} | {use}{tag} | {_doc_link(page)} |\n")
     return "".join(out)
@@ -373,30 +401,46 @@ def _glance(tool):
     def section(title, lst):
         return f"**{title}**{nl}{nl}" + items(lst) + nl
 
-    names = ", ".join(f"`{n}`" for n in tool.get("symbols", [])
-                      + [q.rsplit(".", 1)[-1] for q in tool.get("not_exported", [])])
+    names = ", ".join(
+        f"`{n}`"
+        for n in tool.get("symbols", [])
+        + [q.rsplit(".", 1)[-1] for q in tool.get("not_exported", [])]
+    )
     out = [f":::{{admonition}} At a glance: {names}{nl}:class: tip{nl}{nl}"]
     if tool.get("status", "stable") != "stable":
         out.append(f"**Status: {tool['status']}.**{nl}{nl}")
     if tool.get("not_exported"):
-        out.append("**Import from its module** (not exported from `healpix_analyse`): "
-                   + ", ".join(f"`{q}`" for q in tool["not_exported"]) + f".{nl}{nl}")
+        out.append(
+            "**Import from its module** (not exported from `healpix_analyse`): "
+            + ", ".join(f"`{q}`" for q in tool["not_exported"])
+            + f".{nl}{nl}"
+        )
     out.append(f"**What it does.** {tool['summary'].strip()}{nl}{nl}")
     out.append(section("Use it to", [_task_text(t) for t in tool["tasks"]]))
-    io = [f"{label}: {tool[field]}"
-          for field, label in (("domain", "Domain"), ("ordering", "Ordering"),
-                               ("ellipsoid", "Default ellipsoid"), ("io", "Shapes and types"))
-          if tool.get(field)]
+    io = [
+        f"{label}: {tool[field]}"
+        for field, label in (
+            ("domain", "Domain"),
+            ("ordering", "Ordering"),
+            ("ellipsoid", "Default ellipsoid"),
+            ("io", "Shapes and types"),
+        )
+        if tool.get(field)
+    ]
     out.append(section("Inputs and outputs", io))
     out.append(section("Pros", tool["pros"]))
     out.append(section("Cons and limits", tool["cons"]))
-    alt = [f"{i['when']}: use {i['use']}"
-           + (f" ({_doc_link(i['page'])})" if i.get("page") else "")
-           for i in tool["use_instead"]]
+    alt = [
+        f"{i['when']}: use {i['use']}" + (f" ({_doc_link(i['page'])})" if i.get("page") else "")
+        for i in tool["use_instead"]
+    ]
     out.append(section("Use something else when", alt))
     misc = [f"Cost: {tool['cost']}", f"Differentiable: {tool['differentiable']}"]
-    for field, label in (("gpu", "GPU"), ("nan", "Missing values (NaN)"),
-                         ("optional_deps", "Optional dependencies")):
+    for field, label in (
+        ("gpu", "GPU"),
+        ("nan", "Missing values (NaN)"),
+        ("optional_deps", "Optional dependencies"),
+    ):
         if tool.get(field):
             misc.append(f"{label}: {tool[field]}")
     out.append(section("Cost and properties", misc) + f":::{nl}")
@@ -406,12 +450,14 @@ def _glance(tool):
 def _redirect_html(new):
     """A static stub that sends an old top-level URL to its new page."""
     target = f"{new}.html"
-    return ("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
-            f"<meta http-equiv=\"refresh\" content=\"0; url={target}\">\n"
-            f"<link rel=\"canonical\" href=\"{target}\">\n"
-            "<title>Page moved</title>\n</head>\n<body>\n"
-            f"<p>This page has moved to <a href=\"{target}\">{target}</a>.</p>\n"
-            "</body>\n</html>\n")
+    return (
+        '<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
+        f'<meta http-equiv="refresh" content="0; url={target}">\n'
+        f'<link rel="canonical" href="{target}">\n'
+        "<title>Page moved</title>\n</head>\n<body>\n"
+        f'<p>This page has moved to <a href="{target}">{target}</a>.</p>\n'
+        "</body>\n</html>\n"
+    )
 
 
 def _api_page(cat, qual):
@@ -426,18 +472,26 @@ def _api_page(cat, qual):
             if not names:
                 continue
             out.append(f"### {tool['title']}\n\n")
-            note = (f"Guide: {_doc_link(tool['page'])}."
-                    + (f" Status: **{tool['status']}**." if tool.get("status", "stable") != "stable" else ""))
+            note = f"Guide: {_doc_link(tool['page'])}." + (
+                f" Status: **{tool['status']}**."
+                if tool.get("status", "stable") != "stable"
+                else ""
+            )
             if tool.get("not_exported"):
-                note += (" Not exported from `healpix_analyse`: import "
-                         + ", ".join(f"`{q}`" for q in tool["not_exported"])
-                         + " from its module.")
+                note += (
+                    " Not exported from `healpix_analyse`: import "
+                    + ", ".join(f"`{q}`" for q in tool["not_exported"])
+                    + " from its module."
+                )
             out.append(note + "\n\n")
             # eval-rst: the table cells autoapisummary emits are reST; the
             # current module lets short references in the summaries resolve
             module = names[0].rsplit(".", 1)[0]
-            out.append(f"```{{eval-rst}}\n.. py:currentmodule:: {module}\n\n.. autoapisummary::\n\n"
-                       + "".join(f"   {n}\n" for n in names) + "```\n\n")
+            out.append(
+                f"```{{eval-rst}}\n.. py:currentmodule:: {module}\n\n.. autoapisummary::\n\n"
+                + "".join(f"   {n}\n" for n in names)
+                + "```\n\n"
+            )
     return "".join(out)
 
 
@@ -461,32 +515,41 @@ def _llms_txt(cat, base):
         or in cells, size of the domain.
 
         """))
-    out.append(f"- [Full catalogue for LLMs]({base}llms-full.txt): every tool with "
-               "pros, cons and alternatives\n")
+    out.append(
+        f"- [Full catalogue for LLMs]({base}llms-full.txt): every tool with "
+        "pros, cons and alternatives\n"
+    )
     for page, label in cat["key_pages"]:
         out.append(f"- [{label}]({_url(base, page)})\n")
     for key in FAMILY_ORDER:
         fam = cat["families"][key]
         out.append(f"\n## {key}. {fam['title']}\n\n")
-        out.append(f"- [{fam['title']} — landing page]({_url(base, fam['page'])}): "
-                   f"{_cell(fam['summary'])}\n")
+        out.append(
+            f"- [{fam['title']} — landing page]({_url(base, fam['page'])}): "
+            f"{_cell(fam['summary'])}\n"
+        )
         for tool in (t for t in cat["tools"] if t["family"] == key):
             names = ", ".join(_names(tool))
             status = "" if tool.get("status", "stable") == "stable" else f" [{tool['status']}]"
-            out.append(f"- [{names}]({_url(base, tool['page'])}){status}: "
-                       f"{_cell(tool['summary'])}\n")
+            out.append(
+                f"- [{names}]({_url(base, tool['page'])}){status}: " f"{_cell(tool['summary'])}\n"
+            )
     ai = cat.get("ai")
     if ai:
         out.append("\n## AI building blocks\n\n")
-        out.append(f"- [Basic tools for AI — landing page]({_url(base, ai['page'])}): "
-                   "the layers, norms, pooling, encodings and resampling operators to "
-                   "build neural networks on HEALPix data, with runnable recipes; "
-                   "llms-full.txt has an API card (signature, shapes, gradient, "
-                   "determinism) for each and the full code of the recipes\n")
+        out.append(
+            f"- [Basic tools for AI — landing page]({_url(base, ai['page'])}): "
+            "the layers, norms, pooling, encodings and resampling operators to "
+            "build neural networks on HEALPix data, with runnable recipes; "
+            "llms-full.txt has an API card (signature, shapes, gradient, "
+            "determinism) for each and the full code of the recipes\n"
+        )
         for tool in _ai_tools(cat):
             names = ", ".join(_api_name(q) for q in tool["ai"]["api"])
-            out.append(f"- [{names}]({_url(base, tool['page'])}) [{tool['ai']['role']}]: "
-                       f"{_cell(tool['ai']['does'])}\n")
+            out.append(
+                f"- [{names}]({_url(base, tool['page'])}) [{tool['ai']['role']}]: "
+                f"{_cell(tool['ai']['does'])}\n"
+            )
         for rec in ai.get("recipes", []):
             out.append(f"- [Recipe: {rec['title']}]({_url(base, rec['page'])})\n")
     return "".join(out)
@@ -511,24 +574,37 @@ def _llms_full(cat, base, srcdir):
             out.append(f"\n### {tool['title']}\n\n")
             out.append(f"Symbols: {', '.join(_names(tool))}\n")
             if tool.get("not_exported"):
-                out.append("Not exported from healpix_analyse; import from: "
-                           + ", ".join(tool["not_exported"]) + "\n")
+                out.append(
+                    "Not exported from healpix_analyse; import from: "
+                    + ", ".join(tool["not_exported"])
+                    + "\n"
+                )
             out.append(f"Status: {tool.get('status', 'stable')}\n")
             out.append(f"Page: {_url(base, tool['page'])}\n")
             out.append(f"What it does: {_cell(tool['summary'])}\n")
             out.append(_bullets("Use it to", [_task_text(t) for t in tool["tasks"]]))
             if tool.get("keywords"):
                 out.append(f"Keywords: {', '.join(tool['keywords'])}\n")
-            for field, label in (("domain", "Domain"), ("ordering", "Ordering"),
-                                 ("ellipsoid", "Default ellipsoid"), ("io", "Inputs and outputs"),
-                                 ("differentiable", "Differentiable"), ("gpu", "GPU"),
-                                 ("nan", "Missing values (NaN)"), ("cost", "Cost")):
+            for field, label in (
+                ("domain", "Domain"),
+                ("ordering", "Ordering"),
+                ("ellipsoid", "Default ellipsoid"),
+                ("io", "Inputs and outputs"),
+                ("differentiable", "Differentiable"),
+                ("gpu", "GPU"),
+                ("nan", "Missing values (NaN)"),
+                ("cost", "Cost"),
+            ):
                 if tool.get(field):
                     out.append(f"{label}: {_cell(tool[field])}\n")
             out.append(_bullets("Pros", tool["pros"]))
             out.append(_bullets("Cons and limits", tool["cons"]))
-            out.append(_bullets("Do not use it for", [
-                f"{i['when']} -> use {i['use']}" for i in tool["use_instead"]]))
+            out.append(
+                _bullets(
+                    "Do not use it for",
+                    [f"{i['when']} -> use {i['use']}" for i in tool["use_instead"]],
+                )
+            )
             if tool.get("optional_deps"):
                 out.append(f"Optional dependencies: {_cell(tool['optional_deps'])}\n")
     if cat.get("ai"):
@@ -539,15 +615,17 @@ def _llms_full(cat, base, srcdir):
 def _llms_full_ai(cat, base, srcdir):
     """The "AI building blocks" part of llms-full.txt."""
     ai = cat["ai"]
-    out = ["\n\n# AI building blocks\n\n",
-           f"Landing page: {_url(base, ai['page'])}\n\n",
-           "To build a neural network on HEALPix data, combine these blocks with "
-           "torch.nn. Signatures below are read from the source code. The layers "
-           "take [B, C, N] tensors on a domain fixed at construction (cell_ids, "
-           "NESTED); HealPixDown / HealPixUp return a tuple (values, cell_ids_out); "
-           "HealPixGradient and HealPixNeighbourReducer are plain callables "
-           "without parameters.\n\n"
-           "Roles:\n"]
+    out = [
+        "\n\n# AI building blocks\n\n",
+        f"Landing page: {_url(base, ai['page'])}\n\n",
+        "To build a neural network on HEALPix data, combine these blocks with "
+        "torch.nn. Signatures below are read from the source code. The layers "
+        "take [B, C, N] tensors on a domain fixed at construction (cell_ids, "
+        "NESTED); HealPixDown / HealPixUp return a tuple (values, cell_ids_out); "
+        "HealPixGradient and HealPixNeighbourReducer are plain callables "
+        "without parameters.\n\n"
+        "Roles:\n",
+    ]
     out += [f"  - {k}: {v}\n" for k, v in ai["roles"].items()]
     out.append("\n## Which block for which architecture\n\n")
     out.append(_ai_architectures(cat, lambda r: f"recipe {r['id']} ({_url(base, r['page'])})"))
@@ -560,8 +638,10 @@ def _llms_full_ai(cat, base, srcdir):
     for rec in ai.get("recipes", []):
         with open(os.path.join(srcdir, rec["script"]), encoding="utf-8") as fh:
             code = fh.read()
-        out.append(f"\n### Recipe: {rec['title']}\n\nPage: {_url(base, rec['page'])}\n"
-                   f"Uses: {', '.join(rec.get('uses', []))}\n\n```python\n{code}```\n")
+        out.append(
+            f"\n### Recipe: {rec['title']}\n\nPage: {_url(base, rec['page'])}\n"
+            f"Uses: {', '.join(rec.get('uses', []))}\n\n```python\n{code}```\n"
+        )
     return "".join(out)
 
 
@@ -595,18 +675,20 @@ def generate(app, config):
     for key in FAMILY_ORDER:
         tools = [t for t in cat["tools"] if t["family"] == key]
         write(os.path.join(gen, f"decisions_{key}.md"), _decision_table(tools))
-    write(os.path.join(gen, "decisions_all.md"),
-          _decision_table(cat["tools"], with_family=titles))
+    write(os.path.join(gen, "decisions_all.md"), _decision_table(cat["tools"], with_family=titles))
     write(os.path.join(gen, "api_families.md"), _api_page(cat, qual))
     os.makedirs(os.path.join(gen, "glance"), exist_ok=True)
     for tool in cat["tools"]:
         write(os.path.join(gen, "glance", f"{tool['id']}.md"), _glance(tool))
     if cat.get("ai"):
         write(os.path.join(gen, "ai_blocks.md"), _ai_table(cat))
-        write(os.path.join(gen, "ai_architectures.md"), _ai_architectures(
-            cat, lambda r: _doc_link(r["page"], r["title"])))
-        write(os.path.join(gen, "ai_cards.md"),
-              "".join(_ai_card(t, srcdir) for t in _ai_tools(cat)))
+        write(
+            os.path.join(gen, "ai_architectures.md"),
+            _ai_architectures(cat, lambda r: _doc_link(r["page"], r["title"])),
+        )
+        write(
+            os.path.join(gen, "ai_cards.md"), "".join(_ai_card(t, srcdir) for t in _ai_tools(cat))
+        )
     base = config.html_baseurl or ""
     if base and not base.endswith("/"):
         base += "/"

@@ -59,9 +59,7 @@ for case in ["19-600-4", "20-600-5", "19-3600-4", "20-1200-5"]:
                 capture_output=True,
                 check=True,
             )
-            row = dict(
-                json.loads(result.stdout), label=label, repetition=repetition, case=case
-            )
+            row = dict(json.loads(result.stdout), label=label, repetition=repetition, case=case)
             rows.append(row)
             (args.output / "timings.json").write_text(json.dumps(rows, indent=2))
             print(json.dumps(row), flush=True)

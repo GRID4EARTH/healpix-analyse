@@ -85,9 +85,7 @@ def test_spin_analysis_nest_reads_the_same_physical_maps_as_ring():
     u_nested = _ring_to_nested_by_assignment(sht, u_ring)
 
     e_ring, b_ring = sht.map2alm_spin(q_ring, u_ring, spin=1, nest=False)
-    e_nested, b_nested = sht.map2alm_spin(
-        q_nested, u_nested, spin=1, nest=True
-    )
+    e_nested, b_nested = sht.map2alm_spin(q_nested, u_nested, spin=1, nest=True)
 
     torch.testing.assert_close(e_nested, e_ring, rtol=0.0, atol=0.0)
     torch.testing.assert_close(b_nested, b_ring, rtol=0.0, atol=0.0)

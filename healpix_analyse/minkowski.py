@@ -14,10 +14,10 @@ and optionally through `threshold` (when it is a learned tensor).
 
 import torch
 
-
 # ──────────────────────────────────────────────────────────────────────────────
 # Internal helper
 # ──────────────────────────────────────────────────────────────────────────────
+
 
 def _as_threshold(threshold, img: torch.Tensor) -> torch.Tensor:
     """
@@ -34,8 +34,11 @@ def _as_threshold(threshold, img: torch.Tensor) -> torch.Tensor:
     The tensor may itself carry a gradient (e.g. a learned threshold).
     """
     B = img.shape[0]
-    t = (threshold if isinstance(threshold, torch.Tensor)
-         else torch.tensor(threshold, dtype=img.dtype, device=img.device))
+    t = (
+        threshold
+        if isinstance(threshold, torch.Tensor)
+        else torch.tensor(threshold, dtype=img.dtype, device=img.device)
+    )
     # Convenience: [B] alone → [B, 1, 1]
     if t.ndim == 1 and t.shape[0] == B:
         t = t[:, None, None]
@@ -47,6 +50,7 @@ def _as_threshold(threshold, img: torch.Tensor) -> torch.Tensor:
 # ──────────────────────────────────────────────────────────────────────────────
 # Main function
 # ──────────────────────────────────────────────────────────────────────────────
+
 
 def minkowski_functionals(
     img: torch.Tensor,
@@ -103,29 +107,32 @@ def minkowski_functionals(
         img = torch.sigmoid(temperature * (img - t))
 
     # ── W0 · Area ─────────────────────────────────────────────────────────────
-    W0 = img.mean(dim=(-2, -1))                                    # [B]
+    W0 = img.mean(dim=(-2, -1))  # [B]
 
     # ── W1 · Perimeter ────────────────────────────────────────────────────────
     # First-order finite differences (L1 gradient norm ≈ boundary length)
-    dh = (img[:, :,  1:] - img[:, :, :-1]).abs()                  # [B, N, N-1]
-    dv = (img[:, 1:, :]  - img[:, :-1, :]).abs()                  # [B, N-1, N]
-    W1 = (dh.sum(dim=(-2, -1)) + dv.sum(dim=(-2, -1))) / (N * N) # [B]
+    dh = (img[:, :, 1:] - img[:, :, :-1]).abs()  # [B, N, N-1]
+    dv = (img[:, 1:, :] - img[:, :-1, :]).abs()  # [B, N-1, N]
+    W1 = (dh.sum(dim=(-2, -1)) + dv.sum(dim=(-2, -1))) / (N * N)  # [B]
 
     # ── W2 · Euler characteristic ──────────────────────────────────────────────
     # Pixel-complex formula (soft AND ≈ product):
     #   χ = #vertices − #h-edges − #v-edges + #faces
-    Q1 = img.sum(dim=(-2, -1))                                     # vertices
+    Q1 = img.sum(dim=(-2, -1))  # vertices
 
-    Qh = (img[:, :,  :-1] * img[:, :,  1:]).sum(dim=(-2, -1))    # h-edges
-    Qv = (img[:, :-1, :]  * img[:, 1:, :] ).sum(dim=(-2, -1))    # v-edges
+    Qh = (img[:, :, :-1] * img[:, :, 1:]).sum(dim=(-2, -1))  # h-edges
+    Qv = (img[:, :-1, :] * img[:, 1:, :]).sum(dim=(-2, -1))  # v-edges
 
-    Qf = (img[:, :-1, :-1]   # top-left
-        * img[:, :-1,  1:]   # top-right
-        * img[:,  1:, :-1]   # bottom-left
-        * img[:,  1:,  1:]   # bottom-right
-         ).sum(dim=(-2, -1))                                       # 2×2 faces
+    Qf = (
+        img[:, :-1, :-1]  # top-left
+        * img[:, :-1, 1:]  # top-right
+        * img[:, 1:, :-1]  # bottom-left
+        * img[:, 1:, 1:]  # bottom-right
+    ).sum(
+        dim=(-2, -1)
+    )  # 2×2 faces
 
-    W2 = (Q1 - Qh - Qv + Qf) / (N * N)                           # [B]
+    W2 = (Q1 - Qh - Qv + Qf) / (N * N)  # [B]
 
     return {"W0": W0, "W1": W1, "W2": W2}
 
@@ -133,6 +140,7 @@ def minkowski_functionals(
 # ──────────────────────────────────────────────────────────────────────────────
 # Multi-threshold version (Minkowski curves)
 # ──────────────────────────────────────────────────────────────────────────────
+
 
 def minkowski_curves(
     img: torch.Tensor,
@@ -168,20 +176,21 @@ def minkowski_curves(
     t = thresholds
     if t.ndim == 1:
         T = t.shape[0]
-        t = t.unsqueeze(0).expand(B, T)            # [B, T]
+        t = t.unsqueeze(0).expand(B, T)  # [B, T]
     else:
-        assert t.ndim == 2 and t.shape[0] == B, (
-            f"thresholds must be [T] or [B, T], got {thresholds.shape}")
+        assert (
+            t.ndim == 2 and t.shape[0] == B
+        ), f"thresholds must be [T] or [B, T], got {thresholds.shape}"
         T = t.shape[1]
 
     # [B, 1, N, N] − [B, T, 1, 1]  →  [B, T, N, N]
-    img_exp = img.unsqueeze(1)                     # [B, 1, N, N]
-    t_exp   = t.view(B, T, 1, 1)                  # [B, T, 1, 1]
-    soft    = torch.sigmoid(temperature * (img_exp - t_exp))  # [B, T, N, N]
+    img_exp = img.unsqueeze(1)  # [B, 1, N, N]
+    t_exp = t.view(B, T, 1, 1)  # [B, T, 1, 1]
+    soft = torch.sigmoid(temperature * (img_exp - t_exp))  # [B, T, N, N]
 
     # Flatten batch and threshold dims, reuse minkowski_functionals
-    flat = soft.view(B * T, N, N)                 # [(B·T), N, N]
-    mf   = minkowski_functionals(flat)
+    flat = soft.view(B * T, N, N)  # [(B·T), N, N]
+    mf = minkowski_functionals(flat)
 
     return {k: v.view(B, T) for k, v in mf.items()}
 
@@ -189,6 +198,7 @@ def minkowski_curves(
 # ══════════════════════════════════════════════════════════════════════════════
 # HEALPix version — data shape [..., Npix]
 # ══════════════════════════════════════════════════════════════════════════════
+
 
 def _unique_rows(rows):
     """Unique rows of an integer [M, K] array, sorted lexicographically.
@@ -263,7 +273,7 @@ def build_healpix_adjacency(
     """
     import numpy as np
 
-    from ._topology import _npix, nested_neighbours
+    from healpix_analyse._topology import _npix, nested_neighbours
 
     if isinstance(level, bool) or int(level) != level or int(level) < 0:
         raise ValueError("level must be an integer >= 0.")
@@ -294,7 +304,9 @@ def build_healpix_adjacency(
 
         # Global neighbour ids, [N, 8]; -1 = missing direction.
         nbr_global = nested_neighbours(
-            nested_ids, level, connectivity="edge_or_vertex",
+            nested_ids,
+            level,
+            connectivity="edge_or_vertex",
         )
 
         # Global -> local index (cell ids are unique, checked below).
@@ -308,11 +320,12 @@ def build_healpix_adjacency(
         pos = np.searchsorted(sorted_ids, nbr_global, side="right") - 1
         pos_c = np.clip(pos, 0, n_cells - 1)
         found = (nbr_global >= 0) & (pos >= 0) & (sorted_ids[pos_c] == nbr_global)
-        nbr_local = np.where(found, order[pos_c], -1)             # [N, 8]
+        nbr_local = np.where(found, order[pos_c], -1)  # [N, 8]
 
         # Edges: (min, max) of every (cell, local neighbour) pair.
         rows = np.broadcast_to(
-            np.arange(n_cells, dtype=np.int64)[:, None], nbr_local.shape,
+            np.arange(n_cells, dtype=np.int64)[:, None],
+            nbr_local.shape,
         )
         i = rows[found]
         j = nbr_local[found]
@@ -326,10 +339,8 @@ def build_healpix_adjacency(
             triangles = np.empty((0, 3), dtype=np.int64)
         else:
             ei, ej = edges[:, 0], edges[:, 1]
-            cand = nbr_local[ei]                                  # [E, 8]
-            in_j = (
-                nbr_local[ej][:, None, :] == cand[:, :, None]
-            ).any(axis=-1)                                        # [E, 8]
+            cand = nbr_local[ei]  # [E, 8]
+            in_j = (nbr_local[ej][:, None, :] == cand[:, :, None]).any(axis=-1)  # [E, 8]
             keep = in_j & (cand > ej[:, None])
             e_idx, c_idx = np.nonzero(keep)
             triangles = _unique_rows(
@@ -340,7 +351,7 @@ def build_healpix_adjacency(
     triangles = torch.as_tensor(np.ascontiguousarray(triangles), dtype=torch.long)
 
     if device is not None:
-        edges     = edges.to(device)
+        edges = edges.to(device)
         triangles = triangles.to(device)
 
     return edges, triangles
@@ -357,10 +368,13 @@ def _healpix_as_threshold(threshold, x: torch.Tensor) -> torch.Tensor:
       Any tensor broadcastable on [B, Npix]
     """
     B = x.shape[0]
-    t = (threshold if isinstance(threshold, torch.Tensor)
-         else torch.tensor(threshold, dtype=x.dtype, device=x.device))
+    t = (
+        threshold
+        if isinstance(threshold, torch.Tensor)
+        else torch.tensor(threshold, dtype=x.dtype, device=x.device)
+    )
     if t.ndim == 1 and t.shape[0] == B:
-        t = t[:, None]   # [B] → [B, 1]
+        t = t[:, None]  # [B] → [B, 1]
     torch.broadcast_shapes(t.shape, x.shape)
     return t
 
@@ -423,30 +437,31 @@ def minkowski_functionals_healpix(
     """
     *leading, Npix = img.shape
     B = int(torch.prod(torch.tensor(leading)).item()) if leading else 1
-    x = img.reshape(B, Npix)                           # [B, Npix]
+    x = img.reshape(B, Npix)  # [B, Npix]
 
     if threshold is not None:
         t = _healpix_as_threshold(threshold, x)
         x = torch.sigmoid(temperature * (x - t))
 
     # ── W0 · Area ─────────────────────────────────────────────────────────────
-    W0 = x.mean(dim=-1)                                # [B]
+    W0 = x.mean(dim=-1)  # [B]
 
     # ── W1 · Perimeter ────────────────────────────────────────────────────────
-    xi = x[:, edges[:, 0]]                             # [B, E]
-    xj = x[:, edges[:, 1]]                             # [B, E]
-    W1 = (xi - xj).abs().sum(dim=-1) / Npix           # [B]
+    xi = x[:, edges[:, 0]]  # [B, E]
+    xj = x[:, edges[:, 1]]  # [B, E]
+    W1 = (xi - xj).abs().sum(dim=-1) / Npix  # [B]
 
     # ── W2 · Euler characteristic ─────────────────────────────────────────────
     # Pixel-complex formula on the graph: χ = V − E + F
-    Q1 = x.sum(dim=-1)                                 # [B]  vertices
-    Qe = (x[:, edges[:,     0]] * x[:, edges[:,     1]]).sum(dim=-1)              # [B]  edges
+    Q1 = x.sum(dim=-1)  # [B]  vertices
+    Qe = (x[:, edges[:, 0]] * x[:, edges[:, 1]]).sum(dim=-1)  # [B]  edges
     if triangles.shape[0] > 0:
-        Qf = (x[:, triangles[:, 0]] * x[:, triangles[:, 1]]
-            * x[:, triangles[:, 2]]).sum(dim=-1)       # [B]  triangular faces
+        Qf = (x[:, triangles[:, 0]] * x[:, triangles[:, 1]] * x[:, triangles[:, 2]]).sum(
+            dim=-1
+        )  # [B]  triangular faces
     else:
         Qf = torch.zeros(B, dtype=x.dtype, device=x.device)
-    W2 = (Q1 - Qe + Qf) / Npix                        # [B]
+    W2 = (Q1 - Qe + Qf) / Npix  # [B]
 
     # ── Restore leading dims ──────────────────────────────────────────────────
     def _restore(v):
@@ -483,25 +498,23 @@ def minkowski_curves_healpix(
     """
     *leading, Npix = img.shape
     B = int(torch.prod(torch.tensor(leading)).item()) if leading else 1
-    x = img.reshape(B, Npix)                           # [B, Npix]
+    x = img.reshape(B, Npix)  # [B, Npix]
 
     t = thresholds
     if t.ndim == 1:
         T = t.shape[0]
-        t = t.unsqueeze(0).expand(B, T)               # [B, T]
+        t = t.unsqueeze(0).expand(B, T)  # [B, T]
     else:
-        assert t.ndim == 2 and t.shape[0] == B, (
-            f"thresholds must be [T] or [B, T], got {thresholds.shape}")
+        assert (
+            t.ndim == 2 and t.shape[0] == B
+        ), f"thresholds must be [T] or [B, T], got {thresholds.shape}"
         T = t.shape[1]
 
     # [B, 1, Npix] − [B, T, 1] → [B, T, Npix]
-    soft = torch.sigmoid(
-        temperature * (x.unsqueeze(1) - t.view(B, T, 1))
-    )                                                  # [B, T, Npix]
+    soft = torch.sigmoid(temperature * (x.unsqueeze(1) - t.view(B, T, 1)))  # [B, T, Npix]
 
     # Flatten (B, T) → (B*T,) and reuse minkowski_functionals_healpix
     flat = soft.view(B * T, Npix)
-    mf   = minkowski_functionals_healpix(flat, edges, triangles)
+    mf = minkowski_functionals_healpix(flat, edges, triangles)
 
-    return {k: v.view(*leading, T) if leading else v.view(B, T)
-            for k, v in mf.items()}
+    return {k: v.view(*leading, T) if leading else v.view(B, T) for k, v in mf.items()}

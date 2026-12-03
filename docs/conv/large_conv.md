@@ -79,10 +79,10 @@ that level would have a nominal fine diameter of `49×49`.
 The selected plan is exposed through:
 
 ```python
-print(layer.n_levels)                 # 3
-print(layer.compact_kernel_sz)        # 5
-print(layer.coarse_nside)             # nside // 8
-print(layer.effective_kernel_sz)      # 33
+print(layer.n_levels)  # 3
+print(layer.compact_kernel_sz)  # 5
+print(layer.coarse_nside)  # nside // 8
+print(layer.effective_kernel_sz)  # 33
 ```
 
 When the requested kernel already fits within the configured maximum, no
@@ -159,8 +159,7 @@ construction is
 
 ```python
 plan = gaussian_plan(level, sigma_rad, cell_ids=cell_ids)
-layer = LargeConv(level, 1, 1, plan.fine_kernel_sz,
-                  n_levels=plan.n_levels, cell_ids=cell_ids)
+layer = LargeConv(level, 1, 1, plan.fine_kernel_sz, n_levels=plan.n_levels, cell_ids=cell_ids)
 layer.set_gaussian_kernel(plan)
 ```
 
@@ -184,11 +183,26 @@ switch, so the width is continuous, and strictly increasing, in sigma.
 the requested width within 3.8e-4 relative (median 2.3e-5) and is strictly
 increasing in sigma. Elsewhere in the domain the width spreads by up to 8 % at
 3 cells and at most 1.5 % from 9 cells on; the total of one cell is 0.92 to
-1.05 (the operator is not conservative); the tail is lost at a partial-domain
-edge; and at 55 degrees latitude an equatorial calibration is up to 21.8 % too
+1.05 (the operator is not conservative, but see below); the tail is lost at
+a partial-domain edge; and at 55 degrees latitude an equatorial calibration is up to 21.8 % too
 wide, which is why the calibration uses the block of the domain by default.
 The full measurements are in the developer notes:
 {doc}`/dev/large_conv_gaussian_validation`.
+
+**Conserving the total.** With `normalization="source"` every input cell is
+divided by the total weight it gives away (the column sums `A^T 1` of the
+operator, computed with one adjoint pass and cached while the kernel does not
+change), so the weights leaving each cell sum to exactly one and the total of
+any field is conserved: the transition step of a probability map, for
+example. A constant field is then kept only approximately (to the 0.92-1.05
+spread above), and on a regional domain the weight that would leave the
+domain stays inside it. The default `normalization="target"` keeps constants
+and does not conserve the total.
+
+```python
+step = LargeConv.from_gaussian(level, sigma_m=5000.0, cell_ids=ids, normalization="source")
+p_next = step(p)  # p_next.sum() == p.sum()
+```
 
 Limits:
 

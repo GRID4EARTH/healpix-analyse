@@ -29,12 +29,13 @@ class NABlock(nn.Module):
         super().__init__()
         self.norm1 = HealPixLayerNorm(dim)
         # n_gauges=1: the output has dim channels (n_gauges=G gives G*dim)
-        self.attn = HealPixNeighbourhoodAttention(level, dim, heads, kernel_sz=kernel_sz,
-                                                  cell_ids=cell_ids, device=DEVICE)
+        self.attn = HealPixNeighbourhoodAttention(
+            level, dim, heads, kernel_sz=kernel_sz, cell_ids=cell_ids, device=DEVICE
+        )
         self.norm2 = HealPixLayerNorm(dim)
         self.mlp = nn.Sequential(nn.Conv1d(dim, 2 * dim, 1), nn.GELU(), nn.Conv1d(2 * dim, dim, 1))
 
-    def forward(self, x, mask):                       # x [B, C, N], mask [B, N]
+    def forward(self, x, mask):  # x [B, C, N], mask [B, N]
         x = x + self.attn(self.norm1(x, mask))
         return x + self.mlp(self.norm2(x, mask))
 
@@ -42,18 +43,19 @@ class NABlock(nn.Module):
 class NASegmenter(nn.Module):
     def __init__(self, level, cell_ids, in_channels, n_classes, dim=32, depth=2, heads=4):
         super().__init__()
-        self.embed = HealPixConv(level, in_channels + 1, dim, kernel_sz=3,
-                                 cell_ids=cell_ids, device=DEVICE)
+        self.embed = HealPixConv(
+            level, in_channels + 1, dim, kernel_sz=3, cell_ids=cell_ids, device=DEVICE
+        )
         self.blocks = nn.ModuleList(NABlock(level, cell_ids, dim, heads) for _ in range(depth))
         self.norm = HealPixLayerNorm(dim)
         self.head = nn.Conv1d(dim, n_classes, 1)
 
-    def forward(self, x):                             # x [B, C, N], NaN = missing
+    def forward(self, x):  # x [B, C, N], NaN = missing
         mask = torch.isfinite(x).all(dim=1)
         h = self.embed(torch.cat([torch.nan_to_num(x), mask[:, None].to(x.dtype)], 1))
         for block in self.blocks:
             h = block(h, mask)
-        return self.head(self.norm(h, mask))          # [B, n_classes, N] logits
+        return self.head(self.norm(h, mask))  # [B, n_classes, N] logits
 
 
 def main(level=5):
@@ -63,7 +65,7 @@ def main(level=5):
     x = torch.randn(2, 2, len(cell_ids), device=DEVICE)
     x[:, :, 500:700] = float("nan")
     labels = torch.randint(0, 3, (2, len(cell_ids)), device=DEVICE)
-    labels[torch.isnan(x).any(dim=1)] = -100          # no label under the gap
+    labels[torch.isnan(x).any(dim=1)] = -100  # no label under the gap
     logits = model(x)
     loss = nn.functional.cross_entropy(logits, labels, ignore_index=-100)
     loss.backward()

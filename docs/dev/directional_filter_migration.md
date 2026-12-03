@@ -41,13 +41,17 @@ A shadow search becomes the kernel, and reads like the physical statement it
 came from — *look about 400 m away, in the sun's direction, within ±10°*:
 
 ```python
-def shadow_displacement(distance_m, relative_bearing_rad,
-                        target_m=400.0, tol_m=50.0, tol_deg=10.0):
-    return ((np.abs(distance_m - target_m) <= tol_m)
-            & (np.abs(relative_bearing_rad) <= np.deg2rad(tol_deg))).astype(float)
+def shadow_displacement(distance_m, relative_bearing_rad, target_m=400.0, tol_m=50.0, tol_deg=10.0):
+    return (
+        (np.abs(distance_m - target_m) <= tol_m)
+        & (np.abs(relative_bearing_rad) <= np.deg2rad(tol_deg))
+    ).astype(float)
+
 
 shadow_response = directional_filter(
-    cloud_probability, cell_ids, level,
+    cloud_probability,
+    cell_ids,
+    level,
     max_distance_m=shadow_distance_m,
     azimuth_rad=shadow_azimuth_rad,
     kernel=shadow_displacement,

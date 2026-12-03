@@ -42,9 +42,7 @@ def make_patch(level: int, depth: int, face_centre: int):
     ids = parent * 4**depth + np.arange(4**depth, dtype=np.int64)
     lon, lat = hgn.healpix_to_lonlat(ids, level, ellipsoid="WGS84")
     lon, lat = np.deg2rad(lon), np.deg2rad(lat)
-    xyz = np.stack(
-        [np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)], axis=-1
-    )
+    xyz = np.stack([np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)], axis=-1)
     centre = int(np.argmax(xyz @ xyz.mean(axis=0)))
     d = np.arccos(np.clip(xyz @ xyz[centre], -1.0, 1.0))
     return ids, centre, d, float(np.rad2deg(lat[centre]))
@@ -53,9 +51,7 @@ def make_patch(level: int, depth: int, face_centre: int):
 def _lonlat_xyz(ids, level):
     lon, lat = hgn.healpix_to_lonlat(ids, level, ellipsoid="WGS84")
     lon, lat = np.deg2rad(lon), np.deg2rad(lat)
-    return np.stack(
-        [np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)], axis=-1
-    )
+    return np.stack([np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)], axis=-1)
 
 
 def _widths_totals(layer, xyz, impulses, cell):
@@ -88,12 +84,18 @@ def position_study(level, cell, depth=9, n_cells=96):
     out = {"level": level, "patch": f"{2**depth} x {2**depth} cells", "n_cells": n_cells}
     for sigma in (3, 6, 9, 18, 36):
         layer = LargeConv.from_gaussian(
-            level, sigma * cell, ids, patch_depth=depth, dtype=torch.float64,
-            device="cpu", cache_dir=None,
+            level,
+            sigma * cell,
+            ids,
+            patch_depth=depth,
+            dtype=torch.float64,
+            device="cpu",
+            cache_dir=None,
         )
         ksz = 2 * math.ceil(3 * sigma) + 1
-        auto = LargeConv(level, 1, 1, ksz, cell_ids=ids, dtype=torch.float64,
-                         device="cpu", cache_dir=None)
+        auto = LargeConv(
+            level, 1, 1, ksz, cell_ids=ids, dtype=torch.float64, device="cpu", cache_dir=None
+        )
         rad = (auto.compact_kernel_sz - 1) // 2
         gx, gy = np.meshgrid(np.arange(-rad, rad + 1), np.arange(-rad, rad + 1))
         wgt = np.exp(-(gx**2 + gy**2).ravel() / (2 * max(sigma / 2**auto.n_levels, 0.3) ** 2))
@@ -112,13 +114,24 @@ def position_study(level, cell, depth=9, n_cells=96):
                 "window_half_width_cells": float(win),
                 "window_over_blocks_plan": float(2 * win / 2**layer.n_levels),
                 "window_over_blocks_auto": float(2 * win / 2**auto.n_levels),
-                "plan_width_over_sigma": [float(w.min() / sigma), float(w.mean() / sigma), float(w.max() / sigma)],
+                "plan_width_over_sigma": [
+                    float(w.min() / sigma),
+                    float(w.mean() / sigma),
+                    float(w.max() / sigma),
+                ],
                 "plan_total": [float(t.min()), float(t.mean()), float(t.max())],
-                "auto_width_over_own_mean": [float(wa.min() / wa.mean()), 1.0, float(wa.max() / wa.mean())],
+                "auto_width_over_own_mean": [
+                    float(wa.min() / wa.mean()),
+                    1.0,
+                    float(wa.max() / wa.mean()),
+                ],
                 "auto_total": [float(ta.min()), float(ta.mean()), float(ta.max())],
             }
         centre_w, centre_t = _widths_totals(layer, xyz, [centre], cell)
-        rows["calibration_cell"] = {"width_over_sigma": float(centre_w[0] / sigma), "total": float(centre_t[0])}
+        rows["calibration_cell"] = {
+            "width_over_sigma": float(centre_w[0] / sigma),
+            "total": float(centre_t[0]),
+        }
         out[str(sigma)] = rows
         print("position", sigma, json.dumps(rows))
     return out
@@ -129,8 +142,13 @@ def edge_study(level=8, radius_deg=15.0):
     cell = _nominal_cell(level)
     allids = np.arange(12 * 4**level)
     xyz_all = _lonlat_xyz(allids, level)
-    c0 = np.array([math.cos(math.radians(40)) * math.cos(0.5),
-                   math.cos(math.radians(40)) * math.sin(0.5), math.sin(math.radians(40))])
+    c0 = np.array(
+        [
+            math.cos(math.radians(40)) * math.cos(0.5),
+            math.cos(math.radians(40)) * math.sin(0.5),
+            math.sin(math.radians(40)),
+        ]
+    )
     ids = allids[np.arccos(np.clip(xyz_all @ c0, -1, 1)) < math.radians(radius_deg)]
     pos = xyz_all[ids]
     r = np.arccos(np.clip(pos @ c0, -1, 1))
@@ -166,8 +184,11 @@ def main() -> None:
     ap.add_argument("--sigma-max", type=float, default=None)
     ap.add_argument("--step", type=float, default=0.05)
     ap.add_argument("--json", default=None)
-    ap.add_argument("--position-only", action="store_true",
-                    help="recompute only the position study and merge it into --json")
+    ap.add_argument(
+        "--position-only",
+        action="store_true",
+        help="recompute only the position study and merge it into --json",
+    )
     args = ap.parse_args()
 
     if args.position_only:
@@ -209,8 +230,15 @@ def main() -> None:
             key = (n, kernel_sz)
             if key not in layers:
                 layers[key] = LargeConv(
-                    level, 1, 1, kernel_sz, n_levels=n, cell_ids=ids,
-                    dtype=torch.float64, device="cpu", cache_dir=None,
+                    level,
+                    1,
+                    1,
+                    kernel_sz,
+                    n_levels=n,
+                    cell_ids=ids,
+                    dtype=torch.float64,
+                    device="cpu",
+                    cache_dir=None,
                 )
             layer = layers[key]
             setter(layer)
@@ -222,7 +250,11 @@ def main() -> None:
         for p in plans:
             biggest[p.n_levels] = max(biggest.get(p.n_levels, 1), p.fine_kernel_sz)
         new = [
-            width(p.n_levels, biggest[p.n_levels], lambda L, p=p: L.set_gaussian_kernel(p.compact_sigma))
+            width(
+                p.n_levels,
+                biggest[p.n_levels],
+                lambda L, p=p: L.set_gaussian_kernel(p.compact_sigma),
+            )
             for p in plans
         ]
         # calibrated on the block that contains a cell of this location
@@ -230,8 +262,9 @@ def main() -> None:
         for s in sigmas:
             try:
                 local_plans.append(
-                    gaussian_plan(level, s * cell, patch_depth=args.depth,
-                                  reference_cell=int(ids[centre]))
+                    gaussian_plan(
+                        level, s * cell, patch_depth=args.depth, reference_cell=int(ids[centre])
+                    )
                 )
             except ValueError:  # below the narrowest width at this location
                 local_plans.append(None)
@@ -240,8 +273,15 @@ def main() -> None:
             if p is not None:
                 biggest_local[p.n_levels] = max(biggest_local.get(p.n_levels, 1), p.fine_kernel_sz)
         local = [
-            float("nan") if p is None else
-            width(p.n_levels, biggest_local[p.n_levels], lambda L, p=p: L.set_gaussian_kernel(p.compact_sigma))
+            (
+                float("nan")
+                if p is None
+                else width(
+                    p.n_levels,
+                    biggest_local[p.n_levels],
+                    lambda L, p=p: L.set_gaussian_kernel(p.compact_sigma),
+                )
+            )
             for p in local_plans
         ]
         biggest_default = {}
@@ -249,23 +289,34 @@ def main() -> None:
             if dflt is not None:
                 biggest_default[dflt[0]] = max(biggest_default.get(dflt[0], 1), dflt[1])
         old = [
-            float("nan") if dflt is None else
-            width(dflt[0], biggest_default[dflt[0]], lambda L, sc=dflt[2]: L.set_gaussian_kernel(sc))
+            (
+                float("nan")
+                if dflt is None
+                else width(
+                    dflt[0],
+                    biggest_default[dflt[0]],
+                    lambda L, sc=dflt[2]: L.set_gaussian_kernel(sc),
+                )
+            )
             for dflt in defaults
         ]
         result_loc[name] = {
-            "latitude_deg": lat, "gaussian_plan": new,
-            "gaussian_plan_reference_cell": local, "default": old,
+            "latitude_deg": lat,
+            "gaussian_plan": new,
+            "gaussian_plan_reference_cell": local,
+            "default": old,
         }
 
     rows = []
     for k, s in enumerate(sigmas):
-        rows.append({
-            "sigma_cells": float(round(s, 4)),
-            "n_levels_plan": plans[k].n_levels,
-            "compact_sigma": plans[k].compact_sigma,
-            "n_levels_default": None if defaults[k] is None else defaults[k][0],
-        })
+        rows.append(
+            {
+                "sigma_cells": float(round(s, 4)),
+                "n_levels_plan": plans[k].n_levels,
+                "compact_sigma": plans[k].compact_sigma,
+                "n_levels_default": None if defaults[k] is None else defaults[k][0],
+            }
+        )
     summary = {}
     for name, r in result_loc.items():
         new = np.array(r["gaussian_plan"])

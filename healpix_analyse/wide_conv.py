@@ -65,16 +65,14 @@ here would complicate the one thing this class is for.
 from __future__ import annotations
 
 import hashlib
-from typing import Optional, Tuple
 
+import healpix_geo.nested as hgn
 import numpy as np
 import torch
 
-import healpix_geo.nested as hgn
-
+from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 from healpix_analyse.convol import HealPixConv
 from healpix_analyse.decomp import HealPixDecomp
-from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 
 __all__ = ["HealPixWideConv"]
 
@@ -92,7 +90,7 @@ def _domain_key(cell_ids: np.ndarray) -> str:
     ).hexdigest()
 
 
-def _sort_ids(cell_ids) -> Tuple[np.ndarray, Optional[np.ndarray]]:
+def _sort_ids(cell_ids) -> tuple[np.ndarray, np.ndarray | None]:
     """``cell_ids`` as sorted ``int64``, plus the permutation that sorted them.
 
     The permutation is ``None`` when ``cell_ids`` is already sorted, so the
@@ -150,9 +148,9 @@ class HealPixWideConv:
     >>> from healpix_analyse.wide_conv import HealPixWideConv
     >>> level, n = 10, 8
     >>> di, dj = np.meshgrid(np.arange(-n, n + 1), np.arange(-n, n + 1))
-    >>> kernel_image = np.exp(-np.hypot(di, dj) / 3.0)          # 17x17
-    >>> conv = HealPixWideConv(kernel_image, level, Jmax=3)     # doctest: +SKIP
-    >>> y = conv(x, cell_ids)                                   # doctest: +SKIP
+    >>> kernel_image = np.exp(-np.hypot(di, dj) / 3.0)  # 17x17
+    >>> conv = HealPixWideConv(kernel_image, level, Jmax=3)  # doctest: +SKIP
+    >>> y = conv(x, cell_ids)  # doctest: +SKIP
     """
 
     def __init__(
@@ -188,14 +186,15 @@ class HealPixWideConv:
         self.dtype = dtype
         self.device = device
 
-        self._cache: dict = {}        # domain key -> fitted state
-        self._last_key: Optional[str] = None
+        self._cache: dict = {}  # domain key -> fitted state
+        self._last_key: str | None = None
 
     # -- alternative ways of specifying the kernel ------------------------
 
     @staticmethod
-    def lattice_offsets_m(level: int, lon: float, lat: float, n: int, *,
-                          r_earth: float = 6371008.8):
+    def lattice_offsets_m(
+        level: int, lon: float, lat: float, n: int, *, r_earth: float = 6371008.8
+    ):
         """Metric offsets of the ``(2n+1, 2n+1)`` lattice around ``(lon, lat)``.
 
         Returns ``(x_m, y_m)``, each ``(2n+1, 2n+1)``: the position of every
@@ -222,12 +221,10 @@ class HealPixWideConv:
             Sphere radius used to turn angles into metres.
         """
         centre = int(np.asarray(hgn.lonlat_to_healpix([float(lon)], [float(lat)], level))[0])
-        face, i_c, j_c = [
-            int(v[0]) for v in hgn.healpix_to_base_cell_coordinates([centre], level)
-        ]
-        side = 2 ** level
+        face, i_c, j_c = [int(v[0]) for v in hgn.healpix_to_base_cell_coordinates([centre], level)]
+        side = 2**level
         d = np.arange(-n, n + 1)
-        dj, di = np.meshgrid(d, d, indexing="ij")           # rows = j, cols = i
+        dj, di = np.meshgrid(d, d, indexing="ij")  # rows = j, cols = i
         ti, tj = (i_c + di).ravel(), (j_c + dj).ravel()
         on_face = (ti >= 0) & (ti < side) & (tj >= 0) & (tj < side)
         if not on_face.all():
@@ -236,9 +233,9 @@ class HealPixWideConv:
                 f"face {face} (centre at i={i_c}, j={j_c} of {side}); use a smaller n or a "
                 "reference point further from the face edge"
             )
-        cells = hgn.base_cell_coordinates_to_healpix(
-            np.full(ti.size, face), ti, tj, level
-        ).astype(np.int64)
+        cells = hgn.base_cell_coordinates_to_healpix(np.full(ti.size, face), ti, tj, level).astype(
+            np.int64
+        )
 
         clon, clat = [float(v[0]) for v in hgn.healpix_to_lonlat([centre], level)]
         plon, plat = [np.asarray(v) for v in hgn.healpix_to_lonlat(cells.tolist(), level)]
@@ -251,15 +248,16 @@ class HealPixWideConv:
         up = np.array([np.cos(la0) * np.cos(lo0), np.cos(la0) * np.sin(lo0), np.sin(la0)])
 
         e, nn, u = east @ v, north @ v, up @ v
-        rho = r_earth * np.arccos(np.clip(u, -1.0, 1.0))     # exact great-circle distance
+        rho = r_earth * np.arccos(np.clip(u, -1.0, 1.0))  # exact great-circle distance
         norm = np.hypot(e, nn)
         scale = np.divide(rho, norm, out=np.zeros_like(rho), where=norm > 0)
         shape = (2 * n + 1, 2 * n + 1)
         return (e * scale).reshape(shape), (nn * scale).reshape(shape)
 
     @classmethod
-    def from_function(cls, fn, level: int, n: int, lon: float, lat: float, *,
-                      r_earth: float = 6371008.8, **kwargs) -> "HealPixWideConv":
+    def from_function(
+        cls, fn, level: int, n: int, lon: float, lat: float, *, r_earth: float = 6371008.8, **kwargs
+    ) -> HealPixWideConv:
         """Build from a kernel defined as ``fn(x_m, y_m)``, metres.
 
         ``fn`` is evaluated at each lattice cell's true metric offset from the
@@ -279,9 +277,14 @@ class HealPixWideConv:
 
         Examples
         --------
-        >>> conv = HealPixWideConv.from_function(                  # doctest: +SKIP
-        ...     lambda x, y: np.exp(-np.hypot(x, y) / 500.0),      # 500 m e-folding
-        ...     level=17, n=64, lon=2.3198, lat=48.8704, Jmax=6)
+        >>> conv = HealPixWideConv.from_function(  # doctest: +SKIP
+        ...     lambda x, y: np.exp(-np.hypot(x, y) / 500.0),  # 500 m e-folding
+        ...     level=17,
+        ...     n=64,
+        ...     lon=2.3198,
+        ...     lat=48.8704,
+        ...     Jmax=6,
+        ... )
         """
         x_m, y_m = cls.lattice_offsets_m(level, lon, lat, n, r_earth=r_earth)
         kernel_image = np.asarray(fn(x_m, y_m), dtype=np.float64)
@@ -293,8 +296,9 @@ class HealPixWideConv:
         return cls(kernel_image, level, **kwargs)
 
     @classmethod
-    def from_radial(cls, fn, level: int, n: int, lon: float, lat: float, *,
-                    r_earth: float = 6371008.8, **kwargs) -> "HealPixWideConv":
+    def from_radial(
+        cls, fn, level: int, n: int, lon: float, lat: float, *, r_earth: float = 6371008.8, **kwargs
+    ) -> HealPixWideConv:
         """Build from an isotropic kernel given as ``fn(r_m)``, metres.
 
         The common case: the kernel depends only on the distance to its own
@@ -317,9 +321,14 @@ class HealPixWideConv:
 
         Examples
         --------
-        >>> conv = HealPixWideConv.from_radial(                    # doctest: +SKIP
-        ...     lambda r: np.exp(-r / 500.0),                      # 500 m e-folding
-        ...     level=17, n=64, lon=2.3198, lat=48.8704, Jmax=6)
+        >>> conv = HealPixWideConv.from_radial(  # doctest: +SKIP
+        ...     lambda r: np.exp(-r / 500.0),  # 500 m e-folding
+        ...     level=17,
+        ...     n=64,
+        ...     lon=2.3198,
+        ...     lat=48.8704,
+        ...     Jmax=6,
+        ... )
         """
         x_m, y_m = cls.lattice_offsets_m(level, lon, lat, n, r_earth=r_earth)
         r_m = np.hypot(x_m, y_m)
@@ -332,9 +341,19 @@ class HealPixWideConv:
         return cls(kernel_image, level, **kwargs)
 
     @classmethod
-    def from_grid(cls, grid, pixel_size_m, level: int, n: int, lon: float, lat: float, *,
-                  fill: float = 0.0, r_earth: float = 6371008.8,
-                  **kwargs) -> "HealPixWideConv":
+    def from_grid(
+        cls,
+        grid,
+        pixel_size_m,
+        level: int,
+        n: int,
+        lon: float,
+        lat: float,
+        *,
+        fill: float = 0.0,
+        r_earth: float = 6371008.8,
+        **kwargs,
+    ) -> HealPixWideConv:
         """Build from a kernel given as a **square raster in metres**.
 
         ``grid`` is a regular raster whose pixels are ``pixel_size_m`` metres
@@ -390,12 +409,14 @@ class HealPixWideConv:
         kernel_image = np.where(inside, kernel_image, fill)
         if not inside.all():
             import warnings
+
             warnings.warn(
                 f"{int((~inside).sum())} of {inside.size} lattice cells fall outside the "
                 f"raster ({nx}x{ny} at {sx:.4g}x{sy:.4g} m, i.e. "
                 f"{nx * sx / 1000:.3g}x{ny * sy / 1000:.3g} km) and were set to {fill}. "
                 "Use a smaller n, or a raster covering more ground.",
-                RuntimeWarning, stacklevel=2,
+                RuntimeWarning,
+                stacklevel=2,
             )
         return cls(kernel_image, level, **kwargs)
 
@@ -433,18 +454,17 @@ class HealPixWideConv:
         t = torch.as_tensor(_as_numpy(x), dtype=self.dtype, device=self.device)
         if t.shape[-1] != cell_ids.size:
             raise ValueError(
-                f"x has {t.shape[-1]} pixels on its last axis but cell_ids has "
-                f"{cell_ids.size}"
+                f"x has {t.shape[-1]} pixels on its last axis but cell_ids has " f"{cell_ids.size}"
             )
         leading = t.shape[:-1]
-        flat = t.reshape(-1, cell_ids.size)          # [B, N]
+        flat = t.reshape(-1, cell_ids.size)  # [B, N]
         if order is not None:
             flat = flat[:, torch.as_tensor(order, device=flat.device)]
 
         bands = decomp.compute(flat).bands
         filtered = []
         for j, band in enumerate(bands):
-            out = convs[j](band)                      # [B, N_j] -> [B, 1, N_j]
+            out = convs[j](band)  # [B, N_j] -> [B, 1, N_j]
             out = torch.as_tensor(out, dtype=self.dtype, device=self.device)
             filtered.append(out.reshape(flat.shape[0], -1))
         y = decomp.invert(filtered)
@@ -457,7 +477,7 @@ class HealPixWideConv:
             return y.to(device=in_device, dtype=in_dtype)
         return y.detach().cpu().numpy()
 
-    def kernel_as_field(self, cell_ids, centre_cell: Optional[int] = None) -> np.ndarray:
+    def kernel_as_field(self, cell_ids, centre_cell: int | None = None) -> np.ndarray:
         """The kernel image laid onto ``cell_ids``, centred on one cell.
 
         This is the reference a convolution must reproduce: convolving a
@@ -510,9 +530,7 @@ class HealPixWideConv:
         if cell_ids is not None:
             return self._prepare(_sort_ids(cell_ids)[0])
         if self._last_key is None:
-            raise RuntimeError(
-                "nothing fitted yet -- call the operator once (or pass cell_ids)"
-            )
+            raise RuntimeError("nothing fitted yet -- call the operator once (or pass cell_ids)")
         return self._cache[self._last_key]
 
     def _prepare(self, cell_ids: np.ndarray) -> dict:
@@ -524,8 +542,12 @@ class HealPixWideConv:
             return self._cache[key]
 
         decomp = HealPixDecomp(
-            level=self.level, cell_ids=cell_ids, Jmax=self.Jmax,
-            ellipsoid=self.ellipsoid, dtype=self.dtype, device=self.device,
+            level=self.level,
+            cell_ids=cell_ids,
+            Jmax=self.Jmax,
+            ellipsoid=self.ellipsoid,
+            dtype=self.dtype,
+            device=self.device,
         )
         centre_cell = self._centre_cell(cell_ids)
         kernel_field = self._kernel_field(cell_ids, centre_cell)
@@ -534,20 +556,24 @@ class HealPixWideConv:
         dirac[np.searchsorted(cell_ids, centre_cell)] = 1.0
 
         pyr_d = decomp.compute(torch.as_tensor(dirac, dtype=self.dtype, device=self.device))
-        pyr_K = decomp.compute(
-            torch.as_tensor(kernel_field, dtype=self.dtype, device=self.device)
-        )
+        pyr_K = decomp.compute(torch.as_tensor(kernel_field, dtype=self.dtype, device=self.device))
 
-        P = self.compact_kernel_sz ** 2
+        P = self.compact_kernel_sz**2
         eye = np.eye(P)
         convs, weights, residuals = [], [], []
         for j in range(decomp.n_bands):
             ids_j = decomp.cell_ids_per_scale[j]
             conv = HealPixConv(
-                level=decomp.levels[j], in_channels=1, out_channels=1,
-                kernel_sz=self.compact_kernel_sz, n_gauges=1,
-                gauge_type=self.gauge_type, cell_ids=ids_j,
-                ellipsoid=self.ellipsoid, dtype=self.dtype, device=self.device,
+                level=decomp.levels[j],
+                in_channels=1,
+                out_channels=1,
+                kernel_sz=self.compact_kernel_sz,
+                n_gauges=1,
+                gauge_type=self.gauge_type,
+                cell_ids=ids_j,
+                ellipsoid=self.ellipsoid,
+                dtype=self.dtype,
+                device=self.device,
             )
             b_j = pyr_d.bands[j]
             k_j = _as_numpy(pyr_K.bands[j]).reshape(-1)
@@ -557,19 +583,18 @@ class HealPixWideConv:
                 conv.set_kernel(eye[p][None, None, :], requires_grad=False)
                 A[:, p] = _as_numpy(conv(b_j)).reshape(-1)
 
-            w, *_ = np.linalg.lstsq(
-                A.T @ A + self.ridge * np.eye(P), A.T @ k_j, rcond=None
-            )
-            residuals.append(
-                float(np.linalg.norm(A @ w - k_j) / max(np.linalg.norm(k_j), 1e-300))
-            )
+            w, *_ = np.linalg.lstsq(A.T @ A + self.ridge * np.eye(P), A.T @ k_j, rcond=None)
+            residuals.append(float(np.linalg.norm(A @ w - k_j) / max(np.linalg.norm(k_j), 1e-300)))
             conv.set_kernel(w[None, None, :], requires_grad=False)
             convs.append(conv)
             weights.append(w)
 
         state = {
-            "decomp": decomp, "convs": convs, "weights": weights,
-            "residuals": residuals, "centre_cell": centre_cell,
+            "decomp": decomp,
+            "convs": convs,
+            "weights": weights,
+            "residuals": residuals,
+            "centre_cell": centre_cell,
             "kernel_field": kernel_field,
         }
         self._cache[key] = state
@@ -596,9 +621,9 @@ class HealPixWideConv:
         ]
         import warnings
 
-        n, side = self.n, 2 ** self.level
+        n, side = self.n, 2**self.level
         d = np.arange(-n, n + 1)
-        dj, di = np.meshgrid(d, d, indexing="ij")            # rows = j, cols = i
+        dj, di = np.meshgrid(d, d, indexing="ij")  # rows = j, cols = i
         tgt_i, tgt_j = (i_c + di).ravel(), (j_c + dj).ravel()
 
         # A kernel pixel stepping off the base face would wrap onto a
@@ -611,7 +636,8 @@ class HealPixWideConv:
                 f"{face} (centre at i={i_c}, j={j_c}, face is {side}x{side}) and are dropped: "
                 "the kernel is clipped by the face boundary. Centre the domain further from "
                 "the face edge, or use a smaller kernel image.",
-                RuntimeWarning, stacklevel=3,
+                RuntimeWarning,
+                stacklevel=3,
             )
 
         target = np.full(tgt_i.size, -1, dtype=np.int64)
@@ -621,7 +647,7 @@ class HealPixWideConv:
 
         field = np.zeros(cell_ids.size, dtype=np.float64)
         pos = np.clip(np.searchsorted(cell_ids, target), 0, cell_ids.size - 1)
-        inside = on_face & (cell_ids[pos] == target)         # also drop cells outside the domain
+        inside = on_face & (cell_ids[pos] == target)  # also drop cells outside the domain
         field[pos[inside]] = self.kernel_image.ravel()[inside]
 
         off_domain = int((on_face & ~inside).sum())
@@ -630,7 +656,8 @@ class HealPixWideConv:
                 f"{off_domain} of {tgt_i.size} kernel pixels fall outside the domain -- the "
                 "kernel is clipped by the domain boundary, so the fit (and the result) will "
                 "be biased. Use a larger domain.",
-                RuntimeWarning, stacklevel=3,
+                RuntimeWarning,
+                stacklevel=3,
             )
         return field
 

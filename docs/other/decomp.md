@@ -38,7 +38,7 @@ decomp = HealPixDecomp(
 pyramid = decomp.compute(u_v)
 reconstructed = decomp.invert(pyramid)
 
-print(pyramid.levels)       # (10, 9, 8, 7, 6, 5)
+print(pyramid.levels)  # (10, 9, 8, 7, 6, 5)
 print([x.shape for x in pyramid])
 print(torch.max(torch.abs(reconstructed - u_v)))
 ```
@@ -155,8 +155,8 @@ uses the Gaussian matrix without the offset.
 The default combination is:
 
 ```python
-weight_norm="l1"
-up_norm="col_l1"
+weight_norm = "l1"
+up_norm = "col_l1"
 ```
 
 It preserves constant fields locally and normally produces near-zero detail
@@ -176,7 +176,7 @@ observations) or a per-pixel confidence weight, use
 
 ```python
 pyramid = decomp.compute_weighted(x, weights=weights)  # weights optional; NaN => 0 confidence
-y = decomp.invert(pyramid, restore_mask=True)           # NaN where support is 0
+y = decomp.invert(pyramid, restore_mask=True)  # NaN where support is 0
 ```
 
 Internally, `compute_weighted` runs the *same* linear analysis operator on
@@ -217,7 +217,7 @@ curl](../stats/divcurl.md).
 
 ## API
 
-```python
+```text
 HealPixDecomp(
     level,
     cell_ids=None,
@@ -243,7 +243,7 @@ Main methods:
 
 ```python
 pyramid = decomp.compute(data)
-pyramid = decomp(data)             # same operation through nn.Module.forward
+pyramid = decomp(data)  # same operation through nn.Module.forward
 data = decomp.invert(pyramid)
 fine_components = decomp.expand(pyramid)
 

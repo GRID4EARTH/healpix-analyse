@@ -2,18 +2,15 @@
 
 from __future__ import annotations
 
-from typing import Optional, Union
-
 import numpy as np
 import torch
 import torch.nn as nn
 
+from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 from healpix_analyse.down import HealPixDown
 from healpix_analyse.up import HealPixUp
-from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 
-
-ArrayLike = Union[np.ndarray, torch.Tensor]
+ArrayLike = np.ndarray | torch.Tensor
 
 
 def _validate_level(level, name: str) -> int:
@@ -27,7 +24,7 @@ def _validate_level(level, name: str) -> int:
     return int(level)
 
 
-def _validate_ids(cell_ids, *, level: int, name: str) -> Optional[np.ndarray]:
+def _validate_ids(cell_ids, *, level: int, name: str) -> np.ndarray | None:
     if cell_ids is None:
         return None
     if torch.is_tensor(cell_ids):
@@ -57,9 +54,7 @@ def _positions_for_ids(
     sorted_ids = source_ids[order]
     positions = np.searchsorted(sorted_ids, requested_ids)
     safe = np.clip(positions, 0, len(sorted_ids) - 1)
-    available = (positions < len(sorted_ids)) & (
-        sorted_ids[safe] == requested_ids
-    )
+    available = (positions < len(sorted_ids)) & (sorted_ids[safe] == requested_ids)
     return order[safe[available]], np.flatnonzero(available)
 
 
@@ -128,12 +123,12 @@ class HealPixResampler(nn.Module):
         out_cell_ids=None,
         *,
         ellipsoid: str = "WGS84",
-        radius_deg: Optional[float] = None,
-        sigma_deg: Optional[float] = None,
+        radius_deg: float | None = None,
+        sigma_deg: float | None = None,
         weight_norm: str = "l1",
         up_norm: str = "col_l1",
         dtype: torch.dtype = torch.float32,
-        device: Optional[Union[str, torch.device]] = None,
+        device: str | torch.device | None = None,
         eps: float = 1e-12,
         down_mode: str = "smooth",
     ) -> None:
@@ -154,35 +149,21 @@ class HealPixResampler(nn.Module):
         if self.weight_norm not in ("l1", "l2", "none"):
             raise ValueError("weight_norm must be 'l1', 'l2', or 'none'")
         if self.up_norm not in ("adjoint", "col_l1", "diag_l2"):
-            raise ValueError(
-                "up_norm must be 'adjoint', 'col_l1', or 'diag_l2'"
-            )
+            raise ValueError("up_norm must be 'adjoint', 'col_l1', or 'diag_l2'")
         self.down_mode = str(down_mode).lower().strip()
-        if self.down_mode not in (
-            "smooth", "smooth_conservative", "mean"
-        ):
-            raise ValueError(
-                "down_mode must be 'smooth', 'smooth_conservative' or 'mean'"
-            )
+        if self.down_mode not in ("smooth", "smooth_conservative", "mean"):
+            raise ValueError("down_mode must be 'smooth', 'smooth_conservative' or 'mean'")
         if device is None:
             device = "cuda" if torch.cuda.is_available() else "cpu"
         resolved_device = torch.device(device)
 
-        input_ids = _validate_ids(
-            in_cell_ids, level=self.in_level, name="in_cell_ids"
-        )
-        requested_ids = _validate_ids(
-            out_cell_ids, level=self.out_level, name="out_cell_ids"
-        )
+        input_ids = _validate_ids(in_cell_ids, level=self.in_level, name="in_cell_ids")
+        requested_ids = _validate_ids(out_cell_ids, level=self.out_level, name="out_cell_ids")
         self.input_full_sphere = input_ids is None
         self.output_full_sphere = requested_ids is None
-        self.n_input = (
-            12 * 4**self.in_level if input_ids is None else len(input_ids)
-        )
+        self.n_input = 12 * 4 ** self.in_level if input_ids is None else len(input_ids)
         if requested_ids is None:
-            requested_ids = np.arange(
-                12 * 4**self.out_level, dtype=np.int64
-            )
+            requested_ids = np.arange(12 * 4**self.out_level, dtype=np.int64)
         self.n_output = len(requested_ids)
         self._input_ids = None if input_ids is None else input_ids.copy()
         self._output_ids = requested_ids.copy()
@@ -208,15 +189,9 @@ class HealPixResampler(nn.Module):
                 source_positions = requested_ids.copy()
                 output_positions = np.arange(self.n_output, dtype=np.int64)
             else:
-                source_positions, output_positions = _positions_for_ids(
-                    input_ids, requested_ids
-                )
-            self._register_long_buffer(
-                "_route_input_positions", source_positions, resolved_device
-            )
-            self._register_long_buffer(
-                "_route_output_positions", output_positions, resolved_device
-            )
+                source_positions, output_positions = _positions_for_ids(input_ids, requested_ids)
+            self._register_long_buffer("_route_input_positions", source_positions, resolved_device)
+            self._register_long_buffer("_route_output_positions", output_positions, resolved_device)
             self._register_long_buffer(
                 "_final_source_positions",
                 np.arange(len(source_positions), dtype=np.int64),
@@ -274,9 +249,7 @@ class HealPixResampler(nn.Module):
                 final_source_positions,
                 resolved_device,
             )
-            self._register_long_buffer(
-                "_route_output_positions", output_positions, resolved_device
-            )
+            self._register_long_buffer("_route_output_positions", output_positions, resolved_device)
 
         else:  # up
             level_delta = self.out_level - self.in_level
@@ -293,9 +266,7 @@ class HealPixResampler(nn.Module):
                 route_input_positions = current_ids.copy()
                 current_size = len(current_ids)
             else:
-                source_positions, _ = _positions_for_ids(
-                    input_ids, needed_ancestors
-                )
+                source_positions, _ = _positions_for_ids(input_ids, needed_ancestors)
                 # Recreate the selected IDs in the same sorted order expected
                 # by the partial HealPixUp geometry.
                 selected_ids = input_ids[source_positions]
@@ -349,13 +320,9 @@ class HealPixResampler(nn.Module):
                 final_source_positions,
                 resolved_device,
             )
-            self._register_long_buffer(
-                "_route_output_positions", output_positions, resolved_device
-            )
+            self._register_long_buffer("_route_output_positions", output_positions, resolved_device)
 
-    def _register_long_buffer(
-        self, name: str, values: np.ndarray, device: torch.device
-    ) -> None:
+    def _register_long_buffer(self, name: str, values: np.ndarray, device: torch.device) -> None:
         self.register_buffer(
             name,
             torch.as_tensor(values, dtype=torch.long, device=device),
@@ -379,7 +346,7 @@ class HealPixResampler(nn.Module):
         return self._dtype_anchor.device
 
     @property
-    def in_cell_ids(self) -> Optional[np.ndarray]:
+    def in_cell_ids(self) -> np.ndarray | None:
         """Input identifiers, or ``None`` for a full-sphere input."""
         return None if self._input_ids is None else self._input_ids.copy()
 
@@ -396,9 +363,7 @@ class HealPixResampler(nn.Module):
             layer.dtype = self.dtype
         return result
 
-    def _prepare_data(
-        self, data: ArrayLike
-    ) -> tuple[torch.Tensor, tuple[int, ...], bool]:
+    def _prepare_data(self, data: ArrayLike) -> tuple[torch.Tensor, tuple[int, ...], bool]:
         is_numpy = isinstance(data, np.ndarray)
         if not is_numpy and not torch.is_tensor(data):
             raise TypeError("in_data must be a numpy.ndarray or torch.Tensor")
@@ -425,13 +390,9 @@ class HealPixResampler(nn.Module):
         coverage, _ = layer(valid.to(dtype=values.dtype))
         full = full_weight.to(device=values.device, dtype=values.dtype)
         supported = coverage.abs() > self.eps
-        safe_coverage = torch.where(
-            supported, coverage, torch.ones_like(coverage)
-        )
+        safe_coverage = torch.where(supported, coverage, torch.ones_like(coverage))
         normalised = raw * full / safe_coverage
-        return torch.where(
-            supported, normalised, torch.full_like(normalised, torch.nan)
-        )
+        return torch.where(supported, normalised, torch.full_like(normalised, torch.nan))
 
     def forward(self, in_data: ArrayLike) -> tuple[ArrayLike, np.ndarray]:
         """Resample data and return ``(out_data, out_cell_ids)``."""
@@ -445,15 +406,11 @@ class HealPixResampler(nn.Module):
 
         if not self.empty_route:
             if self.direction == "identity":
-                route_values = values.index_select(
-                    -1, self._route_input_positions
-                )
+                route_values = values.index_select(-1, self._route_input_positions)
             elif self.input_full_sphere and self._route_input_positions.numel() == 0:
                 route_values = values
             else:
-                route_values = values.index_select(
-                    -1, self._route_input_positions
-                )
+                route_values = values.index_select(-1, self._route_input_positions)
 
             for index, layer in enumerate(self.layers):
                 route_values = self._apply_layer_with_missing(
@@ -462,9 +419,7 @@ class HealPixResampler(nn.Module):
                     getattr(self, self._full_weight_names[index]),
                 )
 
-            selected = route_values.index_select(
-                -1, self._final_source_positions
-            )
+            selected = route_values.index_select(-1, self._final_source_positions)
             output[:, self._route_output_positions] = selected
 
         restored = output.reshape(*leading_shape, self.n_output)
@@ -495,12 +450,12 @@ def resample_healpix(
     in_cell_ids=None,
     out_cell_ids=None,
     ellipsoid: str = "WGS84",
-    radius_deg: Optional[float] = None,
-    sigma_deg: Optional[float] = None,
+    radius_deg: float | None = None,
+    sigma_deg: float | None = None,
     weight_norm: str = "l1",
     up_norm: str = "col_l1",
     dtype: torch.dtype = torch.float32,
-    device: Optional[Union[str, torch.device]] = None,
+    device: str | torch.device | None = None,
     eps: float = 1e-12,
     down_mode: str = "smooth",
 ) -> tuple[ArrayLike, np.ndarray]:

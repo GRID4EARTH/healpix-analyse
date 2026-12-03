@@ -18,9 +18,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--fixture", type=Path, required=True)
 parser.add_argument("--output", type=Path, required=True)
 args = parser.parse_args()
-level, size, truncate = map(
-    int, args.fixture.name.removesuffix("-input.npz").split("-")
-)
+level, size, truncate = map(int, args.fixture.name.removesuffix("-input.npz").split("-"))
 data = np.load(args.fixture)
 ids, values = data["ids"], data["values"]
 # Initialize library/thread machinery independently of timed filter caches.

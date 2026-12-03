@@ -301,8 +301,8 @@ once with `HealPixGradient`:
 ```python
 from healpix_analyse import HealPixGradient
 
-grad = HealPixGradient(cell_ids, refinement_level)   # geometry built once
-grad_east, grad_north = grad(values)                 # values [..., N]
+grad = HealPixGradient(cell_ids, refinement_level)  # geometry built once
+grad_east, grad_north = grad(values)  # values [..., N]
 speed = grad.magnitude(values)
 d_north = grad.directional_derivative(values, azimuth_rad=0.0)
 ```

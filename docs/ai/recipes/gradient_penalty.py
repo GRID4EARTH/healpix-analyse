@@ -29,14 +29,21 @@ class Critic(nn.Module):
     def __init__(self, level, cell_ids, c_in, width=16):
         super().__init__()
         self.c1 = HealPixConv(level, c_in, width, kernel_sz=3, cell_ids=cell_ids, device=DEVICE)
-        self.c2 = HealPixConv(level, width, 2 * width, kernel_sz=3, stride=2,
-                              cell_ids=cell_ids, device=DEVICE)          # one level coarser
-        self.c3 = HealPixConv(level - 1, 2 * width, 2 * width, kernel_sz=3,
-                              cell_ids=self.c2.cell_ids_out, device=DEVICE)
+        self.c2 = HealPixConv(
+            level, width, 2 * width, kernel_sz=3, stride=2, cell_ids=cell_ids, device=DEVICE
+        )  # one level coarser
+        self.c3 = HealPixConv(
+            level - 1,
+            2 * width,
+            2 * width,
+            kernel_sz=3,
+            cell_ids=self.c2.cell_ids_out,
+            device=DEVICE,
+        )
         self.act = nn.LeakyReLU(0.2)
         self.head = nn.Linear(2 * width, 1)
 
-    def forward(self, x):                        # [B, C, N] -> [B]
+    def forward(self, x):  # [B, C, N] -> [B]
         h = self.act(self.c1(x))
         h = self.act(self.c2(h))
         h = self.act(self.c3(h))
@@ -46,9 +53,12 @@ class Critic(nn.Module):
 class Generator(nn.Module):
     def __init__(self, level, cell_ids, c_noise, c_out, width=16):
         super().__init__()
-        self.net = nn.ModuleList([
-            HealPixConv(level, c_noise, width, kernel_sz=3, cell_ids=cell_ids, device=DEVICE),
-            HealPixConv(level, width, c_out, kernel_sz=3, cell_ids=cell_ids, device=DEVICE)])
+        self.net = nn.ModuleList(
+            [
+                HealPixConv(level, c_noise, width, kernel_sz=3, cell_ids=cell_ids, device=DEVICE),
+                HealPixConv(level, width, c_out, kernel_sz=3, cell_ids=cell_ids, device=DEVICE),
+            ]
+        )
 
     def forward(self, z):
         return self.net[1](torch.relu(self.net[0](z)))
@@ -57,7 +67,7 @@ class Generator(nn.Module):
 def gradient_penalty(critic, real, fake):
     eps = torch.rand(real.shape[0], 1, 1, device=real.device)
     x = (eps * real + (1 - eps) * fake).requires_grad_(True)
-    grad, = torch.autograd.grad(critic(x).sum(), x, create_graph=True)   # keeps the graph
+    (grad,) = torch.autograd.grad(critic(x).sum(), x, create_graph=True)  # keeps the graph
     return ((grad.flatten(1).norm(dim=1) - 1) ** 2).mean()
 
 
@@ -76,7 +86,7 @@ def main(level=4, steps=5, lam=10.0):
         gp = gradient_penalty(critic, real, fake)
         loss_c = critic(fake).mean() - critic(real).mean() + lam * gp
         opt_c.zero_grad(set_to_none=True)
-        loss_c.backward()                        # second-order through the HealPixConv layers
+        loss_c.backward()  # second-order through the HealPixConv layers
         opt_c.step()
 
         loss_g = -critic(gen(torch.randn(16, 4, N, device=DEVICE))).mean()

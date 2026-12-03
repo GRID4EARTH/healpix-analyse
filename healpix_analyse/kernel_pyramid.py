@@ -89,16 +89,16 @@ path in this module.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Callable, Optional, Sequence, Union
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 
 import numpy as np
 import torch
 
+from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 from healpix_analyse.convol import HealPixConv, _local_kernel_grid
 from healpix_analyse.decomp import HealPixDecomp
 from healpix_analyse.validation import direct_spherical_convolution
-from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 
 KernelFn = Callable[[np.ndarray, np.ndarray], np.ndarray]
 """A kernel profile ``fn(rho_pix, phi_rad) -> weight``.
@@ -117,6 +117,7 @@ band because the pixel size itself grows.
 # ---------------------------------------------------------------------------
 # Built-in isotropic / anisotropic kernel families
 # ---------------------------------------------------------------------------
+
 
 def _to_numpy(t) -> np.ndarray:
     """Tensor (CPU or GPU, possibly requiring grad) or array-like -> numpy array."""
@@ -192,7 +193,7 @@ def kernel_anisotropic_gaussian(
         dphi = phi - orientation_rad
         u = rho * np.cos(dphi) / sigma_major_pix
         v = rho * np.sin(dphi) / sigma_minor_pix
-        return np.exp(-0.5 * (u ** 2 + v ** 2))
+        return np.exp(-0.5 * (u**2 + v**2))
 
     return _fn
 
@@ -210,7 +211,7 @@ def _stencil_pixel_polar(kernel_sz: int, nside: int) -> tuple[np.ndarray, np.nda
     z = np.clip(grid[:, 2], -1.0, 1.0)
     dtheta = np.arccos(z)
     dphi = np.arctan2(grid[:, 1], grid[:, 0])
-    alpha_pix = np.sqrt(4.0 * np.pi / (12.0 * nside ** 2))
+    alpha_pix = np.sqrt(4.0 * np.pi / (12.0 * nside**2))
     rho_pix = dtheta / alpha_pix
     return rho_pix, dphi
 
@@ -276,13 +277,13 @@ class HealPixKernelPyramid:
         n_gauges: int = 1,
         singularity_lonlat=None,
         ref_direction=None,
-        bands: Optional[Sequence[int]] = None,
+        bands: Sequence[int] | None = None,
         channels: int = 1,
         weights_from_finest_band: bool = True,
         ellipsoid: str = "sphere",
-        dtype: Optional[torch.dtype] = None,
+        dtype: torch.dtype | None = None,
         device=None,
-    ) -> "HealPixKernelPyramid":
+    ) -> HealPixKernelPyramid:
         """Build one fixed ``HealPixConv`` per band from an analytic kernel profile.
 
         Parameters
@@ -357,7 +358,7 @@ class HealPixKernelPyramid:
         device = device if device is not None else decomp.device
         band_indices = range(decomp.n_bands) if bands is None else list(bands)
 
-        w_shared: Optional[np.ndarray] = None
+        w_shared: np.ndarray | None = None
         if weights_from_finest_band:
             nside_finest = 2 ** decomp.levels[0]
             rho_pix_0, phi_rad_0 = _stencil_pixel_polar(compact_kernel_sz, nside_finest)
@@ -368,10 +369,10 @@ class HealPixKernelPyramid:
                     f"shape as its inputs ({rho_pix_0.shape}); got {w_shared.shape}"
                 )
 
-        convs: list[Optional[HealPixConv]] = [None] * decomp.n_bands
+        convs: list[HealPixConv | None] = [None] * decomp.n_bands
         for j in band_indices:
             level_j = decomp.levels[j]
-            nside_j = 2 ** level_j
+            nside_j = 2**level_j
             if w_shared is not None:
                 w = w_shared
             else:
@@ -423,9 +424,9 @@ class HealPixKernelPyramid:
         ridge: float = 1e-6,
         channels: int = 1,
         ellipsoid: str = "sphere",
-        dtype: Optional[torch.dtype] = None,
+        dtype: torch.dtype | None = None,
         device=None,
-    ) -> "HealPixKernelPyramid":
+    ) -> HealPixKernelPyramid:
         """Fit one kernel per band by least squares against a reference operator.
 
         This is an explicitly *approximate*, single-band-at-a-time
@@ -469,7 +470,7 @@ class HealPixKernelPyramid:
         rng = np.random.default_rng(seed)
         dtype = dtype or decomp.dtype
         device = device if device is not None else decomp.device
-        convs: list[Optional[HealPixConv]] = [None] * decomp.n_bands
+        convs: list[HealPixConv | None] = [None] * decomp.n_bands
 
         for j in range(decomp.n_bands):
             level_j = decomp.levels[j]
@@ -477,14 +478,20 @@ class HealPixKernelPyramid:
             n = len(cell_ids)
             op = reference_fn(cell_ids, level_j)
 
-            rho_pix, _phi_rad = _stencil_pixel_polar(compact_kernel_sz, 2 ** level_j)
+            rho_pix, _phi_rad = _stencil_pixel_polar(compact_kernel_sz, 2**level_j)
             P = rho_pix.size
 
             conv = HealPixConv(
-                level=level_j, in_channels=1, out_channels=1,
-                kernel_sz=compact_kernel_sz, n_gauges=1, gauge_type=gauge_type,
+                level=level_j,
+                in_channels=1,
+                out_channels=1,
+                kernel_sz=compact_kernel_sz,
+                n_gauges=1,
+                gauge_type=gauge_type,
                 cell_ids=cell_ids if decomp.partial else None,
-                ellipsoid=ellipsoid, dtype=dtype, device=device,
+                ellipsoid=ellipsoid,
+                dtype=dtype,
+                device=device,
             )
 
             n_probes_j = min(n_probes, n)
@@ -500,7 +507,9 @@ class HealPixKernelPyramid:
 
                 A_e = np.zeros((n_probes_j, P), dtype=np.float64)
                 for tap in range(P):
-                    conv.set_kernel(basis[tap][None, None, :].astype(np.float32), requires_grad=False)
+                    conv.set_kernel(
+                        basis[tap][None, None, :].astype(np.float32), requires_grad=False
+                    )
                     y_tap = _to_numpy(conv(x_exc)).reshape(-1)  # x_interp[:, tap]
                     A_e[:, tap] = y_tap[probe_idx]
                 A_rows.append(A_e)
@@ -517,17 +526,27 @@ class HealPixKernelPyramid:
                 # reference is scalar); rebuild a channels x channels
                 # block-diagonal conv to hold the fitted profile.
                 conv = HealPixConv(
-                    level=level_j, in_channels=channels, out_channels=channels,
-                    kernel_sz=compact_kernel_sz, n_gauges=1, gauge_type=gauge_type,
+                    level=level_j,
+                    in_channels=channels,
+                    out_channels=channels,
+                    kernel_sz=compact_kernel_sz,
+                    n_gauges=1,
+                    gauge_type=gauge_type,
                     cell_ids=cell_ids if decomp.partial else None,
-                    ellipsoid=ellipsoid, dtype=dtype, device=device,
+                    ellipsoid=ellipsoid,
+                    dtype=dtype,
+                    device=device,
                 )
                 conv.set_kernel(_block_diagonal_kernel(w_fit, channels), requires_grad=False)
             convs[j] = conv
 
         return cls(
-            decomp=decomp, convs=tuple(convs), kernel_sz=compact_kernel_sz,
-            gauge_type=gauge_type, n_gauges=1, channels=channels,
+            decomp=decomp,
+            convs=tuple(convs),
+            kernel_sz=compact_kernel_sz,
+            gauge_type=gauge_type,
+            n_gauges=1,
+            channels=channels,
         )
 
     @classmethod
@@ -544,9 +563,9 @@ class HealPixKernelPyramid:
         seed: int = 0,
         ridge: float = 1e-6,
         ellipsoid: str = "sphere",
-        dtype: Optional[torch.dtype] = None,
+        dtype: torch.dtype | None = None,
         device=None,
-    ) -> "HealPixKernelPyramid":
+    ) -> HealPixKernelPyramid:
         """Decompose a single, wide target kernel (defined once, at the
         finest resolution) into a genuine pyramid of small per-band kernels.
 
@@ -640,12 +659,19 @@ class HealPixKernelPyramid:
         for j in range(n_bands):
             level_j = decomp.levels[j]
             conv = HealPixConv(
-                level=level_j, in_channels=1, out_channels=1,
-                kernel_sz=compact_kernel_sz, n_gauges=1, gauge_type=gauge_type,
-                cell_ids=None, ellipsoid=ellipsoid, dtype=dtype, device=device,
+                level=level_j,
+                in_channels=1,
+                out_channels=1,
+                kernel_sz=compact_kernel_sz,
+                n_gauges=1,
+                gauge_type=gauge_type,
+                cell_ids=None,
+                ellipsoid=ellipsoid,
+                dtype=dtype,
+                device=device,
             )
             convs.append(conv)
-            rho_pix_j, _ = _stencil_pixel_polar(compact_kernel_sz, 2 ** level_j)
+            rho_pix_j, _ = _stencil_pixel_polar(compact_kernel_sz, 2**level_j)
             P_per_band.append(int(rho_pix_j.size))
         P = P_per_band[0]
         if any(p != P for p in P_per_band):
@@ -653,8 +679,7 @@ class HealPixKernelPyramid:
         n_unknowns = n_bands * P
 
         zero_bands_template = [
-            torch.zeros(decomp.sizes[k], dtype=dtype, device=device)
-            for k in range(n_bands)
+            torch.zeros(decomp.sizes[k], dtype=dtype, device=device) for k in range(n_bands)
         ]
         basis = np.eye(P, dtype=np.float32)
 
@@ -665,9 +690,14 @@ class HealPixKernelPyramid:
             x = torch.as_tensor(x_np, dtype=dtype, device=device)
 
             target_full = direct_spherical_convolution(
-                x_np, fine_ids, fine_level, target_kernel,
-                kernel_sz=target_kernel_sz, ellipsoid=ellipsoid,
-                restore_mask=False, normalize=False,
+                x_np,
+                fine_ids,
+                fine_level,
+                target_kernel,
+                kernel_sz=target_kernel_sz,
+                ellipsoid=ellipsoid,
+                restore_mask=False,
+                normalize=False,
             )
             n_probes_e = min(n_probes, decomp.n_pixels)
             probe_idx = rng.choice(decomp.n_pixels, size=n_probes_e, replace=False)
@@ -696,12 +726,16 @@ class HealPixKernelPyramid:
         w_all, *_ = np.linalg.lstsq(A.T @ A + reg, A.T @ b, rcond=None)
 
         for j in range(n_bands):
-            w_j = w_all[j * P:(j + 1) * P]
+            w_j = w_all[j * P : (j + 1) * P]
             convs[j].set_kernel(w_j[None, None, :].astype(np.float32), requires_grad=False)
 
         return cls(
-            decomp=decomp, convs=tuple(convs), kernel_sz=compact_kernel_sz,
-            gauge_type=gauge_type, n_gauges=1, channels=1,
+            decomp=decomp,
+            convs=tuple(convs),
+            kernel_sz=compact_kernel_sz,
+            gauge_type=gauge_type,
+            n_gauges=1,
+            channels=1,
         )
 
     def apply(self, bands: Sequence) -> tuple:
@@ -725,15 +759,10 @@ class HealPixKernelPyramid:
         otherwise untouched.
         """
         if len(bands) != len(self.convs):
-            raise ValueError(
-                f"Expected {len(self.convs)} bands, got {len(bands)}"
-            )
+            raise ValueError(f"Expected {len(self.convs)} bands, got {len(bands)}")
         if self.channels == 1:
             return tuple(conv(band) for conv, band in zip(self.convs, bands))
-        return tuple(
-            self._apply_multichannel(conv, band)
-            for conv, band in zip(self.convs, bands)
-        )
+        return tuple(self._apply_multichannel(conv, band) for conv, band in zip(self.convs, bands))
 
     def _apply_multichannel(self, conv: HealPixConv, band):
         is_numpy = isinstance(band, np.ndarray)

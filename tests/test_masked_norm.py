@@ -24,9 +24,12 @@ from healpix_analyse import masked_norm as mn
 
 HAS_CUDA = torch.cuda.is_available()
 INTERPRET = os.environ.get("TRITON_INTERPRET") == "1"
-TRITON_DEVICE = "cuda" if (HAS_CUDA and mn._HAS_TRITON) else ("cpu" if (INTERPRET and mn._HAS_TRITON) else None)
-needs_triton = pytest.mark.skipif(TRITON_DEVICE is None,
-                                  reason="needs Triton on CUDA or TRITON_INTERPRET=1")
+TRITON_DEVICE = (
+    "cuda" if (HAS_CUDA and mn._HAS_TRITON) else ("cpu" if (INTERPRET and mn._HAS_TRITON) else None)
+)
+needs_triton = pytest.mark.skipif(
+    TRITON_DEVICE is None, reason="needs Triton on CUDA or TRITON_INTERPRET=1"
+)
 
 
 def _rand(B, C, N, dtype=torch.float64, seed=0, device="cpu"):
@@ -45,6 +48,7 @@ def _randomise_affine(layer, seed=1):
 # All-valid: identical to torch.nn
 # ---------------------------------------------------------------------------
 
+
 @pytest.mark.parametrize("dtype,tol", [(torch.float64, 1e-12), (torch.float32, 1e-5)])
 @pytest.mark.parametrize("mask_kind", ["none", "ones_N", "ones_BCN", "bool"])
 def test_group_norm_matches_torch(dtype, tol, mask_kind):
@@ -54,8 +58,12 @@ def test_group_norm_matches_torch(dtype, tol, mask_kind):
     _randomise_affine(ref)
     hp = HealPixGroupNorm(G, C, dtype=dtype, backend="torch")
     hp.load_state_dict(ref.state_dict())
-    mask = {"none": None, "ones_N": torch.ones(N), "ones_BCN": torch.ones(B, C, N),
-            "bool": torch.ones(B, N, dtype=torch.bool)}[mask_kind]
+    mask = {
+        "none": None,
+        "ones_N": torch.ones(N),
+        "ones_BCN": torch.ones(B, C, N),
+        "bool": torch.ones(B, N, dtype=torch.bool),
+    }[mask_kind]
     y0 = ref(x)
     y1 = hp(x, mask)
     torch.testing.assert_close(y1, y0, atol=tol, rtol=tol)
@@ -125,6 +133,7 @@ def test_batch_norm_without_running_stats_matches_torch():
 # Masked statistics
 # ---------------------------------------------------------------------------
 
+
 def _explicit_masked_gn(x, valid, G, weight, bias, eps):
     """Loop over (sample, group): statistics of x[valid] only."""
     B, C, N = x.shape
@@ -174,9 +183,11 @@ def test_masked_cells_never_leak():
     x = _rand(B, C, N).requires_grad_()
     m = torch.ones(N)
     m[::3] = 0
-    for layer in (HealPixGroupNorm(2, C, dtype=torch.float64),
-                  HealPixLayerNorm(C, dtype=torch.float64),
-                  HealPixBatchNorm(C, dtype=torch.float64)):
+    for layer in (
+        HealPixGroupNorm(2, C, dtype=torch.float64),
+        HealPixLayerNorm(C, dtype=torch.float64),
+        HealPixBatchNorm(C, dtype=torch.float64),
+    ):
         x2 = x.detach().clone()
         x2[..., ::3] = float("nan")
         x2[0, 0, 3] = float("inf")
@@ -198,7 +209,7 @@ def test_coverage_weights_are_relative():
     hp = HealPixGroupNorm(1, C, dtype=torch.float64, affine=False)
     torch.testing.assert_close(hp(x, torch.full((N,), 0.5)), hp(x), atol=1e-12, rtol=0)
     w = torch.full((N,), 0.5)
-    w[0] = 1.0                      # cell 0 counts twice
+    w[0] = 1.0  # cell 0 counts twice
     xd = torch.cat([x, x[..., :1]], dim=-1)
     yd = hp(xd)
     torch.testing.assert_close(hp(x, w), yd[..., :N], atol=1e-12, rtol=0)
@@ -225,7 +236,7 @@ def test_fill_modes(fill):
 def test_empty_group_is_filled_without_nan():
     x = _rand(1, 4, 10)
     m = torch.ones(1, 4, 10)
-    m[0, :2] = 0                    # group 0 fully masked
+    m[0, :2] = 0  # group 0 fully masked
     y = HealPixGroupNorm(2, 4, dtype=torch.float64)(x, m)
     assert (y[0, :2] == 0).all() and torch.isfinite(y).all()
 
@@ -273,7 +284,7 @@ def test_input_checks():
     with pytest.raises(ValueError):
         layer(torch.zeros(2, 4))
     with pytest.raises(ValueError):
-        layer(torch.zeros(2, 4, 10), torch.ones(4, 10))      # [C, N] is ambiguous
+        layer(torch.zeros(2, 4, 10), torch.ones(4, 10))  # [C, N] is ambiguous
     with pytest.raises(RuntimeError):
         HealPixGroupNorm(2, 4, backend="triton")(torch.zeros(1, 4, 10, dtype=torch.float64))
 
@@ -290,6 +301,7 @@ def test_16bit_input_reduced_in_float32():
 # Exact gradients
 # ---------------------------------------------------------------------------
 
+
 @pytest.mark.parametrize("fill", ["zero", "passthrough"])
 def test_gradcheck_reference(fill):
     torch.manual_seed(0)
@@ -297,10 +309,11 @@ def test_gradcheck_reference(fill):
     x = _rand(B, C, N).requires_grad_()
     cov = torch.rand(B, 1, N, dtype=torch.float64)
     cov[..., ::4] = 0
-    for layer in (HealPixGroupNorm(2, C, dtype=torch.float64, fill=fill),
-                  HealPixLayerNorm(C, dtype=torch.float64, fill=fill),
-                  HealPixBatchNorm(C, dtype=torch.float64, fill=fill,
-                                   track_running_stats=False)):
+    for layer in (
+        HealPixGroupNorm(2, C, dtype=torch.float64, fill=fill),
+        HealPixLayerNorm(C, dtype=torch.float64, fill=fill),
+        HealPixBatchNorm(C, dtype=torch.float64, fill=fill, track_running_stats=False),
+    ):
         _randomise_affine(layer)
         params = tuple(layer.parameters())
         assert torch.autograd.gradcheck(lambda xx, *p: layer(xx, cov), (x, *params))
@@ -321,6 +334,7 @@ def test_gradcheck_pooling():
 # ---------------------------------------------------------------------------
 # Pooling
 # ---------------------------------------------------------------------------
+
 
 def test_global_pool_values():
     x = _rand(2, 3, 20)
@@ -350,7 +364,7 @@ def test_region_pool_values_and_module():
     for r in range(5):
         sel = torch.as_tensor(regions == r) & m
         torch.testing.assert_close(y[..., r], x[..., sel].mean(-1), atol=1e-12, rtol=0)
-    assert (y[..., 5] == 0).all()                    # empty region
+    assert (y[..., 5] == 0).all()  # empty region
     pool = HealPixRegionPool(regions, mode="max", n_regions=6)
     ym = pool(x, m)
     for r in range(5):
@@ -361,7 +375,7 @@ def test_region_pool_values_and_module():
 def test_region_pool_from_cell_ids_unsorted():
     level, rl = 3, 1
     rng = np.random.default_rng(1)
-    ids = rng.permutation(np.arange(4 ** 3 * 2, 4 ** 3 * 4))   # unsorted regional domain
+    ids = rng.permutation(np.arange(4**3 * 2, 4**3 * 4))  # unsorted regional domain
     x = _rand(1, 2, ids.size)
     pool = HealPixRegionPool.from_cell_ids(ids, level, rl)
     np.testing.assert_array_equal(pool.region_ids, np.unique(ids >> 4))
@@ -370,7 +384,7 @@ def test_region_pool_from_cell_ids_unsorted():
         sel = torch.as_tensor((ids >> 4) == pid)
         torch.testing.assert_close(y[..., r], x[..., sel].mean(-1), atol=1e-12, rtol=0)
     # A full-sphere pool to level 0 equals a mean Down of 4**level cells per base cell.
-    full = np.arange(12 * 4 ** level)
+    full = np.arange(12 * 4**level)
     xf = _rand(1, 1, full.size)
     y0 = HealPixRegionPool.from_cell_ids(full, level, 0)(xf)
     torch.testing.assert_close(y0, xf.view(1, 1, 12, -1).mean(-1), atol=1e-12, rtol=0)
@@ -385,6 +399,7 @@ def test_region_pool_follows_to():
 # ---------------------------------------------------------------------------
 # Triton backend
 # ---------------------------------------------------------------------------
+
 
 def _triton_call(kind, x, m, weight, bias, G, eps, fill):
     if kind == "layer":
@@ -402,11 +417,13 @@ def test_triton_matches_reference(kind, mask_kind, fill):
     torch.manual_seed(0)
     x = _rand(B, C, N, torch.float32, device=dev)
     x[0, 1, 5] = float("nan")
-    mask = {"none": None,
-            "N": (torch.rand(N, device=dev) > 0.2).float(),
-            "BN": (torch.rand(B, N, device=dev) > 0.2).float(),
-            "BCN_float": torch.rand(B, C, N, device=dev) * (torch.rand(B, C, N, device=dev) > 0.2),
-            "bool": torch.rand(B, N, device=dev) > 0.2}[mask_kind]
+    mask = {
+        "none": None,
+        "N": (torch.rand(N, device=dev) > 0.2).float(),
+        "BN": (torch.rand(B, N, device=dev) > 0.2).float(),
+        "BCN_float": torch.rand(B, C, N, device=dev) * (torch.rand(B, C, N, device=dev) > 0.2),
+        "bool": torch.rand(B, N, device=dev) > 0.2,
+    }[mask_kind]
     w = torch.randn(C, device=dev, requires_grad=True)
     b = torch.randn(C, device=dev, requires_grad=True)
     Gk = G if kind == "group" else 1
@@ -433,8 +450,9 @@ def test_triton_deterministic(kind):
     outs = []
     for _ in range(2):
         xt = x.clone().requires_grad_()
-        y = _triton_call(kind, xt, mn._mask_3d(m, xt), w, b, 2 if kind == "group" else 1,
-                         1e-5, "zero")
+        y = _triton_call(
+            kind, xt, mn._mask_3d(m, xt), w, b, 2 if kind == "group" else 1, 1e-5, "zero"
+        )
         gs = torch.autograd.grad(y.square().sum(), (xt, w, b))
         outs.append((y, *gs))
     for a, c in zip(*outs):
@@ -463,8 +481,11 @@ def test_triton_16bit_layers(dtype):
     dev = "cuda"
     x = _rand(2, 8, 4000, torch.float32, device=dev)
     m = torch.rand(4000, device=dev) > 0.2
-    for cls, args in ((HealPixGroupNorm, (4, 8)), (HealPixLayerNorm, (8,)),
-                      (HealPixBatchNorm, (8,))):
+    for cls, args in (
+        (HealPixGroupNorm, (4, 8)),
+        (HealPixLayerNorm, (8,)),
+        (HealPixBatchNorm, (8,)),
+    ):
         a = cls(*args, device=dev)
         r = cls(*args, device=dev, backend="torch")
         y = a(x.to(dtype), m)
@@ -477,8 +498,11 @@ def test_layers_on_cuda_auto_use_triton_and_match():
     dev = "cuda"
     x = _rand(3, 8, 5000, torch.float32, device=dev)
     m = torch.rand(3, 5000, device=dev) > 0.3
-    for cls, args in ((HealPixGroupNorm, (4, 8)), (HealPixLayerNorm, (8,)),
-                      (HealPixBatchNorm, (8,))):
+    for cls, args in (
+        (HealPixGroupNorm, (4, 8)),
+        (HealPixLayerNorm, (8,)),
+        (HealPixBatchNorm, (8,)),
+    ):
         a = cls(*args, device=dev)
         r = cls(*args, device=dev, backend="torch")
         torch.testing.assert_close(a(x, m), r(x, m), atol=1e-4, rtol=1e-4)
@@ -497,18 +521,21 @@ def test_torch_backend_matches_reference(kind, mask_kind, fill, affine):
     B, C, N, G = 3, 6, 50, 3
     x = _rand(B, C, N)
     x[1, 2, 7] = float("nan")
-    mask = {"none": None,
-            "N_bool": torch.rand(N) > 0.3,
-            "BN_float": torch.rand(B, N, dtype=torch.float64) * (torch.rand(B, N) > 0.2),
-            "BCN_float": torch.rand(B, C, N, dtype=torch.float64)}[mask_kind]
+    mask = {
+        "none": None,
+        "N_bool": torch.rand(N) > 0.3,
+        "BN_float": torch.rand(B, N, dtype=torch.float64) * (torch.rand(B, N) > 0.2),
+        "BCN_float": torch.rand(B, C, N, dtype=torch.float64),
+    }[mask_kind]
     w = torch.randn(C, dtype=torch.float64, requires_grad=True) if affine else None
     b = torch.randn(C, dtype=torch.float64, requires_grad=True) if affine else None
     Gk = G if kind == "group" else 1
     xr = x.clone().requires_grad_()
     xt = x.clone().requires_grad_()
     y0, mu0, var0, _ = mn.masked_norm_reference(xr, mask, kind, Gk, w, b, 1e-5, fill)
-    y1, mu1, var1, _ = mn._TorchNormFunction.apply(xt, mn._mask_3d(mask, xt), w, b, kind,
-                                                   Gk, 1e-5, fill)
+    y1, mu1, var1, _ = mn._TorchNormFunction.apply(
+        xt, mn._mask_3d(mask, xt), w, b, kind, Gk, 1e-5, fill
+    )
     torch.testing.assert_close(y1, y0, atol=1e-12, rtol=1e-12, equal_nan=True)
     torch.testing.assert_close(var1.reshape(-1), var0.reshape(-1), atol=1e-12, rtol=1e-12)
     g = torch.randn_like(y0)
@@ -573,13 +600,19 @@ def test_triton_pooling_matches_torch(mode, mask_kind):
     B, C, N = 2, 3, 2000
     x = _rand(B, C, N, torch.float32, device=dev)
     x[0, 0, 3] = float("nan")
-    mask = {"none": None, "N": torch.rand(N, device=dev) > 0.3,
-            "BCN_float": torch.rand(B, C, N, device=dev)}[mask_kind]
+    mask = {
+        "none": None,
+        "N": torch.rand(N, device=dev) > 0.3,
+        "BCN_float": torch.rand(B, C, N, device=dev),
+    }[mask_kind]
     regions = torch.randint(-1, 7, (N,))
-    regions[:5] = 8                      # region 8, region 7 empty
-    for fn in (lambda xx, be: global_pool(xx, mask, mode, return_weight=True, backend=be),
-               lambda xx, be: region_pool(xx, regions, mask, mode, n_regions=9,
-                                          return_weight=True, backend=be)):
+    regions[:5] = 8  # region 8, region 7 empty
+    for fn in (
+        lambda xx, be: global_pool(xx, mask, mode, return_weight=True, backend=be),
+        lambda xx, be: region_pool(
+            xx, regions, mask, mode, n_regions=9, return_weight=True, backend=be
+        ),
+    ):
         xr, xt = x.clone().requires_grad_(), x.clone().requires_grad_()
         y0, s0 = fn(xr, "torch")
         y1, s1 = fn(xt, "triton")
@@ -635,7 +668,7 @@ def test_triton_region_pool_contiguous_regions(mode):
     """Sorted equal regions (full sphere): the contiguous-slice kernel."""
     dev = TRITON_DEVICE
     level = 4
-    ids = np.arange(12 * 4 ** level)
+    ids = np.arange(12 * 4**level)
     pool_t = HealPixRegionPool.from_cell_ids(ids, level, 2, mode=mode, backend="triton").to(dev)
     pool_r = HealPixRegionPool.from_cell_ids(ids, level, 2, mode=mode, backend="torch").to(dev)
     assert pool_t._ident
@@ -657,7 +690,7 @@ def test_batch_norm_momentum_none_skips_empty_batches():
     C, N = 2, 50
     bn = HealPixBatchNorm(C, momentum=None, dtype=torch.float64)
     x1 = _rand(2, C, N, seed=1) + 5.0
-    bn(x1, torch.zeros(N, dtype=torch.bool))          # nothing valid
+    bn(x1, torch.zeros(N, dtype=torch.bool))  # nothing valid
     assert int(bn.num_batches_tracked) == 0
     bn(x1)
     torch.testing.assert_close(bn.running_mean, x1.mean((0, 2)), atol=1e-12, rtol=0)
@@ -668,8 +701,9 @@ def test_batch_norm_momentum_none_skips_empty_batches():
     m[0, 1] = 0
     bn(x2, m)
     assert bn.num_batches_tracked_per_channel.tolist() == [2, 1]
-    torch.testing.assert_close(bn.running_mean[0], (x1[:, 0].mean() + x2[:, 0].mean()) / 2,
-                               atol=1e-12, rtol=0)
+    torch.testing.assert_close(
+        bn.running_mean[0], (x1[:, 0].mean() + x2[:, 0].mean()) / 2, atol=1e-12, rtol=0
+    )
     torch.testing.assert_close(bn.running_mean[1], x1[:, 1].mean(), atol=1e-12, rtol=0)
     bn2 = HealPixBatchNorm(C, momentum=None, dtype=torch.float64)
     bn2.load_state_dict(bn.state_dict())
@@ -717,8 +751,9 @@ def test_triton_bitwise_reproducible_across_processes(tmp_path):
     digests = []
     for k in range(2):
         env = dict(os.environ, TRITON_CACHE_DIR=str(tmp_path / f"cache{k}"))
-        out = subprocess.run([sys.executable, str(script)], env=env, capture_output=True,
-                             text=True, timeout=600)
+        out = subprocess.run(
+            [sys.executable, str(script)], env=env, capture_output=True, text=True, timeout=600
+        )
         assert out.returncode == 0, out.stderr[-2000:]
         digests.append(out.stdout.strip().splitlines()[-1])
     assert digests[0] == digests[1]

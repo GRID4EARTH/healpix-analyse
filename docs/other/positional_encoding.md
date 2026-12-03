@@ -57,11 +57,12 @@ from healpix_analyse import HealPixPositionalEncoding, healpix_positional_encodi
 enc = healpix_positional_encoding(8)
 
 # Regional domain, cells in any order: row k is cell_ids[k]
-pe = HealPixPositionalEncoding(10, cell_ids, gauge_type="projected_ref",
-                               include_level=True).to("cuda")
+pe = HealPixPositionalEncoding(10, cell_ids, gauge_type="projected_ref", include_level=True).to(
+    "cuda"
+)
 x = torch.randn(4, 32, len(cell_ids), device="cuda")
-x_in = pe(x)                      # [4, 32 + pe.num_features, N]: x and the encoding
-tokens = pe().T                   # [N, F], e.g. to add to a projection of the tokens
+x_in = pe(x)  # [4, 32 + pe.num_features, N]: x and the encoding
+tokens = pe().T  # [N, F], e.g. to add to a projection of the tokens
 ```
 
 `HealPixPositionalEncoding` stores the encoding as a non-persistent buffer:

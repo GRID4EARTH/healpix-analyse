@@ -41,6 +41,7 @@ profile
 table
     Markdown table of the JSON lines given.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -102,11 +103,11 @@ def _peak(fn, device):
     torch.cuda.reset_peak_memory_stats()
     fn()
     torch.cuda.synchronize()
-    return (torch.cuda.max_memory_allocated() - base) / 2 ** 30
+    return (torch.cuda.max_memory_allocated() - base) / 2**30
 
 
 def _domain(level, m):
-    n = 12 * 4 ** level
+    n = 12 * 4**level
     if m is None:
         return np.arange(n)
     rng = np.random.default_rng(0)
@@ -155,25 +156,44 @@ def bench_norm(args):
 
     device = torch.device(args.device)
     dtype = getattr(torch, args.dtype)
-    variants = args.variants or (["nn", "torch", "triton"] if device.type == "cuda"
-                                 and triton_available() else ["nn", "torch"])
+    variants = args.variants or (
+        ["nn", "torch", "triton"]
+        if device.type == "cuda" and triton_available()
+        else ["nn", "torch"]
+    )
     for cfg in CONFIGS[args.configs]:
         ids, x, xn, mask = _data(cfg, device, dtype)
         B, C, N = x.shape
         T = x.numel() * x.element_size()
         layers = {
-            "GroupNorm": (lambda: nn.GroupNorm(32, C),
-                          lambda be: HealPixGroupNorm(32, C, backend=be), lambda t: t),
-            "LayerNorm": (lambda: nn.LayerNorm(C),
-                          lambda be: HealPixLayerNorm(C, backend=be),
-                          lambda t: t.transpose(1, 2)),
-            "BatchNorm": (lambda: nn.BatchNorm1d(C),
-                          lambda be: HealPixBatchNorm(C, backend=be), lambda t: t),
+            "GroupNorm": (
+                lambda: nn.GroupNorm(32, C),
+                lambda be: HealPixGroupNorm(32, C, backend=be),
+                lambda t: t,
+            ),
+            "LayerNorm": (
+                lambda: nn.LayerNorm(C),
+                lambda be: HealPixLayerNorm(C, backend=be),
+                lambda t: t.transpose(1, 2),
+            ),
+            "BatchNorm": (
+                lambda: nn.BatchNorm1d(C),
+                lambda be: HealPixBatchNorm(C, backend=be),
+                lambda t: t,
+            ),
         }
         for lname, (mk_nn, mk_hp, tr) in layers.items():
             for var in variants:
-                rec = dict(op=lname, config=cfg["name"], variant=var, device=args.device,
-                           dtype=args.dtype, B=B, C=C, N=N)
+                rec = dict(
+                    op=lname,
+                    config=cfg["name"],
+                    variant=var,
+                    device=args.device,
+                    dtype=args.dtype,
+                    B=B,
+                    C=C,
+                    N=N,
+                )
                 try:
                     if var == "nn":
                         layer = mk_nn().to(device, dtype)
@@ -181,15 +201,18 @@ def bench_norm(args):
 
                         def call(xx, layer=layer):
                             return layer(xx)
+
                     else:
                         layer = mk_hp(var).to(device, dtype)
                         xin = xn
 
                         def call(xx, layer=layer):
                             return layer(xx, mask)
+
                     # useful traffic: fwd reads x, writes y; bwd reads x, dy, writes dx
-                    _measure(rec, call, xin, list(layer.parameters()), device, args.reps,
-                             2 * T, 5 * T)
+                    _measure(
+                        rec, call, xin, list(layer.parameters()), device, args.reps, 2 * T, 5 * T
+                    )
                 except Exception as e:  # OOM or missing backend
                     rec["error"] = f"{type(e).__name__}: {str(e)[:120]}"
                 _emit(rec)
@@ -211,14 +234,25 @@ def bench_pool(args):
         T = x.numel() * x.element_size()
         cases = {"mean (no mask, x.mean)": (x, lambda xx: xx.mean(-1))}
         for be in backends:
-            pool = HealPixRegionPool.from_cell_ids(ids, cfg["level"], cfg["level"] - 2,
-                                                   backend=be).to(device)
+            pool = HealPixRegionPool.from_cell_ids(
+                ids, cfg["level"], cfg["level"] - 2, backend=be
+            ).to(device)
             cases[f"global_pool masked [{be}]"] = (
-                xn, lambda xx, be=be: global_pool(xx, mask, backend=be))
+                xn,
+                lambda xx, be=be: global_pool(xx, mask, backend=be),
+            )
             cases[f"region_pool masked [{be}]"] = (xn, lambda xx, pool=pool: pool(xx, mask))
         for name, (xin, f) in cases.items():
-            rec = dict(op="pool", config=cfg["name"], variant=name, device=args.device,
-                       dtype=args.dtype, B=B, C=C, N=N)
+            rec = dict(
+                op="pool",
+                config=cfg["name"],
+                variant=name,
+                device=args.device,
+                dtype=args.dtype,
+                B=B,
+                C=C,
+                N=N,
+            )
             try:
                 _measure(rec, f, xin, [], device, args.reps, T, 3 * T)
             except Exception as e:
@@ -243,16 +277,30 @@ def bench_posenc(args):
                 _sync(device)
                 first = time.perf_counter() - t0
                 for be in backends:
+
                     def call(be=be):
-                        return healpix_positional_encoding(level, ids, gauge_type=gauge,
-                                                           device=device, backend=be)
+                        return healpix_positional_encoding(
+                            level, ids, gauge_type=gauge, device=device, backend=be
+                        )
+
                     t = _time(call, device, 5)
                     nbytes = enc.numel() * enc.element_size()
-                    _emit(dict(op="posenc", level=level,
-                               domain="full" if m is None else "regional(1/12)",
-                               gauge=gauge, backend=be, device=args.device, N=ids.size,
-                               F=enc.shape[0], first_s=first, cached_s=t,
-                               GiB=nbytes / 2 ** 30, GBps=nbytes / t * 1e-9))
+                    _emit(
+                        dict(
+                            op="posenc",
+                            level=level,
+                            domain="full" if m is None else "regional(1/12)",
+                            gauge=gauge,
+                            backend=be,
+                            device=args.device,
+                            N=ids.size,
+                            F=enc.shape[0],
+                            first_s=first,
+                            cached_s=t,
+                            GiB=nbytes / 2**30,
+                            GBps=nbytes / t * 1e-9,
+                        )
+                    )
                 del enc
     clear_positional_encoding_cache()
 
@@ -261,8 +309,13 @@ def bench_profile(args):
     """Per-kernel CUDA times of five forward + backward steps of each layer."""
     from torch.profiler import ProfilerActivity, profile
 
-    from healpix_analyse import (HealPixBatchNorm, HealPixGroupNorm, HealPixLayerNorm,
-                                 HealPixRegionPool, global_pool)
+    from healpix_analyse import (
+        HealPixBatchNorm,
+        HealPixGroupNorm,
+        HealPixLayerNorm,
+        HealPixRegionPool,
+        global_pool,
+    )
 
     device = torch.device("cuda")
     dtype = getattr(torch, args.dtype)
@@ -291,8 +344,11 @@ def bench_profile(args):
                 (f(xg) * gout).sum().backward()
             torch.cuda.synchronize()
         print(f"== {name} (5 steps)")
-        print(prof.key_averages().table(sort_by="cuda_time_total", row_limit=10,
-                                        max_name_column_width=50))
+        print(
+            prof.key_averages().table(
+                sort_by="cuda_time_total", row_limit=10, max_name_column_width=50
+            )
+        )
 
 
 def table(args):
@@ -309,22 +365,29 @@ def table(args):
                 print(f"| {r['op']} | {r['config']} | {r['variant']} | {r['error']} | | | | |")
                 continue
             pk = "" if r.get("peak_GiB") is None else f"{r['peak_GiB']:.2f}"
-            print(f"| {r['op']} | {r['config']} | {r['variant']} | {r['fwd_ms']:.2f} "
-                  f"| {r['fwdbwd_ms']:.2f} | {pk} | {r['GBps_fwd']:.0f} | {r['GBps_step']:.0f} |")
+            print(
+                f"| {r['op']} | {r['config']} | {r['variant']} | {r['fwd_ms']:.2f} "
+                f"| {r['fwdbwd_ms']:.2f} | {pk} | {r['GBps_fwd']:.0f} | {r['GBps_step']:.0f} |"
+            )
     pe = [r for r in rows if r["op"] == "posenc"]
     if pe:
         print()
-        print("| level | domain | N | gauge | backend | F | first call s | cached ms | GiB | GB/s |")
+        print(
+            "| level | domain | N | gauge | backend | F | first call s | cached ms | GiB | GB/s |"
+        )
         print("|---:|---|---:|---|---|---:|---:|---:|---:|---:|")
         for r in pe:
-            print(f"| {r['level']} | {r['domain']} | {r['N']} | {r['gauge']} "
-                  f"| {r.get('backend', 'torch')} | {r['F']} | {r['first_s']:.3f} "
-                  f"| {1e3 * r['cached_s']:.2f} | {r['GiB']:.3f} | {r.get('GBps', 0):.0f} |")
+            print(
+                f"| {r['level']} | {r['domain']} | {r['N']} | {r['gauge']} "
+                f"| {r.get('backend', 'torch')} | {r['F']} | {r['first_s']:.3f} "
+                f"| {1e3 * r['cached_s']:.2f} | {r['GiB']:.3f} | {r.get('GBps', 0):.0f} |"
+            )
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__,
-                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("norm", "pool"):
         p = sub.add_parser(name)
@@ -345,8 +408,13 @@ def main(argv=None):
     args = ap.parse_args(argv)
     if getattr(args, "configs", "x") is None:
         args.configs = "gpu" if args.device.startswith("cuda") else "cpu"
-    {"norm": bench_norm, "pool": bench_pool, "posenc": bench_posenc,
-     "profile": bench_profile, "table": table}[args.cmd](args)
+    {
+        "norm": bench_norm,
+        "pool": bench_pool,
+        "posenc": bench_posenc,
+        "profile": bench_profile,
+        "table": table,
+    }[args.cmd](args)
 
 
 if __name__ == "__main__":

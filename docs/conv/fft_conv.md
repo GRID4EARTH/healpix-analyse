@@ -196,10 +196,9 @@ The default results are unchanged. `set_gaussian` sets a normalised Gaussian
 kernel on every channel pair `c → c`:
 
 ```python
-layer = HealPixFFTConv(level, 1, 1, kernel_sz=21, cell_ids=cell_ids,
-                       projection="conservative")
-layer.set_gaussian(2.0)                  # pixels of the projected grid
-layer.set_gaussian(0.002, unit="rad")    # or radians in the tangent plane
+layer = HealPixFFTConv(level, 1, 1, kernel_sz=21, cell_ids=cell_ids, projection="conservative")
+layer.set_gaussian(2.0)  # pixels of the projected grid
+layer.set_gaussian(0.002, unit="rad")  # or radians in the tangent plane
 ```
 
 `set_gaussian` fills only the channel pairs `c → c` (other pairs and the bias

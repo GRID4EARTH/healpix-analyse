@@ -26,8 +26,7 @@ top-hat kernel when:
 ```python
 from healpix_analyse import radial_filter
 
-mean = radial_filter(values, cell_ids, refinement_level,
-                     radius_m=3000.0, kernel=lambda d: 1.0)
+mean = radial_filter(values, cell_ids, refinement_level, radius_m=3000.0, kernel=lambda d: 1.0)
 ```
 
 Neither weights by cell area.
