@@ -213,3 +213,22 @@ def test_narrow_grad_w_keeps_the_tap_loop(monkeypatch):
         x = torch.randn(B, 4, conv.K, dtype=torch.float64, requires_grad=True)
         conv(x).square().sum().backward()
     assert calls == [1, 1]
+
+
+def test_csr_under_cpu_autocast():
+    """Under torch.autocast("cpu", bfloat16) the CSR path runs in float32 (the
+    sparse CPU kernels have no bfloat16) and matches the result without autocast."""
+    torch.manual_seed(5)
+    conv = make(4, 4, dtype=torch.float32)
+    x0 = torch.randn(5, 4, conv.K)
+
+    def run(autocast):
+        x = x0.clone().requires_grad_(True)
+        conv.zero_grad(set_to_none=True)
+        with torch.autocast("cpu", dtype=torch.bfloat16, enabled=autocast):
+            y = conv(x)
+        y.float().square().sum().backward()
+        return y.detach().float(), x.grad, conv.weight.grad.clone()
+
+    for a, b in zip(run(True), run(False)):
+        torch.testing.assert_close(a, b, rtol=1e-5, atol=1e-5)

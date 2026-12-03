@@ -560,6 +560,16 @@ def _csr_grad_w(x, gy, csr, CO):
     return gW
 
 
+def _no_cpu_autocast():
+    """The CSR path runs in the dtype of the data, outside ``torch.autocast("cpu")``.
+
+    Autocast would cast the sparse products to bfloat16 / float16, which the
+    sparse CPU kernels do not implement; the products then run in float32,
+    with fp32 accumulation like the Triton kernels.
+    """
+    return torch.autocast("cpu", enabled=False)
+
+
 def _csr_of(device, dtype, opts):
     """The CSR geometry for CPU data of ``dtype`` when the caller provides one, else None."""
     if opts.csr is None or device.type != "cpu" or dtype not in _CSR_DTYPES:
@@ -1244,7 +1254,8 @@ def _op_s(x, weight, bias, idx, w, opts):
         return _triton_forward(x, weight, bias, idx, w)
     csr = _csr_of(x.device, x.dtype, opts)
     if csr is not None:
-        return _csr_forward(x, weight.to(x.dtype), bias, csr)
+        with _no_cpu_autocast():
+            return _csr_forward(x, weight.to(x.dtype), bias, csr)
     return _torch_forward(x, weight, bias, idx, w)
 
 
@@ -1256,7 +1267,8 @@ def _op_st(gy, weight, bias, idx, w, opts):
         )
     csr = _csr_of(gy.device, weight.dtype, opts)
     if csr is not None:
-        return _csr_transpose(gy, weight, bias, csr, k_in)
+        with _no_cpu_autocast():
+            return _csr_transpose(gy, weight, bias, csr, k_in)
     gmap = None
     if opts.deterministic and gy.is_cuda:
         # index_add_ runs with atomics on CUDA: gather on the transposed map
@@ -1271,7 +1283,8 @@ def _op_gw(x, gy, idx, w, opts):
     csr = _csr_of(x.device, x.dtype, opts)
     B, C = x.shape[0], x.shape[1]
     if csr is not None and B > 1 and B * min(C, CO) >= _CSR_MIN_COLS:
-        return _csr_grad_w(x, gy, csr, CO)
+        with _no_cpu_autocast():
+            return _csr_grad_w(x, gy, csr, CO)
     return _torch_grad_w(x, gy, idx, w, CO)
 
 
