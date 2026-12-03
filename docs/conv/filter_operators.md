@@ -117,6 +117,12 @@ finite, a NaN weight is refused; scalar weights accepted), the columns of each
 row are sorted and duplicate columns are summed (so the matrix is canonical
 whatever the input order). The result keeps the float precision of `values`
 (float32 stays float32, other types give float64) unless `dtype` is given;
+the object keeps a private copy of the weights taken at build time, so
+changing the caller's array afterwards changes nothing (in any dtype). The
+explicit CSR path keeps a NumPy float32 input as float32, while the tuple path
+`apply_filter_operator(values, *operator)` returns float64 for it: the dtype
+rule differs by design. `transpose=True` validates the operator as given (and
+expands scalar weights) before transposing;
 complex input is multiplied by real and imaginary parts; an empty batch or an
 operator without columns gives zeros of the right shape. The product is
 `torch.mv` on a CSR tensor, one call per leading index (`torch.sparse.mm` on
@@ -150,7 +156,15 @@ SciPy's matrix-matrix product is cache-friendlier on a block of many time steps
 which is the HMM loop. Build time: 0.04 s (torch float64), 0.06 s (float32),
 0.05 s (SciPy); memory of the matrix 679 MiB (float64, 32-bit indices) or
 453 MiB (float32), against 906 MiB for the three NumPy arrays; build and one
-apply together 49 ms against 308 ms for the gather. Building the transposed
+apply together 49 ms against 308 ms for the gather. The check that the columns
+are sorted and duplicate-free is a boolean of length nnz - 1; the int64 sort
+work arrays are only allocated when the operator is not canonical. On a sorted
+synthetic operator of 59.35 million non-zeros (15,789 rows, 3,759 per row,
+int64 input, float64 weights, same harness, torch backend) the build took 0.22
+to 0.27 s and the process peak RSS was 1,884 MiB, against 0.59 s and 2,333 MiB
+with the previous validation (which allocated two int64 arrays of nnz length);
+the build itself adds about 0.74 GiB, the private copy of the weights and of
+the 32-bit indices. Building the transposed
 operator takes 6.7 s, almost all of it in `transpose_filter_operator`. On
 small random operators with 50 entries per row (one call, 8 threads) the gather
 and the build-and-apply cost the same at 2 x 10^4 non-zeros (0.09 and 0.08 ms);

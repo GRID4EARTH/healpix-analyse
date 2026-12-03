@@ -265,3 +265,35 @@ def test_inconsistent_operator_is_refused():
         filter_operator_csr((op.row_offsets, op.column_indices + 1000, op.weights, 50))
     with pytest.raises(ValueError):
         filter_operator_csr(op, backend="cupy")
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_transpose_validates_the_original_operator(backend):
+    # row_offsets [-1, 1, 2] is refused as given, also with transpose=True
+    cols, w = np.array([0, 1]), np.ones(2)
+    with pytest.raises(ValueError):
+        filter_operator_csr((np.array([-1, 1, 2]), cols, w, 2), backend=backend)
+    with pytest.raises(ValueError):
+        filter_operator_csr((np.array([-1, 1, 2]), cols, w, 2), backend=backend, transpose=True)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_transpose_with_scalar_weights(backend):
+    op = _random_operator()
+    scalar = (op.row_offsets, op.column_indices, np.float64(0.5), op.n_columns)
+    x = _values(len(op.row_offsets) - 1)
+    expected = _reference(x, transpose_filter_operator(op._replace(weights=0.5 + 0 * op.weights)))
+    got = filter_operator_csr(scalar, backend=backend, transpose=True).apply(x)
+    np.testing.assert_allclose(got, expected)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_csr_owns_its_weights(backend):
+    offsets, cols = np.array([0, 1]), np.array([0])
+    w = np.array([1.0])
+    csr = filter_operator_csr((offsets, cols, w, 1), backend=backend)
+    x32, x64 = np.ones(1, np.float32), np.ones(1)
+    assert csr.apply(x32)[0] == 1
+    w[0] = 9.0
+    assert csr.apply(x32)[0] == 1
+    assert csr.apply(x64)[0] == 1

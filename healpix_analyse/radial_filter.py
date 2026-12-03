@@ -1339,19 +1339,26 @@ def _canonical_csr_arrays(row_offsets, column_indices, weights, n_columns):
     if not np.all(np.isfinite(weights)):
         raise ValueError("'weights' must be finite.")
     offsets = row_offsets.astype(np.int64, copy=False)
-    cols = column_indices.astype(np.int64, copy=False)
+    cols = column_indices
     if cols.size > 1:
-        rows = np.repeat(np.arange(n_rows, dtype=np.int64), np.diff(offsets))
-        key = rows * max(n_columns, 1) + cols
-        if not np.all(key[1:] > key[:-1]):  # unsorted or duplicate columns in a row
+        # Cheap check first: a boolean of length nnz - 1 (columns strictly
+        # increasing wherever the row does not change), no int64 work arrays.
+        increasing = cols[1:] > cols[:-1]
+        inner = offsets[1:-1]
+        inner = inner[(inner > 0) & (inner < cols.size)]
+        increasing[inner - 1] = True
+        if not increasing.all():  # unsorted or duplicate columns in a row
+            n_cols = max(n_columns, 1)
+            rows = np.repeat(np.arange(n_rows, dtype=np.int64), np.diff(offsets))
+            key = rows * n_cols + cols.astype(np.int64)
             order = np.argsort(key, kind="stable")
             key = key[order]
             w = np.asarray(weights)[order]
             first = np.flatnonzero(np.concatenate(([True], key[1:] != key[:-1])))
             weights = np.add.reduceat(w, first)
             key = key[first]
-            cols = key % max(n_columns, 1)
-            counts = np.bincount(key // max(n_columns, 1), minlength=n_rows)
+            cols = key % n_cols
+            counts = np.bincount(key // n_cols, minlength=n_rows)
             offsets = np.concatenate(([0], np.cumsum(counts))).astype(np.int64)
     return offsets, cols, np.asarray(weights)
 
@@ -1389,13 +1396,18 @@ class FilterOperatorCSR:
     def __init__(self, operator, *, backend="torch", dtype=None, transpose=False):
         if backend not in ("torch", "scipy"):
             raise ValueError("'backend' must be 'torch' or 'scipy'.")
-        if transpose:
-            operator = transpose_filter_operator(operator)
         row_offsets, column_indices, weights, n_columns = operator
         n_columns = int(n_columns)
+        # Validate the operator as given (and expand scalar weights) before
+        # any transposition.
         offsets, cols, weights = _canonical_csr_arrays(
             np.asarray(row_offsets), np.asarray(column_indices), np.asarray(weights), n_columns
         )
+        if transpose:  # the transpose of a canonical operator is canonical
+            offsets, cols, weights, n_columns = transpose_filter_operator(
+                FilterOperator(offsets, cols, np.ascontiguousarray(weights), n_columns)
+            )
+            offsets, cols, weights = np.asarray(offsets), np.asarray(cols), np.asarray(weights)
         if dtype is not None and np.dtype(dtype) not in _TORCH_REAL:
             raise ValueError("'dtype' must be float64 or float32.")
         self.requested_dtype = None if dtype is None else np.dtype(dtype)
@@ -1406,11 +1418,15 @@ class FilterOperatorCSR:
         self.shape = (n_rows, n_columns)
         self.nnz = int(cols.size)
         self._empty = np.diff(offsets) == 0
-        w = np.ascontiguousarray(weights, dtype=self.dtype)
+        # The object owns a private copy of the weights (and indices): later
+        # changes to the caller's arrays do not reach the matrix.
+        w = np.array(weights, dtype=self.dtype, order="C", copy=True)
         if backend == "scipy":
             import scipy.sparse as sp
 
-            matrix = sp.csr_matrix((w, cols, offsets), shape=self.shape)
+            matrix = sp.csr_matrix(
+                (w, np.array(cols, copy=True), np.array(offsets, copy=True)), shape=self.shape
+            )
         else:
             index = np.int32 if max(self.nnz, n_rows, n_columns) < 2**31 else np.int64
             with warnings.catch_warnings():
