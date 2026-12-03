@@ -73,6 +73,122 @@ the cells it came from). It is NumPy only, keeps the weights as they are and
 sorts the column indices of each row; it works for every operator of this page
 and of `multiorder_filter_operator`.
 
+### Applying one operator many times: `filter_operator_csr`
+
+`apply_filter_operator(values, *op)` gathers every non-zero in NumPy at each
+call, on one thread. When the same operator is applied at every step of a
+forward and backward pass, build its sparse matrix once and apply that, as the
+CSR path of `HealPixConv` does:
+
+```python
+from healpix_analyse import apply_filter_operator, filter_operator_csr
+
+fwd = filter_operator_csr(op)                    # built once (torch CSR)
+bwd = filter_operator_csr(op, transpose=True)    # A.T, its own CSR
+for step in range(n_steps):
+    state = fwd.apply(state)                     # forward step, same as apply_filter_operator(state, fwd)
+# ... and in the backward pass:
+#     back = bwd.apply(back)                     # applies A.T
+```
+
+`backend="scipy"` uses a SciPy CSR (one thread, no autograd; needs SciPy);
+`dtype="float32"` stores the matrix once in float32 (the weights take half the
+memory; the 32-bit indices stay; no second matrix is cached). The semantics are those of
+`apply_filter_operator`: NaN left out of the sum, `renormalize_missing=True`
+divides by the weights of the present cells (a second product on the validity
+mask), empty rows are zero, `(..., N)` input keeps its leading dimensions, the
+`n_columns` length is checked. float64 results agree with the gather to
+rounding (about 1e-15 relative). A torch input stays a torch output and keeps
+autograd with respect to `values`. `transpose=True` builds the CSR of
+`transpose_filter_operator(op)`: a second matrix, so forward and backward
+matrices add up in memory (the transposed CSR is not a view of the first:
+`torch.sparse.mm` on a CSC view was measured at 4.5 s per product).
+
+Dtype rules, which differ from the tuple path. The matrix is stored in the
+weights' dtype (float32 or float64; any other weight type, and summed duplicate
+columns, in float64) or, with `dtype=`, once in the requested dtype (duplicates
+are summed in float64 first, then cast; a sum beyond the float32 range becomes
+inf only when float32 was requested). The result follows the values: float32 /
+complex64 stay single (also NumPy float32), everything else gives float64, so
+float16 and bfloat16 inputs give float64 and int64 gives float64 (the tuple path
+gives float32 for int64). With `dtype=None`, applying float32 values to a
+float64 matrix caches a float32 copy at the first call; `csr.nbytes` counts the
+canonical matrix plus all such copies. Measured on 8e6 non-zeros (1,000 rows,
+int32 indices): float64 91.6 MiB, 152.6 MiB after a float32 apply (cached copy),
+`dtype="float32"` 61.0 MiB before and after. Extrapolated linearly to 59.35 M
+non-zeros: 679 MiB, 1,132 MiB, 453 MiB. A float32 `requires_grad` torch input
+needs the torch backend (the SciPy backend raises).
+
+`apply_filter_operator(values, *op, ...)` (the tuple form) never switches to
+this path: it always uses the gather, whatever the size, with its dtype, NaN
+and validation rules unchanged. The CSR path is used only when you build
+`filter_operator_csr(op)` yourself, and the build is not free (0.04 s on the
+operator below), so **build once and reuse**: for an HMM build
+`filter_operator_csr(op)` and `filter_operator_csr(op, transpose=True)` outside
+the time loop. At 2 x 10^5 non-zeros (4 threads) one product took 1.17 ms with
+the gather, 0.19 ms when the matrix is built at each call and 0.09 ms with a
+matrix built beforehand.
+
+On build the operator is checked like the gather path (row offsets start at 0,
+do not decrease and end at the number of entries; columns in range; weights
+finite, a NaN weight is refused; scalar weights accepted), the columns of each
+row are sorted and duplicate columns are summed (so the matrix is canonical
+whatever the input order). The result keeps the float precision of `values`
+(float32 stays float32, other types give float64) unless `dtype` is given;
+the object keeps a private copy of the weights taken at build time, so
+changing the caller's array afterwards changes nothing (in any dtype). The
+explicit CSR path keeps a NumPy float32 input as float32, while the tuple path
+`apply_filter_operator(values, *operator)` returns float64 for it: the dtype
+rule differs by design. `transpose=True` validates the operator as given (and
+expands scalar weights) before transposing;
+complex input is multiplied by real and imaginary parts; an empty batch or an
+operator without columns gives zeros of the right shape. The product is
+`torch.mv` on a CSR tensor, one call per leading index (`torch.sparse.mm` on
+the same matrix was measured at 0.4 s per call whatever the number of
+threads). Each output row is computed by one thread, so the values do not
+depend on `torch.set_num_threads`. For a torch input on a CUDA device the
+matrix is copied to that device at the first call; this was never run on CUDA
+(untested), and the sorted, duplicate-free columns are what cuSPARSE expects.
+
+Environment caveat: if a Python environment holds two OpenMP runtimes (for
+example the one of PyTorch and the one of MKL or NumPy from another channel),
+importing them in the wrong order can abort with "OMP: Error #15" when several
+threads are used. This depends on how the environment was installed, not on
+this code: the runtimes must match (one `libomp`/`libiomp`), or set
+`KMP_DUPLICATE_LIB_OK=TRUE` for a test run.
+
+Measured on 15,789 leaves with 59.3 million non-zeros (3,759 per row), float64,
+Apple laptop, time per leading index:
+
+| apply | T = 1 | T = 24 block |
+|---|---|---|
+| `apply_filter_operator` gather (before) | 335 ms | 605 ms |
+| SciPy CSR `A @ x` (1 thread) | 69 ms | 16 ms |
+| torch CSR, 1 thread | 69 ms | 68 ms |
+| torch CSR, 4 threads | 23 ms | 24 ms |
+| torch CSR, 8 threads | 9 ms | 15 ms |
+| torch CSR float32, 8 threads | 11 ms | 15 ms |
+
+SciPy's matrix-matrix product is cache-friendlier on a block of many time steps
+(16 ms per step on one thread); `torch.mv` wins step by step on several threads,
+which is the HMM loop. Build time: 0.04 s (torch float64), 0.06 s (float32),
+0.05 s (SciPy); memory of the matrix 679 MiB (float64, 32-bit indices) or
+453 MiB (`dtype="float32"`: the stored matrix is float32, nothing else cached),
+against 906 MiB for the three NumPy arrays; build and one
+apply together 49 ms against 308 ms for the gather. The check that the columns
+are sorted and duplicate-free is a boolean of length nnz - 1; the int64 sort
+work arrays are only allocated when the operator is not canonical. On a sorted
+synthetic operator of 59.35 million non-zeros (15,789 rows, 3,759 per row,
+int64 input, float64 weights, same harness, torch backend) the build took 0.22
+to 0.27 s and the process peak RSS was 1,884 MiB, against 0.59 s and 2,333 MiB
+with the previous validation (which allocated two int64 arrays of nnz length);
+the build itself adds about 0.74 GiB, the private copy of the weights and of
+the 32-bit indices. Building the transposed
+operator takes 6.7 s, almost all of it in `transpose_filter_operator`. On
+small random operators with 50 entries per row (one call, 8 threads) the gather
+and the build-and-apply cost the same at 2 x 10^4 non-zeros (0.09 and 0.08 ms);
+at 2 x 10^5 they take 1.0 and 0.23 ms, at 2 x 10^6 7.2 and 1.8 ms.
+
 xarray and dask wrappers are left to the calling package.
 
 ## Land barrier

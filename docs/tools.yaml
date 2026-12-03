@@ -290,8 +290,8 @@ tools:
   title: Filter operators and the land barrier
   family: A
   page: conv/filter_operators
-  symbols: [gaussian_filter_operator, radial_filter_operator, apply_filter_operator, transpose_filter_operator, FilterOperator]
-  use: [gaussian_filter_operator, apply_filter_operator]
+  symbols: [gaussian_filter_operator, radial_filter_operator, apply_filter_operator, transpose_filter_operator, FilterOperator, filter_operator_csr, FilterOperatorCSR]
+  use: [gaussian_filter_operator, apply_filter_operator, filter_operator_csr]
   also: [blocked_cells]
   summary: >-
     Build the sparse weights of a Gaussian or radial filter once (CSR
