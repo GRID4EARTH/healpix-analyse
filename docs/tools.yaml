@@ -454,6 +454,47 @@ tools:
       page: conv/multiorder_filter
   optional_deps: none
 
+- id: water_leaves
+  title: Water on leaves (leaf-set building)
+  family: A
+  page: conv/multiorder_filter#water-on-leaves
+  symbols: [water_fraction_from_polygons, water_fraction_from_mask, water_contacts_from_polygons, renumber_water_contacts, water_component, interpolate_along_water]
+  summary: >-
+    Derive the wet_fraction and water_contacts of multiorder_water_distances
+    from water polygons (shapely) or a fine HEALPix water mask, keep the
+    connected water network that holds a point, and interpolate values known at
+    a few leaves (gauges, tidal constants) over the water graph (harmonic
+    interpolation, linear along a river).
+  tasks:
+    - get the share of each leaf that is water from polygons or from a fine mask
+    - join the leaves that a river narrower than a leaf crosses
+    - keep the water body that holds a point and drop lakes and other basins
+    - spread river-gauge values (real or complex) over the water
+    - renumber contacts after keeping a subset of the leaves
+  keywords: [water fraction, water contacts, river, coast, shapely, connected component, interpolation along river, tidal constants]
+  domain: leaves as (levels, cell_ids) or zuniq; polygons in lon/lat degrees within [-180, 180] (split at the antimeridian)
+  ordering: NESTED ids at each leaf's level; the order of the input is kept
+  ellipsoid: '"WGS84" by default (HEALPix grid and areas); metres'
+  io: NumPy arrays in, NumPy arrays out; shapely geometries for polygons
+  differentiable: not applicable
+  gpu: no
+  nan: interpolate_along_water gives nan for a leaf that is not connected to any known leaf through the contacts (and for blocked leaves); a nan or infinite known value raises a ValueError
+  cost: >-
+    water_fraction_from_polygons does 4**refine point-in-polygon tests per
+    leaf; interpolate_along_water is one sparse solve over the water leaves.
+    Not timed on large sets.
+  pros:
+    - Fractions are shares of area on the ellipsoid (equal-area sub-cells), and a leaf that water meets is never 0.
+    - Contacts follow the shared edge, so a narrow river joins leaves and two leaves touching on land are not joined.
+  cons:
+    - Fractions are sampled, with an error of about 2**-refine per boundary crossing a leaf; a river much narrower than a sub-cell gets a floor of half a sub-cell.
+    - Polygon edges are straight in lon/lat (densify them); leaves that touch a pole are not handled reliably.
+  use_instead:
+    - when: the distances through water are needed
+      use: multiorder_water_distances
+      page: conv/multiorder_filter
+  optional_deps: "shapely for the two polygon functions (pip install 'healpix-analyse[water]'); SciPy for water_component"
+
 - id: filter_cache
   title: Filter caches
   family: A

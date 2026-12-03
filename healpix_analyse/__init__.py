@@ -256,6 +256,14 @@ from healpix_analyse.resample import (
     resample_to_latlon_grid,
 )
 from healpix_analyse.up import HealPixUp
+from healpix_analyse.water import (
+    interpolate_along_water,
+    renumber_water_contacts,
+    water_component,
+    water_contacts_from_polygons,
+    water_fraction_from_mask,
+    water_fraction_from_polygons,
+)
 
 # ---------------------------------------------------------------------------
 # Wavelet power spectrum (NaN- and mask-aware, differentiable)
@@ -386,6 +394,12 @@ __all__ = [
     "optimal_leaves",
     "refine_leaves",
     "force_cells",
+    "interpolate_along_water",
+    "renumber_water_contacts",
+    "water_component",
+    "water_contacts_from_polygons",
+    "water_fraction_from_mask",
+    "water_fraction_from_polygons",
     "radial_filter_operator",
     "configure_radial_filter_cache",
     "radial_filter_cache_info",

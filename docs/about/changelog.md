@@ -61,8 +61,36 @@
   imported, the built-in search otherwise. The default of
   `multiorder_filter_operator` stays `"builtin"`; that of
   `multiorder_water_distances` is `"auto"`. SciPy was 4 to 5 times faster.
+- Water on leaves ("leaf-set building", module `healpix_analyse.water`, own
+  tests in `tests/test_water.py`): `water_fraction_from_polygons` (share of
+  each leaf inside water polygons, midpoint rule on equal-area sub-cells on the
+  ellipsoid; a leaf that the water meets is never 0, a river narrower than a
+  sub-cell gets a floor of half a sub-cell) and `water_fraction_from_mask` (from
+  a fine HEALPix water mask) give `wet_fraction`; `water_contacts_from_polygons`
+  gives `water_contacts` (edge-adjacent leaves whose shared edge meets water
+  that enters both leaves, so a river narrower than a leaf joins the leaves it
+  crosses and a vertex touched on land joins nothing; antimeridian-safe);
+  `renumber_water_contacts` renumbers contacts after keeping a subset of the
+  leaves; `water_component` keeps the connected water network that holds a point
+  (or the largest); `interpolate_along_water` spreads values known at a few
+  leaves over the water graph as the harmonic field (conductance width/length), which
+  is linear in length on a chain, constant beyond the last gauge and smooth on
+  wide water, junctions and islands (complex values as amplitude and unwrapped
+  phase). Polygons are longitude/latitude shapely geometries within
+  [-180, 180]. New optional extra `water` (`shapely`, `scipy`); the polygon
+  functions raise an ImportError that says so.
 
 ### Changed
+- `interpolate_along_water` (review fixes): the conductance of a contact is now
+  `width / length` (shared edge on the ellipsoid, cut to the wet width of a river
+  narrower than the edge; new optional `wet_fraction=`) instead of `1 / length`,
+  so a channel crossing a level change is linear in distance (mid-channel value
+  66 became 50 in a 45 km test) and the result no longer depends on leaf size; a
+  `nan` or infinite known value raises a `ValueError` that names the station; a
+  known leaf with no water contact gives a `UserWarning`; the amplitude and the
+  phase of complex values share one sparse factorisation (`splu`). The docstring
+  of `water_fraction_from_polygons` now says to pass the wet subset, not the
+  whole set with `blocked`.
 - The duplicate, overlap and 2:1 error messages of the multi-order functions
   now name the first leaves at fault in input order (level, id, position).
 - Known, left for a follow-up: `multiorder_filter_operator` measures the

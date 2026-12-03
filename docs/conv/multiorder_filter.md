@@ -372,3 +372,73 @@ For a source at several levels, call `aggregate_to_leaves` per group of leaves
 with the coarsest source level not coarser than the leaves; only the mean can
 come from a coarser level (min, max, std, shares and `valid_fraction` are exact
 only from the finest). Timings: see the changelog.
+
+## Water on leaves
+
+`wet_fraction` and `water_contacts` come from water polygons (`shapely`, in
+longitude and latitude degrees within `[-180, 180]`; install the `water` extra)
+or from a fine HEALPix water mask. Everything is on `ellipsoid` (default
+`"WGS84"`), in metres. The functions are in `healpix_analyse.water` and take
+`polygons=` as a keyword.
+
+```python
+from healpix_analyse import (
+    interpolate_along_water, multiorder_water_distances, renumber_water_contacts,
+    water_component, water_contacts_from_polygons, water_fraction_from_mask,
+    water_fraction_from_polygons,
+)
+
+wet = water_fraction_from_polygons(levels, cell_ids, polygons=polygons, refine=4)
+# or: water_fraction_from_mask(levels, cell_ids, fine_ids, fine_level, fine_is_water)
+contacts = water_contacts_from_polygons(levels, cell_ids, polygons=polygons)
+network = water_component(
+    levels, cell_ids, wet_fraction=wet, water_contacts=contacts, containing=(lon, lat)
+)  # the water body that holds the point; lakes and other basins drop out
+contacts, new = renumber_water_contacts(contacts, network)   # numbering of levels[network]
+d = multiorder_water_distances(
+    levels[network], cell_ids[network], max_distance_m=2e5,
+    wet_fraction=wet[network], water_contacts=contacts,
+)
+values = interpolate_along_water(
+    levels[network], cell_ids[network], water_contacts=contacts,
+    known_leaves=new[gauge_leaves], known_values=gauge_values,
+    wet_fraction=wet[network],
+)
+```
+
+- `wet` is in `[0, 1]` and is `0` only where no water meets the leaf, so
+  `wet[network]` is in `(0, 1]` as the distance functions need. The share is
+  sampled with `4**refine` equal-area sub-cells per leaf (a deterministic
+  midpoint rule: the share of the *area* on the ellipsoid, with an error of
+  about `2**-refine` for each boundary crossing a leaf). A leaf that the water
+  meets but whose samples all miss it (a river much narrower than a sub-cell)
+  gets a floor of half a sub-cell, `0.5 / 4**refine`: it stays wet, and the
+  mass can flow through it. The floor is not an estimate of the true share.
+- Two leaves are joined when they share an edge (not a corner), the polygons meet
+  the shared stretch of it, and water enters both leaves. Two leaves touching on
+  land are not joined, and two water bodies that touch at a land vertex stay
+  apart: an end of the edge is shortened by `end_margin` unless it lies strictly
+  inside the water, so a river that covers a vertex is not cut. The result is the
+  `water_contacts` of the distance functions (positions, `first < second`); the
+  positions refer to the leaves given, so renumber them with
+  `renumber_water_contacts` when you keep a subset, and the gauges with `new`.
+- Polygon edges are straight in longitude and latitude: densify long edges
+  (`shapely.segmentize`) so that they follow the parallel or geodesic that they
+  stand for. Leaves across the antimeridian meet the water on the other side;
+  give a polygon that crosses it as two polygons. Leaves that touch a pole are
+  not handled reliably (opposite leaves at a pole meet only at a corner, so a
+  meridional channel through the pole splits into two components).
+- `interpolate_along_water` solves the graph Laplacian on the contacts with
+  conductance `width / length` (finite volumes: `length` is the centre-to-centre
+  geodesic in metres, `width` the edge that the two leaves share, cut to the
+  wet width `wet_fraction * side` of a river narrower than the edge) and the
+  gauges fixed. The result does not depend on the sizes of the leaves (a
+  straight channel is linear in distance across a level change), only on the
+  water graph, the centres and the sampled `wet_fraction`. Linear in length on a
+  chain of leaves, the gauge value beyond the last
+  gauge, smooth (a maximum principle, no jump between neighbours) on water wider
+  than a leaf, at junctions and around islands; `nan` where no gauge is
+  connected. It needs only the leaves and the contacts, not the distances. Complex
+  values are interpolated as amplitude and phase, the phase unwrapped from gauge
+  to neighbouring gauge by the shorter arc: a phase that changes by half a turn
+  or more between neighbouring gauges (M4, M6, long rivers) needs more gauges.
