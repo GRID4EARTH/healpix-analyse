@@ -25,6 +25,7 @@ from healpix_analyse import (
     multiorder_water_distances,
     validate_leaves,
 )
+from healpix_analyse._ellipsoid import authalic_radius
 from healpix_analyse.components import healpix_cell_area
 
 
@@ -113,8 +114,14 @@ def test_exactly_one_form_is_accepted():
         multiorder_filter_operator(levels, ids, zuniq=z, sigma_m=1000.0)
     with pytest.raises(ValueError, match="got neither"):
         multiorder_filter_operator(sigma_m=1000.0)
-    with pytest.raises(ValueError, match="got neither"):
+    with pytest.raises(ValueError, match="'cell_ids' is missing"):
         multiorder_water_distances(levels, max_distance_m=1000.0)
+    with pytest.raises(ValueError, match="'levels' is missing"):
+        leaf_adjacency(cell_ids=ids)
+    with pytest.raises(ValueError, match="not both"):
+        leaf_area(levels, zuniq=z)
+    with pytest.raises(ValueError, match="got neither"):
+        leaf_area()
     with pytest.raises(ValueError, match="not both"):
         leaf_adjacency(levels, zuniq=z)
 
@@ -135,6 +142,27 @@ def test_zuniq_must_be_one_dimensional_unsigned_and_unique():
         validate_leaves(zuniq=np.array([0], dtype=np.uint64))
 
 
+def test_zuniq_must_be_canonical():
+    levels, ids = _uniform(1)
+    z = _zuniq(levels, ids)
+    odd = np.array([0x6800000000000000], dtype=np.uint64)  # sentinel bit at an odd position
+    with pytest.raises(ValueError, match="not canonical: 7493989779944505344 at position 0"):
+        validate_leaves(zuniq=odd)
+    with pytest.raises(ValueError, match="not canonical"):
+        balance_leaves(zuniq=np.concatenate((z, odd)))
+    validate_leaves(zuniq=z)  # canonical codes are accepted
+
+
+def test_duplicate_zuniq_is_reported_in_input_order():
+    levels, ids = _uniform(2)
+    z = _zuniq(levels, ids)
+    # the repeat of the larger code comes first in the input
+    big, small = int(np.argmax(z)), int(np.argmin(z))
+    dup = np.concatenate((z, z[[big, small]]))
+    with pytest.raises(ValueError, match=rf"value {int(z[big])} at positions {big} and {z.size}"):
+        validate_leaves(zuniq=dup)
+
+
 # ---------------------------------------------------------------- validation
 
 
@@ -151,6 +179,28 @@ def test_validate_names_a_duplicate():
     with pytest.raises(
         ValueError, match=rf"duplicate cells.*id {ids[3]} appears at positions 3 and"
     ):
+        validate_leaves(levels, ids)
+
+
+def test_validate_reports_the_first_duplicate_in_input_order():
+    levels, ids = _uniform(2)
+    # two repeated leaves: the one with the larger key repeats first in the input
+    big = int(np.argmax(ids))
+    small = int(np.argmin(ids))
+    levels = np.concatenate((levels, levels[[big, small]]))
+    ids = np.concatenate((ids, ids[[big, small]]))
+    n = ids.size - 2
+    with pytest.raises(ValueError, match=rf"id {ids[big]} appears at positions {big} and {n}\."):
+        validate_leaves(levels, ids)
+
+
+def test_validate_reports_the_first_overlap_in_input_order():
+    levels, ids = _uniform(2)
+    n = ids.size
+    # leaf n lies inside leaf 5, leaf n + 1 inside leaf 1: the first in input order is n
+    levels = np.concatenate((levels, [LEVEL + 1, LEVEL + 1]))
+    ids = np.concatenate((ids, [4 * ids[5] + 2, 4 * ids[1] + 3]))
+    with pytest.raises(ValueError, match=rf"\(position {n}\).*\(position 5\)"):
         validate_leaves(levels, ids)
 
 
@@ -174,7 +224,11 @@ def test_validate_names_an_overlap():
 
 def test_validate_names_a_2_1_violation():
     levels, ids = _violation()
-    with pytest.raises(ValueError, match=r"not 2:1 balanced.*level 10.*2 levels coarser \(level 8"):
+    with pytest.raises(
+        ValueError,
+        match=r"not 2:1 balanced.*level 10 with id \d+ \(position \d+\).*"
+        r"2 levels coarser \(level 8, id \d+, position \d+\)",
+    ):
         validate_leaves(levels, ids)
     with pytest.raises(ValueError, match="not 2:1 balanced"):
         leaf_adjacency(levels, ids)
@@ -182,6 +236,22 @@ def test_validate_names_a_2_1_violation():
         multiorder_filter_operator(levels, ids, sigma_m=10_000.0)
     with pytest.raises(ValueError, match="not 2:1 balanced"):
         validate_leaves(zuniq=_zuniq(levels, ids))
+
+
+def test_validate_reports_the_first_2_1_violation_in_input_order():
+    levels, ids = _violation()
+    for order in (np.arange(ids.size), np.arange(ids.size)[::-1]):
+        lv, cid = levels[order], ids[order]
+        # the finer leaf of every touching pair two levels apart, by the reference
+        finer = [
+            a if lv[a] > lv[b] else b
+            for (a, b) in _reference_pairs(lv, cid)
+            if abs(lv[a] - lv[b]) >= 2
+        ]
+        first = min(finer)
+        assert len(set(finer)) > 1  # several leaves violate: the choice matters
+        with pytest.raises(ValueError, match=rf"id {cid[first]} \(position {first}\)"):
+            validate_leaves(lv, cid)
 
 
 @pytest.mark.parametrize(
@@ -199,6 +269,73 @@ def test_validate_names_a_2_1_violation():
 def test_validate_rejects_malformed_arrays(bad):
     with pytest.raises(ValueError):
         validate_leaves(*bad)
+
+
+# ---------------------------------------------------------------- poles, base corners
+
+
+def _corners(ids, level):
+    lon, lat = nested.vertices(np.asarray(ids, dtype=np.uint64), level, ellipsoid="WGS84")
+    return np.asarray(lon), np.asarray(lat)
+
+
+def _shares_vertex(level_a, a, level_b, b):
+    """Independent contact test: the two cells have a vertex in common (by lon/lat)."""
+    la, ta = _corners([a], level_a)
+    lb, tb = _corners([b], level_b)
+    for x, y in zip(la[0], ta[0]):
+        for u, v in zip(lb[0], tb[0]):
+            near_lon = abs((x - u + 180.0) % 360.0 - 180.0) < 1e-6 or abs(abs(y) - 90.0) < 1e-6
+            if near_lon and abs(y - v) < 1e-6:
+                return True
+    return False
+
+
+def test_polar_leaf_touching_another_base_face_at_the_pole():
+    # base cells 0 and 2 meet at the north pole only
+    polar = next(
+        c
+        for c in range(16)
+        if np.isclose(_corners([c], 2)[1][0].max(), _corners([0], 0)[1][0].max())
+    )
+    assert _shares_vertex(2, polar, 0, 2)  # not from the library's neighbour tables
+    with pytest.raises(ValueError, match="not 2:1 balanced"):
+        validate_leaves(np.array([2, 0]), np.array([polar, 2]))
+    # one level apart: balanced
+    parent = polar >> 2
+    assert _shares_vertex(1, parent, 0, 2)
+    validate_leaves(np.array([1, 0]), np.array([parent, 2]))
+    # balance_leaves splits the face next to the pole until valid
+    levels, ids = balance_leaves(np.array([2, 0]), np.array([polar, 2]))
+    validate_leaves(levels, ids)
+    assert levels.max() == 2 and levels.size > 2
+
+
+def test_leaf_touching_a_degree_three_base_corner():
+    # a base-grid vertex shared by three base cells (not the poles)
+    base_lon, base_lat = _corners(np.arange(12), 0)
+    found = {}
+    for cell in range(12):
+        for x, y in zip(base_lon[cell], base_lat[cell]):
+            if abs(abs(y) - 90.0) > 1e-6:
+                found.setdefault((round(x % 360.0, 4), round(y, 4)), set()).add(cell)
+    corner = next((k, v) for k, v in found.items() if len(v) == 3)
+    (vx, vy), owners = corner
+    first, *others = sorted(owners)
+
+    # the level-2 descendant of ``first`` that has this vertex
+    def has_vertex(c):
+        lon, lat = _corners([c], 2)
+        return bool(np.any((np.abs(lon[0] % 360.0 - vx) < 1e-3) & (np.abs(lat[0] - vy) < 1e-3)))
+
+    leaf = next(c for c in range(16 * first, 16 * first + 16) if has_vertex(c))
+    for other in others:
+        assert _shares_vertex(2, leaf, 0, other)
+    levels = np.array([2, 0, 0])
+    ids = np.array([leaf, *others])
+    with pytest.raises(ValueError, match="not 2:1 balanced"):
+        validate_leaves(levels, ids)
+    validate_leaves(np.array([1, 0, 0]), np.array([leaf >> 2, *others]))
 
 
 # ---------------------------------------------------------------- balance
@@ -362,6 +499,17 @@ def test_leaves_containing_on_centres_scalars_zuniq_and_nan():
         leaves_containing(lon, lat[:-1], levels, ids)
 
 
+def test_leaves_containing_masks_latitudes_beyond_the_poles():
+    levels, ids = _uniform(2)
+    out = leaves_containing(
+        np.array([10.0, 10.0, 10.0, 10.0, 400.0]),
+        np.array([95.0, -100.0, 90.0000001, 45.0, 45.0]),
+        levels,
+        ids,
+    )
+    np.testing.assert_array_equal(out[:3], -1)  # no panic from healpix-geo
+
+
 def test_leaves_containing_depends_on_the_ellipsoid():
     # near a cell boundary the geodetic and spherical grids put the point in
     # different cells: find such a point by scanning a thin strip
@@ -448,8 +596,14 @@ def test_leaf_area_wgs84_total_and_sphere_difference():
     levels = np.zeros(12, dtype=int)
     wgs = leaf_area(levels).sum()
     sph = leaf_area(levels, ellipsoid="sphere").sum()
-    assert wgs == pytest.approx(5.10065621724e14, rel=1e-9)  # WGS84 surface area
-    assert sph == pytest.approx(4 * np.pi * 6_370_997.0**2, rel=1e-9)
+    from pyproj import Geod
+
+    geod = Geod(ellps="WGS84")
+    e = np.sqrt(1.0 - (geod.b / geod.a) ** 2)
+    surface = 2 * np.pi * geod.a**2 + np.pi * geod.b**2 / e * np.log((1 + e) / (1 - e))
+    assert wgs == pytest.approx(surface, rel=1e-9)
+    assert sph == pytest.approx(4 * np.pi * authalic_radius("sphere") ** 2, rel=1e-9)
+    assert authalic_radius("sphere") == pytest.approx(Geod(ellps="sphere").a)
     assert wgs > sph  # the authalic radius of WGS84 is larger
     assert leaf_area(np.array([3, 5]))[0] == pytest.approx(16 * leaf_area(np.array([5]))[0])
 
@@ -469,3 +623,16 @@ def test_operators_stay_unchanged_on_a_mixed_set():
     op = multiorder_filter_operator(levels, ids, sigma_m=15_000.0)
     m = _dense(op)
     assert np.allclose(m.sum(axis=0), 1.0)  # mass conserved ("source" normalisation)
+
+
+def test_validate_leaves_balanced_false_skips_only_the_balance_check():
+    levels, ids = _violation()
+    with pytest.raises(ValueError, match="2:1|balance"):
+        validate_leaves(levels, ids)
+    assert validate_leaves(levels, ids, balanced=False) is None
+    assert validate_leaves(zuniq=_zuniq(levels, ids), balanced=False) is None
+    # duplicates and overlap are still rejected
+    with pytest.raises(ValueError, match="duplicate"):
+        validate_leaves(np.r_[levels, levels[:1]], np.r_[ids, ids[:1]], balanced=False)
+    with pytest.raises(ValueError, match="inside"):
+        validate_leaves(np.r_[levels, levels[:1] + 1], np.r_[ids, 4 * ids[:1]], balanced=False)

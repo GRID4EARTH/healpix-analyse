@@ -31,7 +31,7 @@ from healpix_analyse.multiorder_filter import (
     _centres,
     _check_no_overlap,
     _key,
-    _leaf_contacts,
+    _leaf_contacts_validated,
     _resolve_leaves,
     _to_zuniq,
 )
@@ -52,6 +52,7 @@ def validate_leaves(
     cell_ids: np.ndarray | None = None,
     *,
     zuniq: np.ndarray | None = None,
+    balanced: bool = True,
 ) -> None:
     """Check that a set of leaves is valid input for the multi-order tools.
 
@@ -80,13 +81,22 @@ def validate_leaves(
         NESTED refinement level and cell id of each leaf.
     zuniq
         The same leaves as ZUNIQ codes, instead of ``levels`` and ``cell_ids``.
+    balanced
+        ``True`` (default): all four checks.  ``False``: checks 1 to 3 only
+        (a set that is not 2:1 balanced is accepted).  The neighbour search of
+        check 4 is the expensive part (seconds for hundreds of thousands of
+        leaves), so use ``False`` when only duplicates and overlap matter, for
+        example for the start leaves of a refinement.
 
     See Also
     --------
     balance_leaves : makes an unbalanced set valid by splitting leaves.
     """
     levels, cell_ids = _resolve_leaves(levels, cell_ids, zuniq)
-    _leaf_contacts(levels, cell_ids)  # duplicates, overlap, then 2:1 balance
+    if balanced:
+        _leaf_contacts_validated(levels, cell_ids)  # duplicates, overlap, then 2:1 balance
+    else:
+        _check_no_overlap(levels, cell_ids)
 
 
 def balance_leaves(
@@ -190,7 +200,7 @@ def leaves_containing(
     numpy.ndarray
         ``int64`` array of the shape of ``lon``: the position in the leaf
         arrays of the leaf that contains the point, or ``-1`` when the point is
-        in no leaf (or is not finite).
+        in no leaf (or is not finite, or has a latitude beyond ``[-90, 90]``).
 
     Notes
     -----
@@ -209,7 +219,8 @@ def leaves_containing(
         raise ValueError("'lon' and 'lat' must have the same shape.")
     shape = lon.shape
     lon, lat = lon.ravel(), lat.ravel()
-    finite = np.isfinite(lon) & np.isfinite(lat)
+    # a latitude beyond the poles is in no leaf (healpix-geo would panic on it)
+    finite = np.isfinite(lon) & np.isfinite(lat) & (np.abs(lat) <= 90.0)
     out = np.full(lon.size, -1, dtype=np.int64)
     for level in np.unique(levels):
         level = int(level)
@@ -254,6 +265,12 @@ def leaf_spacing(
     between the two centres (the cell centres of ``healpix_geo``, on
     ``ellipsoid``).
 
+    Caveat: :func:`multiorder_filter_operator` measures the lengths between
+    leaf centres on WGS84 whatever its ``ellipsoid`` (only the centres follow
+    it), so ``leaf_spacing(...).min()`` is the spacing the filter sees on
+    WGS84 only; with ``ellipsoid="sphere"`` the two differ by up to about
+    0.5 %.  Making the filter follow ``ellipsoid`` is left to a follow-up.
+
     On a uniform set of level ``l`` the nearest adjacent centre is an edge
     neighbour, at a distance close to the cell size ``sqrt(area)`` (within
     about 30 % of it, more where HEALPix cells are most sheared, and not equal
@@ -280,7 +297,7 @@ def leaf_spacing(
     if not isinstance(ellipsoid, str):
         raise TypeError("'ellipsoid' must be a string (for example 'WGS84' or 'sphere').")
     ellipsoid = canonicalize_ellipsoid(ellipsoid)
-    first, second, _ = _leaf_contacts(levels, cell_ids)[:3]
+    first, second, _ = _leaf_contacts_validated(levels, cell_ids)[:3]
     out = np.full(levels.size, np.inf)
     if first.size == 0:
         return out
@@ -318,8 +335,12 @@ def leaf_area(
         ``float64`` array in the order of the input.
     """
     if zuniq is not None:
+        if levels is not None:
+            raise ValueError("Give the leaves either as 'levels' or as 'zuniq', not both.")
         levels, _ = _resolve_leaves(None, None, zuniq)
     else:
+        if levels is None:
+            raise ValueError("Give the leaves as 'levels' or as 'zuniq'; got neither.")
         levels = np.asarray(levels)
         if levels.ndim != 1 or not np.issubdtype(levels.dtype, np.integer):
             raise ValueError("'levels' must be a one-dimensional integer array.")
