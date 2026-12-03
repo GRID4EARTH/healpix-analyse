@@ -5,7 +5,8 @@ of operator on a set of *leaves* of different refinement levels, such as a
 river refined to level 15 that opens into a sea held at level 11. `levels` and
 `cell_ids` are two integer arrays (the level of each leaf and its NESTED id at
 that level); the result is a `FilterOperator` over the leaves in input order, to
-be applied with `apply_filter_operator`. **Land is a place without a leaf**,
+be applied with `apply_filter_operator`; to apply it at many time steps, build
+`filter_operator_csr(op)` once (see {doc}`/conv/filter_operators`). **Land is a place without a leaf**,
 and leaves listed in the optional boolean `blocked` are land inside the set.
 
 `zuniq=` (the `healpix_geo` ZUNIQ codes, a one-dimensional unsigned array of

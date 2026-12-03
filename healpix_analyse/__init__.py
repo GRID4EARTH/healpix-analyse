@@ -242,8 +242,10 @@ from healpix_analyse.positional_encoding import (
 from healpix_analyse.pyramid_conv import HealPixPyramidConv
 from healpix_analyse.radial_filter import (
     FilterOperator,
+    FilterOperatorCSR,
     apply_filter_operator,
     configure_radial_filter_cache,
+    filter_operator_csr,
     gaussian_filter,
     gaussian_filter_operator,
     radial_filter,
@@ -376,7 +378,9 @@ __all__ = [
     "radial_filter",
     "gaussian_filter",
     "FilterOperator",
+    "FilterOperatorCSR",
     "apply_filter_operator",
+    "filter_operator_csr",
     "transpose_filter_operator",
     "gaussian_filter_operator",
     "multiorder_filter_operator",

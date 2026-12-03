@@ -73,6 +73,68 @@ the cells it came from). It is NumPy only, keeps the weights as they are and
 sorts the column indices of each row; it works for every operator of this page
 and of `multiorder_filter_operator`.
 
+### Applying one operator many times: `filter_operator_csr`
+
+`apply_filter_operator(values, *op)` gathers every non-zero in NumPy at each
+call, on one thread. When the same operator is applied at every step of a
+forward and backward pass, build its sparse matrix once and apply that, as the
+CSR path of `HealPixConv` does:
+
+```python
+from healpix_analyse import apply_filter_operator, filter_operator_csr
+
+fwd = filter_operator_csr(op)                    # built once (torch CSR)
+bwd = filter_operator_csr(op, transpose=True)    # A.T, its own CSR
+for step in range(n_steps):
+    state = fwd.apply(state)                     # same as apply_filter_operator(state, fwd)
+```
+
+`backend="scipy"` uses a SciPy CSR (one thread, no autograd; needs SciPy);
+`dtype="float32"` halves the memory. The semantics are those of
+`apply_filter_operator`: NaN left out of the sum, `renormalize_missing=True`
+divides by the weights of the present cells (a second product on the validity
+mask), empty rows are zero, `(..., N)` input keeps its leading dimensions, the
+`n_columns` length is checked. float64 results agree with the gather to
+rounding (about 1e-15 relative). A torch input stays a torch output and keeps
+autograd with respect to `values`. `transpose=True` builds the CSR of
+`transpose_filter_operator(op)`: a second matrix, so forward and backward
+matrices add up in memory (the transposed CSR is not a view of the first:
+`torch.sparse.mm` on a CSC view was measured at 4.5 s per product).
+
+`apply_filter_operator(values, *op, ...)` with `n_columns` (the four-field
+form) switches to this path by itself for operators with at least 200,000
+non-zeros, since building the matrix and one product are already faster than
+the gather there; the build is repeated at each such call, so build once when
+you loop. The product is `torch.mv` on a CSR tensor, one call per leading
+index (`torch.sparse.mm` on the same matrix was measured at 0.4 s per call
+whatever the number of threads). Each output row is computed by one thread, so
+the values do not depend on `torch.set_num_threads`. For a torch input on a CUDA
+device the matrix is copied to that device at the first call; this was never
+run on CUDA (untested).
+
+Measured on 15,789 leaves with 59.3 million non-zeros (3,759 per row), float64,
+Apple laptop, time per leading index:
+
+| apply | T = 1 | T = 24 block |
+|---|---|---|
+| `apply_filter_operator` gather (before) | 335 ms | 605 ms |
+| SciPy CSR `A @ x` (1 thread) | 69 ms | 16 ms |
+| torch CSR, 1 thread | 69 ms | 68 ms |
+| torch CSR, 4 threads | 23 ms | 24 ms |
+| torch CSR, 8 threads | 9 ms | 15 ms |
+| torch CSR float32, 8 threads | 11 ms | 15 ms |
+
+SciPy's matrix-matrix product is cache-friendlier on a block of many time steps
+(16 ms per step on one thread); `torch.mv` wins step by step on several threads,
+which is the HMM loop. Build time: 0.04 s (torch float64), 0.06 s (float32),
+0.05 s (SciPy); memory of the matrix 679 MiB (float64, 32-bit indices) or
+453 MiB (float32), against 906 MiB for the three NumPy arrays; build and one
+apply together 49 ms against 308 ms for the gather. Building the transposed
+operator takes 6.7 s, almost all of it in `transpose_filter_operator`. On
+small random operators with 50 entries per row (one call, 8 threads) the gather
+and the build-and-apply cost the same at 2 x 10^4 non-zeros (0.09 and 0.08 ms);
+at 2 x 10^5 they take 1.0 and 0.23 ms, at 2 x 10^6 7.2 and 1.8 ms.
+
 xarray and dask wrappers are left to the calling package.
 
 ## Land barrier
