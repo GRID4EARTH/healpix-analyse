@@ -52,6 +52,7 @@ large_conv
 fft_conv
 patches
 attention
+graph
 ```
 
 ```{toctree}
