@@ -412,6 +412,48 @@ tools:
       page: conv/multiorder_filter
   optional_deps: none
 
+- id: leaf_refine
+  title: Leaf-set builders (optimal tree, rule-based refinement)
+  family: A
+  page: conv/multiorder_filter#building-a-leaf-set
+  symbols: [optimal_leaves, refine_leaves, force_cells]
+  summary: >-
+    Build a 2:1 balanced set of leaves of different levels for a region: the
+    quad-tree that minimises a caller-supplied cost plus a price per leaf, or
+    the result of splitting the leaves chosen by a caller-supplied rule, with
+    cells that must stay at a minimum level.
+  tasks:
+    - make a depth-adaptive grid from a per-cell error
+    - refine cells near a coast, a river or inside boxes
+    - keep cells known to be water at a minimum level
+  keywords: [adaptive mesh, optimal quadtree, dynamic programming, refinement, multi-order, leaf set, 2:1 balance]
+  domain: a region given as NESTED ids at min_level or as zuniq; the start leaves as (levels, cell_ids) or zuniq
+  ordering: NESTED ids, or ZUNIQ codes; output sorted by ZUNIQ code
+  ellipsoid: no geometry inside; the cost or rule of the caller sets it (use "WGS84")
+  io: NumPy arrays in, NumPy arrays out
+  differentiable: not applicable
+  gpu: no
+  nan: a non-finite or negative cost raises
+  cost: >-
+    optimal_leaves evaluates the cost once per cell of the candidate tree
+    (cells with cost <= 3 * penalty are not split; exact up to rounding), about
+    35 bytes per candidate cell; 119 level-8 cells to level 15: 3.7 to 31
+    thousand of 2.6 million cells; the full tree of 247 level-8 cells to level
+    15 (5.4 million cells) takes 0.2 s for the DP. With balancing, time and
+    memory are dominated by balance_leaves beyond about 1e5 leaves (noise cost,
+    247 level-8 cells to level 15: DP 0.4 s, whole call 11 s; a faster balance
+    is a follow-up).
+  pros:
+    - Exact pruning, no approximation.
+    - Result balanced and validated by validate_leaves.
+  cons:
+    - Balancing splits leaves after the optimum, so the balanced set is not optimal.
+  use_instead:
+    - when: the leaves exist and only need checking
+      use: validate_leaves
+      page: conv/multiorder_filter
+  optional_deps: none
+
 - id: filter_cache
   title: Filter caches
   family: A

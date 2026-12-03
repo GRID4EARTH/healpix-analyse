@@ -623,3 +623,16 @@ def test_operators_stay_unchanged_on_a_mixed_set():
     op = multiorder_filter_operator(levels, ids, sigma_m=15_000.0)
     m = _dense(op)
     assert np.allclose(m.sum(axis=0), 1.0)  # mass conserved ("source" normalisation)
+
+
+def test_validate_leaves_balanced_false_skips_only_the_balance_check():
+    levels, ids = _violation()
+    with pytest.raises(ValueError, match="2:1|balance"):
+        validate_leaves(levels, ids)
+    assert validate_leaves(levels, ids, balanced=False) is None
+    assert validate_leaves(zuniq=_zuniq(levels, ids), balanced=False) is None
+    # duplicates and overlap are still rejected
+    with pytest.raises(ValueError, match="duplicate"):
+        validate_leaves(np.r_[levels, levels[:1]], np.r_[ids, ids[:1]], balanced=False)
+    with pytest.raises(ValueError, match="inside"):
+        validate_leaves(np.r_[levels, levels[:1] + 1], np.r_[ids, 4 * ids[:1]], balanced=False)
