@@ -107,20 +107,31 @@ def test_default_heads():
 # ---------------------------------------------------------------------------
 
 
-def _gcn_check(layer, x, device, rtol, atol):
+def _close(a, b, tol):
+    """``a`` (any dtype) against the float64 reference ``b``, relative to the size of ``b``."""
+    a, b = a.detach(), b.detach()
+    err = float((a.double() - b).abs().max())
+    scale = float(b.abs().max())
+    assert err <= tol * (scale + 1e-30), f"max error {err:.3e}, max |ref| {scale:.3e}"
+
+
+def _leaf64(t):
+    return t.detach().double().requires_grad_()
+
+
+def _gcn_check(layer, x, device, tol):
+    """Output and gradients of the layer against the float64 edge-list reference."""
     dst, src, N = _edges(layer.level, layer.graph.cell_ids if layer.partial else None, device)
+    params = [layer.weight, layer.bias]
     y = layer(x)
-    xr = x.detach().clone().requires_grad_()
-    w = layer.weight.detach().clone().requires_grad_()
-    b = layer.bias.detach().clone().requires_grad_()
-    yr = gcn_reference(xr, dst, src, N, w, b)
-    torch.testing.assert_close(y, yr, rtol=rtol, atol=atol)
-    gy = torch.randn_like(y)
-    gx, gw, gb = torch.autograd.grad(y, (x, layer.weight, layer.bias), gy)
-    rx, rw, rb = torch.autograd.grad(yr, (xr, w, b), gy)
-    torch.testing.assert_close(gx, rx, rtol=rtol, atol=atol)
-    torch.testing.assert_close(gw, rw, rtol=rtol, atol=atol)
-    torch.testing.assert_close(gb, rb, rtol=rtol, atol=atol)
+    xr, *pr = (_leaf64(t) for t in [x, *params])
+    yr = gcn_reference(xr, dst, src, N, *pr)
+    _close(y, yr, tol)
+    gy = torch.randn_like(yr)
+    g = torch.autograd.grad(y, [x, *params], gy.to(y.dtype))
+    gr = torch.autograd.grad(yr, [xr, *pr], gy)
+    for a, b in zip(g, gr):
+        _close(a, b, tol)
 
 
 @pytest.mark.parametrize("name", list(DOMAINS))
@@ -130,14 +141,14 @@ def test_gcn_cpu_float64(name, cin, cout):
     torch.manual_seed(0)
     layer = HealPixGCN(level, cin, cout, cell_ids=ids, dtype=F64)
     x = torch.randn(2, cin, layer.N, dtype=F64, requires_grad=True)
-    _gcn_check(layer, x, "cpu", 1e-10, 1e-10)
+    _gcn_check(layer, x, "cpu", 1e-12)
 
 
 def test_gcn_cpu_float32_and_bf16():
     torch.manual_seed(0)
     layer = HealPixGCN(3, 4, 6)
     x = torch.randn(2, 4, layer.N, requires_grad=True)
-    _gcn_check(layer, x, "cpu", 1e-5, 1e-5)
+    _gcn_check(layer, x, "cpu", 1e-5)
     y16 = layer.to(torch.bfloat16)(x.detach().bfloat16())
     assert y16.dtype == torch.bfloat16
 
@@ -164,7 +175,7 @@ def test_gcn_triton_float32(name, cin, cout):
     torch.manual_seed(0)
     layer = HealPixGCN(level, cin, cout, cell_ids=ids, backend="triton", device=TRITON_DEVICE)
     x = torch.randn(3, cin, layer.N, device=TRITON_DEVICE, requires_grad=True)
-    _gcn_check(layer, x, TRITON_DEVICE, 1e-5, 1e-5)
+    _gcn_check(layer, x, TRITON_DEVICE, 1e-5)
 
 
 @needs_triton
@@ -183,11 +194,11 @@ def test_gcn_triton_bf16():
 # ---------------------------------------------------------------------------
 
 
-def _edge_eb(layer, dst, src):
-    """The oriented logit bias of the layer, per edge of the reference list."""
-    eb = layer.edge_bias()
-    if eb is None:
+def _edge_eb(layer, dst, src, coef):
+    """The oriented logit bias ``angle_features @ coef``, per edge of the reference list."""
+    if coef is None:
         return None
+    eb = torch.matmul(layer.angle_features.to(coef.device, coef.dtype), coef)  # [N, 9, H]
     idx = torch.as_tensor(layer.graph.idx, device=dst.device)
     valid = torch.as_tensor(layer.graph.valid, device=dst.device)
     match = (idx[dst] == src[:, None]) & valid[dst]
@@ -195,30 +206,24 @@ def _edge_eb(layer, dst, src):
     return eb[dst, match.float().argmax(1)]
 
 
-def _gat_check(layer, x, device, rtol, atol):
+def _gat_check(layer, x, device, tol):
+    """Output and gradients of the layer against the float64 edge-list reference."""
     dst, src, N = _edges(layer.level, layer.graph.cell_ids if layer.partial else None, device)
     params = [layer.weight, layer.a_src, layer.a_dst, layer.bias]
     if layer.oriented:
         params.append(layer.angle_coef)
     y = layer(x)
+    xr, *pr = (_leaf64(t) for t in [x, *params])
+    coef = pr[4] if layer.oriented else None
     yr = gat_reference(
-        x,
-        dst,
-        src,
-        N,
-        layer.weight,
-        layer.a_src,
-        layer.a_dst,
-        layer.bias,
-        layer.negative_slope,
-        _edge_eb(layer, dst, src),
+        xr, dst, src, N, *pr[:4], layer.negative_slope, _edge_eb(layer, dst, src, coef)
     )
-    torch.testing.assert_close(y, yr, rtol=rtol, atol=atol)
-    gy = torch.randn_like(y)
-    g = torch.autograd.grad(y, [x, *params], gy)
-    gr = torch.autograd.grad(yr, [x, *params], gy)
+    _close(y, yr, tol)
+    gy = torch.randn_like(yr)
+    g = torch.autograd.grad(y, [x, *params], gy.to(y.dtype))
+    gr = torch.autograd.grad(yr, [xr, *pr], gy)
     for a, b in zip(g, gr):
-        torch.testing.assert_close(a, b, rtol=rtol, atol=atol)
+        _close(a, b, tol)
 
 
 def _randomise_attention(layer, scale=2.0):
@@ -239,7 +244,7 @@ def test_gat_cpu_float64(name, oriented, cin, cout):
     layer = HealPixGAT(level, cin, cout, cell_ids=ids, oriented=oriented, dtype=F64)
     _randomise_attention(layer)
     x = torch.randn(2, cin, layer.N, dtype=F64, requires_grad=True)
-    _gat_check(layer, x, "cpu", 1e-10, 1e-10)
+    _gat_check(layer, x, "cpu", 1e-12)
 
 
 def test_gat_cpu_float32():
@@ -247,7 +252,7 @@ def test_gat_cpu_float32():
     layer = HealPixGAT(3, 4, 12, heads=4)
     _randomise_attention(layer)
     x = torch.randn(2, 4, layer.N, requires_grad=True)
-    _gat_check(layer, x, "cpu", 1e-5, 1e-5)
+    _gat_check(layer, x, "cpu", 1e-5)
 
 
 def test_gat_oriented_starts_as_plain():
@@ -284,7 +289,7 @@ def test_gat_triton_float32(name, oriented, cin, cout):
     )
     _randomise_attention(layer)
     x = torch.randn(3, cin, layer.N, device=TRITON_DEVICE, requires_grad=True)
-    _gat_check(layer, x, TRITON_DEVICE, 2e-5, 2e-5)
+    _gat_check(layer, x, TRITON_DEVICE, 1e-5)
 
 
 @needs_triton
