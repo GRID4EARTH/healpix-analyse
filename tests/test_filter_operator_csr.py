@@ -297,3 +297,48 @@ def test_csr_owns_its_weights(backend):
     w[0] = 9.0
     assert csr.apply(x32)[0] == 1
     assert csr.apply(x64)[0] == 1
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("transpose", [False, True])
+@pytest.mark.parametrize("udtype", [np.uint32, np.int64])
+def test_row_offsets_decrease_is_refused_for_any_integer_dtype(backend, transpose, udtype):
+    cols, w = np.array([0]), np.ones(1)
+    # [0, 2, 1] decreases at the end; for unsigned ints np.diff would wrap.
+    with pytest.raises(ValueError):
+        filter_operator_csr(
+            (np.array([0, 2, 1], dtype=udtype), cols, w, 1), backend=backend, transpose=transpose
+        )
+    ok = filter_operator_csr(
+        (np.array([0, 1, 1], dtype=udtype), cols, w, 1), backend=backend, transpose=transpose
+    )
+    assert ok.nnz == 1
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_duplicate_columns_are_summed_in_a_wide_dtype(backend):
+    x = np.ones((1, 1))
+    cols, offsets = np.array([0, 0]), np.array([0, 2])
+    # float32 duplicates whose sum exceeds float32 max
+    w = np.full(2, 3e38, dtype=np.float32)
+    op = FilterOperator(offsets, cols, w, 1)
+    want = apply_filter_operator(x, *op)
+    got = filter_operator_csr((offsets, cols, w, 1), backend=backend, dtype=np.float64).apply(x)
+    assert np.isfinite(got).all()
+    np.testing.assert_allclose(got, want, rtol=1e-6)
+    # int64 maximum duplicates must not wrap
+    wi = np.full(2, np.iinfo(np.int64).max, dtype=np.int64)
+    want = apply_filter_operator(x, offsets, cols, wi, 1)
+    got = filter_operator_csr((offsets, cols, wi, 1), backend=backend).apply(x)
+    assert got[0, 0] > 0
+    np.testing.assert_allclose(got, want, rtol=1e-12)
+
+
+def test_torch_empty_batch_keeps_the_graph(op):
+    csr = filter_operator_csr(op, backend="torch")
+    n_rows = len(op.row_offsets) - 1
+    x = torch.zeros(0, op.n_columns, dtype=torch.float64, requires_grad=True)
+    out = csr.apply(x)
+    assert tuple(out.shape) == (0, n_rows)
+    out.sum().backward()
+    assert x.grad is not None and tuple(x.grad.shape) == (0, op.n_columns)

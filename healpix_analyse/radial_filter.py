@@ -1330,7 +1330,8 @@ def _canonical_csr_arrays(row_offsets, column_indices, weights, n_columns):
         raise ValueError("'column_indices' must be an integer array.")
     if not np.issubdtype(row_offsets.dtype, np.integer):
         raise ValueError("'row_offsets' must be an integer array.")
-    if row_offsets[0] != 0 or np.any(np.diff(row_offsets) < 0):
+    # Neighbour comparison, not np.diff: the difference of unsigned integers wraps.
+    if row_offsets[0] != 0 or np.any(row_offsets[1:] < row_offsets[:-1]):
         raise ValueError("'row_offsets' must be non-decreasing and start at 0.")
     if row_offsets[-1] != column_indices.size:
         raise ValueError("The final row offset must equal the neighbour count.")
@@ -1354,6 +1355,8 @@ def _canonical_csr_arrays(row_offsets, column_indices, weights, n_columns):
             order = np.argsort(key, kind="stable")
             key = key[order]
             w = np.asarray(weights)[order]
+            # Sum in a dtype that holds the sum (float32 / int64 would overflow).
+            w = w.astype(np.complex128 if w.dtype.kind == "c" else np.float64, copy=False)
             first = np.flatnonzero(np.concatenate(([True], key[1:] != key[:-1])))
             weights = np.add.reduceat(w, first)
             key = key[first]
@@ -1399,7 +1402,9 @@ class FilterOperatorCSR:
         row_offsets, column_indices, weights, n_columns = operator
         n_columns = int(n_columns)
         # Validate the operator as given (and expand scalar weights) before
-        # any transposition.
+        # any transposition.  The default dtype follows the weights as given,
+        # not the wider type used to sum duplicates.
+        given_dtype = np.asarray(weights).dtype
         offsets, cols, weights = _canonical_csr_arrays(
             np.asarray(row_offsets), np.asarray(column_indices), np.asarray(weights), n_columns
         )
@@ -1411,7 +1416,7 @@ class FilterOperatorCSR:
         if dtype is not None and np.dtype(dtype) not in _TORCH_REAL:
             raise ValueError("'dtype' must be float64 or float32.")
         self.requested_dtype = None if dtype is None else np.dtype(dtype)
-        default = weights.dtype if weights.dtype in _TORCH_REAL else np.dtype("float64")
+        default = given_dtype if given_dtype in _TORCH_REAL else np.dtype("float64")
         self.dtype = self.requested_dtype or default
         self.backend = backend
         n_rows = offsets.size - 1
@@ -1485,6 +1490,8 @@ class FilterOperatorCSR:
         is_torch = isinstance(rows, torch.Tensor)
         if self.nnz == 0 or rows.shape[0] == 0:
             if is_torch:
+                if rows.requires_grad:  # keep the (empty) output on the graph
+                    return rows.new_zeros((rows.shape[0], n_rows)) + rows.sum() * 0
                 return torch.zeros((rows.shape[0], n_rows), dtype=rows.dtype, device=rows.device)
             return np.zeros((rows.shape[0], n_rows), dtype=dtype)
         if self.backend == "scipy":
