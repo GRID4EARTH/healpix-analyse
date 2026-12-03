@@ -266,3 +266,44 @@ area = leaf_area(levels)                    # m2 per leaf
 - `leaf_area` is the surface of the ellipsoid divided by `12 * 4**level`
   (`healpix_cell_area`), so the areas of a full set add up to the ellipsoid
   area.
+
+## Building a leaf set
+
+Three builders make a set of leaves for a region; they use no geometry, so the
+caller's `cost` or `split` function is where positions (with the ellipsoid of
+the grid, `"WGS84"`) and metres come in.
+
+```python
+from healpix_analyse import force_cells, optimal_leaves, refine_leaves
+
+# the tree that minimises sum(cost) + penalty * number_of_leaves
+levels, cell_ids = optimal_leaves(
+    cost,                      # cost(levels, cell_ids) -> array >= 0, cost of keeping a cell whole
+    region=cells_at_level_8, min_level=8, max_level=15, penalty=15.0,
+    can_split=None,            # optional: False stops the descent in a cell
+)
+
+# a rule: split(levels, cell_ids) -> bool array, applied until nothing splits
+levels, cell_ids = refine_leaves(levels, cell_ids, split=near_coast, max_level=15)
+
+# keep the leaves that overlap known-water cells (level 12) at level 12 or finer
+levels, cell_ids = force_cells(levels, cell_ids, cells=water12, cell_level=12, level=12)
+```
+
+- `optimal_leaves`: a cell with `cost <= 3 * penalty` cannot be split with
+  profit (a split has at least four leaves of `penalty` each), so it is a leaf
+  and its descendants are not evaluated: `cost` is called once for every cell
+  of the *candidate tree*, not for the `n_region * 4**(max_level - min_level)`
+  cells of the full tree. Memory is about 26 bytes per candidate cell. On a
+  region of 119 level-8 cells (3 degrees by 2.5) with `max_level=15` and a
+  synthetic depth field, 3.7 thousand to 31 thousand of 1.9 million cells were
+  evaluated for `penalty` from 1500 to 15 (the full tree, with a cost that
+  never prunes, took 0.04 s for the dynamic programme and about 340 MiB).
+  The number of leaves does not increase with `penalty`; a tie keeps the
+  coarser cell. Balancing then splits some leaves, so the balanced set is not
+  the optimum any more (`balance=False` returns the optimum).
+- `refine_leaves` evaluates the rule once for each leaf created; it must depend
+  on the cell only.
+- `region` is given as NESTED ids of level `min_level` or as `region_zuniq`; the
+  start leaves of `refine_leaves` and `force_cells` as `(levels, cell_ids)` or
+  `zuniq=`. The output has the form of the input, sorted by ZUNIQ code.

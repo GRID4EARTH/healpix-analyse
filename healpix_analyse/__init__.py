@@ -169,6 +169,7 @@ from healpix_analyse.kernel_pyramid import (
     kernel_lorentzian,
 )
 from healpix_analyse.large_conv import GaussianPlan, LargeConv, down_up_blur, gaussian_plan
+from healpix_analyse.leaf_refine import force_cells, optimal_leaves, refine_leaves
 from healpix_analyse.leaf_set import (
     balance_leaves,
     leaf_area,
@@ -370,6 +371,9 @@ __all__ = [
     "leaves_containing",
     "leaf_spacing",
     "leaf_area",
+    "optimal_leaves",
+    "refine_leaves",
+    "force_cells",
     "radial_filter_operator",
     "configure_radial_filter_cache",
     "radial_filter_cache_info",
