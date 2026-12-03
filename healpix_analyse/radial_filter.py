@@ -1390,8 +1390,11 @@ class FilterOperatorCSR:
     present cells (a second product on the validity mask), a row without
     entries is zero.  ``values`` may be NumPy or torch, real or complex, 1-D or
     ``(..., N)``, with any number of rows (also none).  The result keeps the
-    float precision of ``values`` (float32 stays float32, other types give
-    float64) unless ``dtype`` is given.  A torch input on CUDA is multiplied by
+    float precision of ``values`` (float32 and complex64 stay single, every
+    other type gives float64) unless ``dtype`` is given.  The matrix is stored
+    in ``self.dtype``: the weights' dtype (float64 for other types, and for
+    summed duplicates) or the requested ``dtype``; a compute dtype different
+    from it is cached as a second matrix (see :attr:`nbytes`).  A torch input on CUDA is multiplied by
     the matrix moved to that device (copied at the first use; **untested on
     CUDA**).
     """
@@ -1402,9 +1405,7 @@ class FilterOperatorCSR:
         row_offsets, column_indices, weights, n_columns = operator
         n_columns = int(n_columns)
         # Validate the operator as given (and expand scalar weights) before
-        # any transposition.  The default dtype follows the weights as given,
-        # not the wider type used to sum duplicates.
-        given_dtype = np.asarray(weights).dtype
+        # any transposition.
         offsets, cols, weights = _canonical_csr_arrays(
             np.asarray(row_offsets), np.asarray(column_indices), np.asarray(weights), n_columns
         )
@@ -1416,8 +1417,6 @@ class FilterOperatorCSR:
         if dtype is not None and np.dtype(dtype) not in _TORCH_REAL:
             raise ValueError("'dtype' must be float64 or float32.")
         self.requested_dtype = None if dtype is None else np.dtype(dtype)
-        default = given_dtype if given_dtype in _TORCH_REAL else np.dtype("float64")
-        self.dtype = self.requested_dtype or default
         self.backend = backend
         n_rows = offsets.size - 1
         self.shape = (n_rows, n_columns)
@@ -1425,10 +1424,17 @@ class FilterOperatorCSR:
         self._empty = np.diff(offsets) == 0
         # The object owns a private copy of the weights (and indices): later
         # changes to the caller's arrays do not reach the matrix.
-        # Stored in the wide dtype (the summed duplicates stay float64); the
-        # cast to the compute dtype is done per apply, in _matrix_for.
-        store = weights.dtype if weights.dtype in _TORCH_REAL else np.dtype("float64")
-        w = np.array(weights, dtype=store, order="C", copy=True)
+        # With ``dtype=None`` the canonical matrix keeps the wide weights (the
+        # summed duplicates stay float64); when ``dtype`` is requested it is
+        # cast once to that dtype (a sum beyond the float32 range becomes inf
+        # only then) and no second matrix is cached for the values.
+        if self.requested_dtype is not None:
+            store = self.requested_dtype
+        else:
+            store = weights.dtype if weights.dtype in _TORCH_REAL else np.dtype("float64")
+        self.dtype = store  # storage dtype of the matrix
+        with np.errstate(over="ignore"):
+            w = np.array(weights, dtype=store, order="C", copy=True)
         if backend == "scipy":
             import scipy.sparse as sp
 
@@ -1437,7 +1443,9 @@ class FilterOperatorCSR:
             )
         else:
             index = np.int32 if max(self.nnz, n_rows, n_columns) < 2**31 else np.int64
-            with warnings.catch_warnings():
+            # Out of inference mode, else the matrix is an inference tensor and
+            # a later autograd apply fails.
+            with warnings.catch_warnings(), torch.inference_mode(False):
                 warnings.simplefilter("ignore", UserWarning)  # CSR is in beta
                 matrix = torch.sparse_csr_tensor(
                     torch.from_numpy(offsets.astype(index)),
@@ -1447,7 +1455,6 @@ class FilterOperatorCSR:
                     check_invariants=True,  # rows are sorted and unique here
                 )
         self._matrix = matrix
-        self._stored = store
         self._cache = {(store, None): matrix}
 
     def __repr__(self):
@@ -1458,13 +1465,25 @@ class FilterOperatorCSR:
 
     @property
     def nbytes(self):
-        """Memory of the matrix in bytes."""
-        m = self._matrix
-        if self.backend == "scipy":
-            return m.data.nbytes + m.indices.nbytes + m.indptr.nbytes
-        return sum(
-            t.numel() * t.element_size() for t in (m.crow_indices(), m.col_indices(), m.values())
-        )
+        """Memory held, in bytes: the canonical matrix plus every converted copy cached.
+
+        A copy made at the first ``apply`` (another dtype, or a device) is
+        included; arrays shared between them are counted once.
+        """
+        seen, total = set(), 0
+        for m in self._cache.values():
+            if self.backend == "scipy":
+                parts = [(a.ctypes.data, a.nbytes) for a in (m.data, m.indices, m.indptr)]
+            else:
+                parts = [
+                    (t.data_ptr(), t.numel() * t.element_size())
+                    for t in (m.crow_indices(), m.col_indices(), m.values())
+                ]
+            for key, n in parts:
+                if key not in seen:
+                    seen.add(key)
+                    total += n
+        return total
 
     def _matrix_for(self, dtype, device=None):
         """The matrix in ``dtype`` (and on ``device`` for torch), cached."""
@@ -1562,6 +1581,11 @@ class FilterOperatorCSR:
             if self._empty.any():
                 out = out.masked_fill(torch.from_numpy(self._empty).to(out.device), 0)
             return out
+        if is_torch and values.requires_grad:
+            raise ValueError(
+                "backend='scipy' does not support autograd: the torch input "
+                "requires grad. Use backend='torch' or pass values.detach()."
+            )
         x = values.detach().cpu().numpy() if is_torch else np.asarray(values)
         cplx = np.iscomplexobj(x)
         x = x.astype(np.result_type(dt, np.complex64) if cplx else dt, copy=False)
@@ -1602,12 +1626,18 @@ def filter_operator_csr(
     operator
         A :class:`FilterOperator` (or a tuple of its four fields).
     backend
-        ``"torch"`` (default; ``torch.sparse.mm``, threaded, differentiable in
-        ``values``) or ``"scipy"`` (SciPy CSR, one thread, no autograd).
+        ``"torch"`` (default; ``torch.mv`` on a CSR tensor, threaded,
+        differentiable in ``values``) or ``"scipy"`` (SciPy CSR, one thread, no autograd).
     dtype
-        ``None`` keeps the dtype of the weights (float64 gives the values of
-        :func:`apply_filter_operator` to rounding); ``"float32"`` is faster and
-        halves the memory.  Inputs are cast to this dtype.
+        ``None``: the matrix is stored in the weights' dtype (float32 or
+        float64; anything else, and summed duplicate columns, in float64) and
+        the result follows ``values`` (float32/complex64 give float32, others
+        float64; a float32 product on a float64 matrix caches a float32 copy,
+        see ``nbytes``).  ``"float32"`` or ``"float64"``: the matrix is stored
+        once in that dtype (duplicates are summed in float64 first, then cast;
+        a sum beyond the float32 range becomes inf), inputs are cast to it and
+        no second matrix is made, so ``"float32"`` really halves the memory
+        (values only; the indices stay).  ``csr.dtype`` is the storage dtype.
     transpose
         Build the matrix of :func:`transpose_filter_operator` (the backward
         pass).  This is a second matrix: the transpose has its own CSR, so the

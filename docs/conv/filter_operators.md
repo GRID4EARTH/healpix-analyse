@@ -86,11 +86,14 @@ from healpix_analyse import apply_filter_operator, filter_operator_csr
 fwd = filter_operator_csr(op)                    # built once (torch CSR)
 bwd = filter_operator_csr(op, transpose=True)    # A.T, its own CSR
 for step in range(n_steps):
-    state = fwd.apply(state)                     # same as apply_filter_operator(state, fwd)
+    state = fwd.apply(state)                     # forward step, same as apply_filter_operator(state, fwd)
+# ... and in the backward pass:
+#     back = bwd.apply(back)                     # applies A.T
 ```
 
 `backend="scipy"` uses a SciPy CSR (one thread, no autograd; needs SciPy);
-`dtype="float32"` halves the memory. The semantics are those of
+`dtype="float32"` stores the matrix once in float32 (the weights take half the
+memory; the 32-bit indices stay; no second matrix is cached). The semantics are those of
 `apply_filter_operator`: NaN left out of the sum, `renormalize_missing=True`
 divides by the weights of the present cells (a second product on the validity
 mask), empty rows are zero, `(..., N)` input keeps its leading dimensions, the
@@ -100,6 +103,21 @@ autograd with respect to `values`. `transpose=True` builds the CSR of
 `transpose_filter_operator(op)`: a second matrix, so forward and backward
 matrices add up in memory (the transposed CSR is not a view of the first:
 `torch.sparse.mm` on a CSC view was measured at 4.5 s per product).
+
+Dtype rules, which differ from the tuple path. The matrix is stored in the
+weights' dtype (float32 or float64; any other weight type, and summed duplicate
+columns, in float64) or, with `dtype=`, once in the requested dtype (duplicates
+are summed in float64 first, then cast; a sum beyond the float32 range becomes
+inf only when float32 was requested). The result follows the values: float32 /
+complex64 stay single (also NumPy float32), everything else gives float64, so
+float16 and bfloat16 inputs give float64 and int64 gives float64 (the tuple path
+gives float32 for int64). With `dtype=None`, applying float32 values to a
+float64 matrix caches a float32 copy at the first call; `csr.nbytes` counts the
+canonical matrix plus all such copies. Measured on 8e6 non-zeros (1,000 rows,
+int32 indices): float64 91.6 MiB, 152.6 MiB after a float32 apply (cached copy),
+`dtype="float32"` 61.0 MiB before and after. Extrapolated linearly to 59.35 M
+non-zeros: 679 MiB, 1,132 MiB, 453 MiB. A float32 `requires_grad` torch input
+needs the torch backend (the SciPy backend raises).
 
 `apply_filter_operator(values, *op, ...)` (the tuple form) never switches to
 this path: it always uses the gather, whatever the size, with its dtype, NaN
@@ -155,7 +173,8 @@ SciPy's matrix-matrix product is cache-friendlier on a block of many time steps
 (16 ms per step on one thread); `torch.mv` wins step by step on several threads,
 which is the HMM loop. Build time: 0.04 s (torch float64), 0.06 s (float32),
 0.05 s (SciPy); memory of the matrix 679 MiB (float64, 32-bit indices) or
-453 MiB (float32), against 906 MiB for the three NumPy arrays; build and one
+453 MiB (`dtype="float32"`: the stored matrix is float32, nothing else cached),
+against 906 MiB for the three NumPy arrays; build and one
 apply together 49 ms against 308 ms for the gather. The check that the columns
 are sorted and duplicate-free is a boolean of length nnz - 1; the int64 sort
 work arrays are only allocated when the operator is not canonical. On a sorted

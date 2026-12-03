@@ -357,3 +357,61 @@ def test_inference_mode_apply_does_not_break_later_autograd():
     x = torch.ones(2, dtype=torch.float32, requires_grad=True)
     csr.apply(x).sum().backward()
     np.testing.assert_allclose(x.grad.numpy(), [2.0, 3.0])
+
+
+def test_float32_request_stores_one_float32_matrix():
+    n, per = 200, 50
+    rng = np.random.default_rng(1)
+    offsets = np.arange(0, n * per + 1, per, dtype=np.int64)
+    cols = np.stack([np.sort(rng.choice(1000, per, replace=False)) for _ in range(n)]).ravel()
+    w = rng.random(n * per)
+    for backend in BACKENDS:
+        c64 = filter_operator_csr((offsets, cols, w, 1000), backend=backend)
+        c32 = filter_operator_csr((offsets, cols, w, 1000), backend=backend, dtype="float32")
+        assert c32.dtype == np.float32 and c64.dtype == np.float64
+        before = c32.nbytes
+        c32.apply(rng.random(1000))
+        c32.apply(rng.random(1000).astype(np.float32))
+        assert c32.nbytes == before  # no second matrix
+        assert before < 0.75 * c64.nbytes
+        c64.apply(rng.random(1000).astype(np.float32))
+        assert (
+            c64.nbytes > filter_operator_csr((offsets, cols, w, 1000), backend=backend).nbytes
+        )  # nbytes counts the cached copy
+
+
+def test_csr_built_in_inference_mode_still_supports_autograd():
+    cols, offsets = np.array([0, 1]), np.array([0, 1, 2])
+    with torch.inference_mode():
+        csr = filter_operator_csr((offsets, cols, np.array([2.0, 3.0]), 2), backend="torch")
+    x = torch.ones(2, dtype=torch.float64, requires_grad=True)
+    csr.apply(x).sum().backward()
+    np.testing.assert_allclose(x.grad.numpy(), [2.0, 3.0])
+
+
+def test_scipy_backend_refuses_requires_grad_input():
+    csr = filter_operator_csr(
+        (np.array([0, 1]), np.array([0]), np.array([1.0]), 1), backend="scipy"
+    )
+    with pytest.raises(ValueError, match="autograd"):
+        csr.apply(torch.ones(1, dtype=torch.float64, requires_grad=True))
+    assert csr.apply(torch.ones(1, dtype=torch.float64)).shape == (1,)
+
+
+def test_canonical_input_skips_the_sort(monkeypatch):
+    op = _random_operator()
+    # random operator has unsorted rows: make it canonical first
+    canon = rf._canonical_csr_arrays(
+        np.asarray(op.row_offsets),
+        np.asarray(op.column_indices),
+        np.asarray(op.weights),
+        op.n_columns,
+    )
+
+    def boom(*a, **k):
+        raise AssertionError("sort path used")
+
+    monkeypatch.setattr(rf.np, "argsort", boom)
+    filter_operator_csr((canon[0], canon[1], canon[2], op.n_columns))
+    with pytest.raises(AssertionError, match="sort path"):
+        filter_operator_csr(op)  # the unsorted input does sort
