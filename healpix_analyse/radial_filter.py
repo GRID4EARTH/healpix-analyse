@@ -1311,7 +1311,49 @@ def transpose_filter_operator(operator: FilterOperator) -> FilterOperator:
     return FilterOperator(offsets, rows[order], weights[order], int(n_rows))
 
 
-_AUTO_CSR_MIN_NNZ = 200_000
+_TORCH_REAL = {np.dtype("float32"): torch.float32, np.dtype("float64"): torch.float64}
+_TORCH_COMPLEX = {np.dtype("float32"): torch.complex64, np.dtype("float64"): torch.complex128}
+
+
+def _canonical_csr_arrays(row_offsets, column_indices, weights, n_columns):
+    """Validate a CSR operator, sort the columns of each row and sum duplicates."""
+    n_rows = row_offsets.size - 1
+    if row_offsets.ndim != 1 or n_rows < 0:
+        raise ValueError("'row_offsets' must be a non-empty 1-D array.")
+    if column_indices.ndim != 1:
+        raise ValueError("'column_indices' must be one-dimensional.")
+    if weights.ndim == 0:
+        weights = np.broadcast_to(weights, column_indices.shape)
+    if column_indices.shape != weights.shape:
+        raise ValueError("'weights' must be scalar or match 'column_indices'.")
+    if column_indices.size and not np.issubdtype(column_indices.dtype, np.integer):
+        raise ValueError("'column_indices' must be an integer array.")
+    if not np.issubdtype(row_offsets.dtype, np.integer):
+        raise ValueError("'row_offsets' must be an integer array.")
+    if row_offsets[0] != 0 or np.any(np.diff(row_offsets) < 0):
+        raise ValueError("'row_offsets' must be non-decreasing and start at 0.")
+    if row_offsets[-1] != column_indices.size:
+        raise ValueError("The final row offset must equal the neighbour count.")
+    if column_indices.size and (column_indices.min() < 0 or column_indices.max() >= n_columns):
+        raise ValueError("'column_indices' must lie in [0, n_columns).")
+    if not np.all(np.isfinite(weights)):
+        raise ValueError("'weights' must be finite.")
+    offsets = row_offsets.astype(np.int64, copy=False)
+    cols = column_indices.astype(np.int64, copy=False)
+    if cols.size > 1:
+        rows = np.repeat(np.arange(n_rows, dtype=np.int64), np.diff(offsets))
+        key = rows * max(n_columns, 1) + cols
+        if not np.all(key[1:] > key[:-1]):  # unsorted or duplicate columns in a row
+            order = np.argsort(key, kind="stable")
+            key = key[order]
+            w = np.asarray(weights)[order]
+            first = np.flatnonzero(np.concatenate(([True], key[1:] != key[:-1])))
+            weights = np.add.reduceat(w, first)
+            key = key[first]
+            cols = key % max(n_columns, 1)
+            counts = np.bincount(key // max(n_columns, 1), minlength=n_rows)
+            offsets = np.concatenate(([0], np.cumsum(counts))).astype(np.int64)
+    return offsets, cols, np.asarray(weights)
 
 
 class FilterOperatorCSR:
@@ -1324,14 +1366,24 @@ class FilterOperatorCSR:
     CSR tensor on CPU (threaded; each output
     row is written by one thread, so the values do not depend on the number
     of threads) or SciPy.  Make it with :func:`filter_operator_csr` and call
-    :meth:`apply`, or pass it to :func:`apply_filter_operator`.
+    :meth:`apply`, or pass it to :func:`apply_filter_operator`.  It is never
+    chosen automatically: ``apply_filter_operator(values, *operator)`` always
+    uses the gather.
+
+    The operator is checked when the object is built (row offsets start at 0,
+    do not decrease and end at the number of entries; columns in range;
+    finite weights, as in the gather path); the columns of each row are sorted
+    and duplicate columns are summed, so the matrix is canonical.
 
     Semantics are those of :func:`apply_filter_operator`: NaN values are left
     out of the sum, ``renormalize_missing=True`` divides by the weights of the
     present cells (a second product on the validity mask), a row without
-    entries is zero.  ``values`` may be NumPy or torch, 1-D or ``(..., N)``.
-    A torch input on CUDA is multiplied by the matrix moved to that device
-    (copied at the first use; **untested on CUDA**).
+    entries is zero.  ``values`` may be NumPy or torch, real or complex, 1-D or
+    ``(..., N)``, with any number of rows (also none).  The result keeps the
+    float precision of ``values`` (float32 stays float32, other types give
+    float64) unless ``dtype`` is given.  A torch input on CUDA is multiplied by
+    the matrix moved to that device (copied at the first use; **untested on
+    CUDA**).
     """
 
     def __init__(self, operator, *, backend="torch", dtype=None, transpose=False):
@@ -1340,44 +1392,38 @@ class FilterOperatorCSR:
         if transpose:
             operator = transpose_filter_operator(operator)
         row_offsets, column_indices, weights, n_columns = operator
-        row_offsets = np.asarray(row_offsets)
-        column_indices = np.asarray(column_indices)
-        weights = np.asarray(weights)
-        if column_indices.size and not np.issubdtype(column_indices.dtype, np.integer):
-            raise ValueError("'column_indices' must be an integer array.")
-        n_rows = row_offsets.size - 1
         n_columns = int(n_columns)
-        if n_rows < 0 or column_indices.shape != weights.shape:
-            raise ValueError("The operator arrays are inconsistent.")
-        if row_offsets[-1] != column_indices.size:
-            raise ValueError("'row_offsets' does not match 'column_indices'.")
-        if column_indices.size and (column_indices.min() < 0 or column_indices.max() >= n_columns):
-            raise ValueError("'column_indices' must lie in [0, n_columns).")
-        dtype = np.dtype(weights.dtype if dtype is None else dtype)
-        if dtype not in (np.dtype("float64"), np.dtype("float32")):
+        offsets, cols, weights = _canonical_csr_arrays(
+            np.asarray(row_offsets), np.asarray(column_indices), np.asarray(weights), n_columns
+        )
+        if dtype is not None and np.dtype(dtype) not in _TORCH_REAL:
             raise ValueError("'dtype' must be float64 or float32.")
+        self.requested_dtype = None if dtype is None else np.dtype(dtype)
+        default = weights.dtype if weights.dtype in _TORCH_REAL else np.dtype("float64")
+        self.dtype = self.requested_dtype or default
         self.backend = backend
-        self.dtype = dtype
+        n_rows = offsets.size - 1
         self.shape = (n_rows, n_columns)
-        self.nnz = int(column_indices.size)
-        self._empty = np.diff(row_offsets) == 0
-        w = np.ascontiguousarray(weights, dtype=dtype)
+        self.nnz = int(cols.size)
+        self._empty = np.diff(offsets) == 0
+        w = np.ascontiguousarray(weights, dtype=self.dtype)
         if backend == "scipy":
             import scipy.sparse as sp
 
-            self._matrix = sp.csr_matrix((w, column_indices, row_offsets), shape=self.shape)
+            matrix = sp.csr_matrix((w, cols, offsets), shape=self.shape)
         else:
             index = np.int32 if max(self.nnz, n_rows, n_columns) < 2**31 else np.int64
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore", UserWarning)  # CSR is in beta
-                self._matrix = torch.sparse_csr_tensor(
-                    torch.from_numpy(row_offsets.astype(index)),
-                    torch.from_numpy(column_indices.astype(index)),
+                matrix = torch.sparse_csr_tensor(
+                    torch.from_numpy(offsets.astype(index)),
+                    torch.from_numpy(cols.astype(index)),
                     torch.from_numpy(w),
                     size=self.shape,
-                    check_invariants=False,
+                    check_invariants=True,  # rows are sorted and unique here
                 )
-        self._on_device = {}
+        self._matrix = matrix
+        self._cache = {(self.dtype, None): matrix}
 
     def __repr__(self):
         return (
@@ -1395,7 +1441,23 @@ class FilterOperatorCSR:
             t.numel() * t.element_size() for t in (m.crow_indices(), m.col_indices(), m.values())
         )
 
-    def _product(self, rows):
+    def _matrix_for(self, dtype, device=None):
+        """The matrix in ``dtype`` (and on ``device`` for torch), cached."""
+        key = (dtype, device)
+        matrix = self._cache.get(key)
+        if matrix is None:
+            base = self._cache.get((dtype, None))
+            if base is None:
+                if self.backend == "scipy":
+                    base = self._matrix.astype(dtype)
+                else:
+                    base = self._matrix.to(_TORCH_REAL[dtype])
+                self._cache[(dtype, None)] = base
+            matrix = base if device is None else base.to(device)
+            self._cache[key] = matrix
+        return matrix
+
+    def _product(self, rows, dtype):
         """``A @ x`` for each row ``x`` of ``rows`` ``(T, N)``: returns ``(T, M)``.
 
         ``torch.sparse.mm`` was measured at 0.4 s per call on the 59-million
@@ -1403,20 +1465,32 @@ class FilterOperatorCSR:
         in 11 ms on 8 threads, so the columns of a ``(T, N)`` block are
         multiplied one at a time.
         """
+        n_rows = self.shape[0]
+        is_torch = isinstance(rows, torch.Tensor)
+        if self.nnz == 0 or rows.shape[0] == 0:
+            if is_torch:
+                return torch.zeros((rows.shape[0], n_rows), dtype=rows.dtype, device=rows.device)
+            return np.zeros((rows.shape[0], n_rows), dtype=dtype)
         if self.backend == "scipy":
-            return np.ascontiguousarray((self._matrix @ rows.T).T)
-        matrix = self._matrix
-        if isinstance(rows, torch.Tensor):
-            device = rows.device
-            if device.type != "cpu":
-                matrix = self._on_device.get(device)
-                if matrix is None:
-                    matrix = self._on_device[device] = self._matrix.to(device)
+            return np.ascontiguousarray((self._matrix_for(dtype) @ rows.T).T)
+        if is_torch:
+            device = None if rows.device.type == "cpu" else rows.device
+            matrix = self._matrix_for(dtype, device)
             return torch.stack([torch.mv(matrix, r) for r in rows])
-        out = np.empty((rows.shape[0], self.shape[0]), dtype=self.dtype)
+        matrix = self._matrix_for(dtype)
+        out = np.empty((rows.shape[0], n_rows), dtype=dtype)
         for i, r in enumerate(rows):
             out[i] = torch.mv(matrix, torch.from_numpy(r)).numpy()
         return out
+
+    def _output_dtype(self, values):
+        if self.requested_dtype is not None:
+            return self.requested_dtype
+        if isinstance(values, torch.Tensor):
+            small = values.dtype in (torch.float32, torch.complex64)
+        else:
+            small = np.asarray(values).dtype in (np.dtype("float32"), np.dtype("complex64"))
+        return np.dtype("float32") if small else np.dtype("float64")
 
     def apply(self, values, *, renormalize_missing=False):
         """Apply the matrix to ``values`` (final axis = columns)."""
@@ -1430,33 +1504,53 @@ class FilterOperatorCSR:
                 f"{n_columns} cells."
             )
         lead = tuple(values.shape[:-1])
-        if isinstance(values, torch.Tensor) and self.backend == "torch":
-            dt = torch.from_numpy(np.empty(0, dtype=self.dtype)).dtype
-            x = values.to(dt).reshape(-1, n_columns)
+        batch = int(np.prod(lead, dtype=np.int64))
+        dt = self._output_dtype(values)
+        is_torch = isinstance(values, torch.Tensor)
+        native = is_torch and self.backend == "torch"
+        if native:
+            cplx = values.is_complex()
+            x = values.to(_TORCH_COMPLEX[dt] if cplx else _TORCH_REAL[dt])
+            x = x.reshape(batch, n_columns)
             bad = torch.isnan(x)
-            clean = torch.where(bad, torch.zeros((), dtype=dt, device=x.device), x)
-            out = self._product(clean.contiguous())
+            clean = torch.where(bad, torch.zeros((), dtype=x.dtype, device=x.device), x)
+
+            def prod(r):
+                return self._product(r.contiguous(), dt)
+
+            if cplx:
+                out = torch.complex(prod(clean.real), prod(clean.imag))
+            else:
+                out = prod(clean)
             if renormalize_missing:
-                den = self._product((~bad).to(dt).contiguous())
-                out = torch.where(den == 0, torch.full_like(out, float("nan")), out / den)
+                den = prod((~bad).to(_TORCH_REAL[dt]))
+                zero = den == 0
+                out = torch.where(
+                    zero, torch.full_like(out, float("nan")), out / den.where(~zero, 1)
+                )
             out = out.reshape(*lead, n_rows)
             if self._empty.any():
-                mask = torch.from_numpy(self._empty).to(out.device)
-                out = out.masked_fill(mask, 0.0)
+                out = out.masked_fill(torch.from_numpy(self._empty).to(out.device), 0)
             return out
-        is_torch = isinstance(values, torch.Tensor)
         x = values.detach().cpu().numpy() if is_torch else np.asarray(values)
-        x = x.astype(self.dtype, copy=False).reshape(-1, n_columns)
+        cplx = np.iscomplexobj(x)
+        x = x.astype(np.result_type(dt, np.complex64) if cplx else dt, copy=False)
+        x = x.reshape(batch, n_columns)
         bad = np.isnan(x)
-        out = self._product(np.ascontiguousarray(np.where(bad, 0.0, x), dtype=self.dtype))
+        clean = np.where(bad, 0, x)
+
+        def prod_np(r):
+            return self._product(np.ascontiguousarray(r, dtype=dt), dt)
+
+        out = prod_np(clean.real) + 1j * prod_np(clean.imag) if cplx else prod_np(clean)
         if renormalize_missing:
-            den = self._product(np.ascontiguousarray(~bad, dtype=self.dtype))
-            with np.errstate(all="ignore"):
-                out = np.where(den == 0, np.nan, out / den)
+            den = prod_np(~bad)
+            zero = den == 0
+            out = np.where(zero, np.nan, out / np.where(zero, 1, den))
         out = out.reshape(*lead, n_rows)
         if self._empty.any():
-            out = np.where(self._empty, 0.0, out)
-        out = out.astype(self.dtype, copy=False)
+            out = np.where(self._empty, 0, out)
+        out = out.astype(np.result_type(dt, np.complex64) if cplx else dt, copy=False)
         return torch.from_numpy(out) if is_torch else out
 
 
@@ -1561,11 +1655,6 @@ def apply_filter_operator(
             f"{values.shape[-1]}, but the operator was built for "
             f"{n_columns} cells."
         )
-    if n_columns is not None and np.size(column_indices) >= _AUTO_CSR_MIN_NNZ:
-        # Measured: building the CSR matrix and one product is already faster
-        # than the gather from about 2e4 entries; use it for large operators.
-        csr = FilterOperatorCSR((row_offsets, column_indices, weights, n_columns))
-        return csr.apply(values, renormalize_missing=renormalize_missing)
     result = compact_weighted_neighbourhood_reduce(
         values,
         column_indices,

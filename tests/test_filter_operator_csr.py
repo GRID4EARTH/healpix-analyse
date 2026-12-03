@@ -38,8 +38,6 @@ def _multiorder():
 
 
 def _reference(values, op, **kw):
-    # the small operators here stay below the automatic CSR threshold
-    assert op.weights.size < rf._AUTO_CSR_MIN_NNZ
     return apply_filter_operator(values, *op, **kw)
 
 
@@ -156,25 +154,109 @@ def test_thread_count_independence(tmp_path):
     script = tmp_path / "threads.py"
     script.write_text(_THREADS_SCRIPT)
     done = subprocess.run([sys.executable, str(script)], capture_output=True, text=True)
-    if done.returncode < 0:  # killed by a signal: the OpenMP runtime of the env
-        pytest.skip(f"OpenMP runtime crashed with several threads ({done.returncode})")
+    out = done.stdout + done.stderr
+    if done.returncode != 0 and ("OMP: Error #15" in out or "libomp" in out and "already" in out):
+        pytest.skip("two OpenMP runtimes in this environment (see the docs)")
     assert done.returncode == 0, done.stderr[-2000:]
     assert "identical" in done.stdout
 
 
-def test_automatic_path_for_large_operators(monkeypatch):
-    op = _random_operator(n_rows=400, n_cols=300, seed=5)
-    x = _values((3, 300), nan=True)
-    want = _reference(x, op, renormalize_missing=True)
-    monkeypatch.setattr(rf, "_AUTO_CSR_MIN_NNZ", 1)
-    calls = []
-    orig = rf.FilterOperatorCSR.apply
-    monkeypatch.setattr(
-        rf.FilterOperatorCSR, "apply", lambda s, *a, **k: calls.append(1) or orig(s, *a, **k)
+def test_tuple_call_never_switches_to_csr(monkeypatch):
+    # 200,000 entries and more: the gather path is still the one used
+    n = 2000
+    counts = np.full(n, 100)
+    offsets = np.concatenate(([0], np.cumsum(counts))).astype(np.int64)
+    rng = np.random.default_rng(0)
+    op = FilterOperator(offsets, rng.integers(0, n, offsets[-1]), rng.random(offsets[-1]), n)
+
+    def boom(*a, **k):
+        raise AssertionError("CSR used by the tuple call")
+
+    monkeypatch.setattr(rf.FilterOperatorCSR, "__init__", boom)
+    x32 = torch.rand(3, n, dtype=torch.float32)
+    assert apply_filter_operator(x32, *op).dtype == torch.float32
+    assert apply_filter_operator(np.zeros(n, dtype=complex) + 1j, *op).dtype == complex
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_dtype_complex_and_empty_inputs(backend):
+    op = _random_operator()
+    csr = filter_operator_csr(op, backend=backend)
+    n = op.n_columns
+    x32 = _values((2, n)).astype(np.float32)
+    assert csr.apply(x32).dtype == np.float32
+    if backend == "torch":
+        assert csr.apply(torch.from_numpy(x32)).dtype == torch.float32
+        assert csr.apply(torch.zeros(0, n)).shape == (0, len(op.row_offsets) - 1)
+    assert csr.apply(np.zeros((0, n))).shape == (0, len(op.row_offsets) - 1)
+    z = _values((3, n)) + 1j * _values((3, n), seed=2)
+    want = _reference(z.real, op) + 1j * _reference(z.imag, op)
+    for arg in (z, torch.from_numpy(z)):
+        got = csr.apply(arg)
+        assert np.iscomplexobj(np.asarray(got))
+        np.testing.assert_allclose(np.asarray(got), want, rtol=1e-12)
+    # no entry at all, and no column
+    empty = FilterOperator(np.zeros(4, dtype=np.int64), np.zeros(0, np.int64), np.zeros(0), 0)
+    assert filter_operator_csr(empty, backend=backend).apply(np.zeros((2, 0))).shape == (2, 3)
+
+
+def test_scalar_and_nan_weights():
+    op = _random_operator()
+    scalar = (op.row_offsets, op.column_indices, np.float64(0.5), op.n_columns)
+    x = _values(op.n_columns)
+    np.testing.assert_allclose(
+        filter_operator_csr(scalar).apply(x),
+        _reference(x, op._replace(weights=0.5 + 0 * op.weights)),
     )
-    got = apply_filter_operator(x, *op, renormalize_missing=True)
-    assert calls
-    np.testing.assert_allclose(got, want, rtol=1e-12, equal_nan=True)
+    bad = op.weights.copy()
+    bad[4] = np.nan
+    with pytest.raises(ValueError, match="finite"):
+        apply_filter_operator(x, op.row_offsets, op.column_indices, bad, op.n_columns)
+    with pytest.raises(ValueError, match="finite"):
+        filter_operator_csr(op._replace(weights=bad))
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_cancelling_weights_gradient(backend):
+    # one row whose valid weights cancel (1, -1), one ordinary row
+    op = FilterOperator(
+        np.array([0, 2, 4]), np.array([0, 1, 0, 1]), np.array([1.0, -1.0, 0.5, 0.5]), 2
+    )
+    x = torch.tensor([2.0, 2.0], dtype=torch.float64, requires_grad=True)
+    out = filter_operator_csr(op).apply(x, renormalize_missing=True)
+    assert torch.isnan(out[0]) and out[1] == 2
+    torch.nansum(out).backward()
+    np.testing.assert_allclose(x.grad.numpy(), [0.5, 0.5])
+    y = x.detach().clone().requires_grad_()
+    torch.nansum(apply_filter_operator(y, *op, renormalize_missing=True)).backward()
+    np.testing.assert_allclose(x.grad.numpy(), y.grad.numpy())
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_unsorted_and_duplicate_columns(backend):
+    # row 0: columns 3, 1, 3, 0 (duplicate 3); row 1 empty; row 2: 2, 2
+    offsets = np.array([0, 4, 4, 6])
+    cols = np.array([3, 1, 3, 0, 2, 2])
+    w = np.array([0.1, 0.2, 0.3, 0.4, 0.5, 0.25])
+    op = FilterOperator(offsets, cols, w, 4)
+    x = _values((3, 4))
+    x[:, 1] = np.nan
+    csr = filter_operator_csr(op, backend=backend)
+    assert csr.nnz == 4
+    for renorm in (False, True):
+        np.testing.assert_allclose(
+            csr.apply(x, renormalize_missing=renorm),
+            _reference(x, op, renormalize_missing=renorm),
+            rtol=1e-12,
+            equal_nan=True,
+        )
+
+
+def test_bad_row_offsets_are_refused():
+    cols, w = np.array([0, 1, 2]), np.ones(3)
+    for offsets in ([1, 2, 3], [0, 2, 1, 3], [0, 1, 2], [0, 4]):
+        with pytest.raises(ValueError):
+            filter_operator_csr((np.array(offsets), cols, w, 3))
 
 
 def test_inconsistent_operator_is_refused():

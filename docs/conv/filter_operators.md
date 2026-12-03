@@ -101,16 +101,37 @@ autograd with respect to `values`. `transpose=True` builds the CSR of
 matrices add up in memory (the transposed CSR is not a view of the first:
 `torch.sparse.mm` on a CSC view was measured at 4.5 s per product).
 
-`apply_filter_operator(values, *op, ...)` with `n_columns` (the four-field
-form) switches to this path by itself for operators with at least 200,000
-non-zeros, since building the matrix and one product are already faster than
-the gather there; the build is repeated at each such call, so build once when
-you loop. The product is `torch.mv` on a CSR tensor, one call per leading
-index (`torch.sparse.mm` on the same matrix was measured at 0.4 s per call
-whatever the number of threads). Each output row is computed by one thread, so
-the values do not depend on `torch.set_num_threads`. For a torch input on a CUDA
-device the matrix is copied to that device at the first call; this was never
-run on CUDA (untested).
+`apply_filter_operator(values, *op, ...)` (the tuple form) never switches to
+this path: it always uses the gather, whatever the size, with its dtype, NaN
+and validation rules unchanged. The CSR path is used only when you build
+`filter_operator_csr(op)` yourself, and the build is not free (0.04 s on the
+operator below), so **build once and reuse**: for an HMM build
+`filter_operator_csr(op)` and `filter_operator_csr(op, transpose=True)` outside
+the time loop. At 2 x 10^5 non-zeros (4 threads) one product took 1.17 ms with
+the gather, 0.19 ms when the matrix is built at each call and 0.09 ms with a
+matrix built beforehand.
+
+On build the operator is checked like the gather path (row offsets start at 0,
+do not decrease and end at the number of entries; columns in range; weights
+finite, a NaN weight is refused; scalar weights accepted), the columns of each
+row are sorted and duplicate columns are summed (so the matrix is canonical
+whatever the input order). The result keeps the float precision of `values`
+(float32 stays float32, other types give float64) unless `dtype` is given;
+complex input is multiplied by real and imaginary parts; an empty batch or an
+operator without columns gives zeros of the right shape. The product is
+`torch.mv` on a CSR tensor, one call per leading index (`torch.sparse.mm` on
+the same matrix was measured at 0.4 s per call whatever the number of
+threads). Each output row is computed by one thread, so the values do not
+depend on `torch.set_num_threads`. For a torch input on a CUDA device the
+matrix is copied to that device at the first call; this was never run on CUDA
+(untested), and the sorted, duplicate-free columns are what cuSPARSE expects.
+
+Environment caveat: if a Python environment holds two OpenMP runtimes (for
+example the one of PyTorch and the one of MKL or NumPy from another channel),
+importing them in the wrong order can abort with "OMP: Error #15" when several
+threads are used. This depends on how the environment was installed, not on
+this code: the runtimes must match (one `libomp`/`libiomp`), or set
+`KMP_DUPLICATE_LIB_OK=TRUE` for a test run.
 
 Measured on 15,789 leaves with 59.3 million non-zeros (3,759 per row), float64,
 Apple laptop, time per leading index:

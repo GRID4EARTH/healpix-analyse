@@ -10,8 +10,14 @@
   rules, float64 equal to the gather to rounding, results independent of the
   number of threads. On 15,789 leaves with 59 M entries one apply takes 9 ms
   (8 threads), 23 ms (4), 69 ms (1) instead of 335 ms; the matrix takes 679 MiB
-  instead of 906 MiB and is built in 0.04 s. `apply_filter_operator(values,
-  *op)` with `n_columns` uses it by itself from 200,000 entries. CUDA untested.
+  instead of 906 MiB and is built in 0.04 s. The tuple call
+  `apply_filter_operator(values, *op)` is unchanged (always the gather): the
+  CSR path is used only when you build `filter_operator_csr(op)` yourself;
+  build once and reuse, for an HMM outside the time loop (2e5 entries, 4
+  threads: 1.17 ms gather, 0.19 ms built at each call, 0.09 ms prebuilt). The
+  operator is checked on build (offsets, columns, finite weights), columns are
+  sorted and duplicates summed; float32 and complex input are kept. CUDA
+  untested.
 - Values onto leaves (`healpix_analyse.leaf_values`, the leaf-set building part):
   `aggregate_to_leaves` (count, mean, std, min, max, shares beyond thresholds and
   valid fraction per leaf of a field on HEALPix at one level), `raster_to_leaves`
