@@ -52,7 +52,11 @@
 
 ### Changed
 - The duplicate, overlap and 2:1 error messages of the multi-order functions
-  now name the leaves at fault (level, id, position).
+  now name the first leaves at fault in input order (level, id, position).
+- Known, left for a follow-up: `multiorder_filter_operator` measures the
+  lengths between leaf centres on WGS84 even with `ellipsoid="sphere"`, while
+  `leaf_spacing(ellipsoid="sphere")` measures on the sphere (up to about 0.5 %
+  apart).
 - `multiorder_filter_operator` is now built from
   `multiorder_water_distances` and `multiorder_filter_operator_from_distances`;
   its results are unchanged.
