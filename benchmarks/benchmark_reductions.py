@@ -40,6 +40,7 @@ run
 table
     Reads JSON lines of a "before" and an "after" run and prints the gain table.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -62,12 +63,12 @@ OPS = REDUCTIONS + ("gradient", "divcurl", "divcurl_conv")
 def regional_ids(level):
     """A NESTED regional domain: a quarter of base face 4 (4**(level-1) cells)."""
     n = 4 ** (level - 1)
-    start = 4 * 4 ** level + n
+    start = 4 * 4**level + n
     return np.arange(start, start + n, dtype=np.int64)
 
 
 def spacing_m(level):
-    return float(np.sqrt(4 * np.pi / (12 * 4 ** level)) * 6_371_008.8)
+    return float(np.sqrt(4 * np.pi / (12 * 4**level)) * 6_371_008.8)
 
 
 def sync(device):
@@ -79,7 +80,7 @@ def timeit(fn, device, reps, budget):
     """Median time; one call only when a call exceeds ``budget`` s (on CUDA,
     the second call: the first one may include Triton compilation)."""
     t0 = time.perf_counter()
-    fn()                                   # warm-up (and Triton compilation)
+    fn()  # warm-up (and Triton compilation)
     sync(device)
     first = time.perf_counter() - t0
     if first > budget and device.type == "cuda":
@@ -133,7 +134,7 @@ class _RssPeak:
 
     @property
     def gib(self):
-        return (self.peak - self.base) / 2 ** 30 if self.ok else None
+        return (self.peak - self.base) / 2**30 if self.ok else None
 
 
 def peak_mem(fn, device):
@@ -145,7 +146,7 @@ def peak_mem(fn, device):
         torch.cuda.reset_peak_memory_stats(device)
         fn()
         torch.cuda.synchronize(device)
-        return (torch.cuda.max_memory_allocated(device) - base) / 2 ** 30
+        return (torch.cuda.max_memory_allocated(device) - base) / 2**30
     with _RssPeak() as r:
         fn()
     return r.gib
@@ -153,10 +154,15 @@ def peak_mem(fn, device):
 
 def _package_info():
     import healpix_analyse
+
     path = os.path.dirname(healpix_analyse.__file__)
     try:
-        commit = subprocess.run(["git", "-C", path, "rev-parse", "--short", "HEAD"],
-                                capture_output=True, text=True, timeout=10).stdout.strip()
+        commit = subprocess.run(
+            ["git", "-C", path, "rev-parse", "--short", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        ).stdout.strip()
     except Exception:
         commit = ""
     return path, commit
@@ -172,15 +178,18 @@ _REDUCER_CACHE = {}
 def _build(op, level, ids, device, dtype):
     if op in REDUCTIONS:
         from healpix_analyse import HealPixNeighbourReducer
+
         key = (level, len(ids))
-        if key not in _REDUCER_CACHE:     # one geometry for all the reductions
+        if key not in _REDUCER_CACHE:  # one geometry for all the reductions
             _REDUCER_CACHE.clear()
             _REDUCER_CACHE[key] = HealPixNeighbourReducer(
-                ids, level, radius_m=1.6 * spacing_m(level))
+                ids, level, radius_m=1.6 * spacing_m(level)
+            )
         red = _REDUCER_CACHE[key]
         return (lambda x: red(x, reduction=op)), (len(ids),)
     if op == "gradient":
         import importlib
+
         gmod = importlib.import_module("healpix_analyse.gradient")
         if hasattr(gmod, "HealPixGradient"):
             g = gmod.HealPixGradient(ids, level)
@@ -193,15 +202,21 @@ def _build(op, level, ids, device, dtype):
             return torch.stack(rows)
 
         return apply, (len(ids),)
-    if op == "divcurl_conv":       # the HealPixConv part of HealPixDivCurl alone
+    if op == "divcurl_conv":  # the HealPixConv part of HealPixDivCurl alone
         fn, _ = _build("divcurl", level, ids, device, dtype)
         return fn.conv, (3, len(ids))
     if op == "divcurl":
         from healpix_analyse import HealPixDivCurl
-        full = len(ids) == 12 * 4 ** level
-        m = HealPixDivCurl(level, None if full else ids, kernel_sz=3, device=device,
-                           dtype=dtype if dtype in (torch.float32, torch.float64) else torch.float32,
-                           cache_dir=None)
+
+        full = len(ids) == 12 * 4**level
+        m = HealPixDivCurl(
+            level,
+            None if full else ids,
+            kernel_sz=3,
+            device=device,
+            dtype=dtype if dtype in (torch.float32, torch.float64) else torch.float32,
+            cache_dir=None,
+        )
         return m, (2, len(ids))
     raise ValueError(op)
 
@@ -229,8 +244,13 @@ def _min_bytes(op, level, n, batch, es):
         fwd = batch * n * es * 3 + geometry
         # pass 1: x, gu, gw in; P, Q, centre term out; pass 2: P, Q, x, gx
         # in, gx out, transposed map (int32 cell + 2 offsets per entry)
-        bwd = (batch * n * (3 * es + 3 * ges) + geometry
-               + batch * n * (2 * ges + 2 * es + ges) + n * k * (4 + 2 * ges) + n * 8)
+        bwd = (
+            batch * n * (3 * es + 3 * ges)
+            + geometry
+            + batch * n * (2 * ges + 2 * es + ges)
+            + n * k * (4 + 2 * ges)
+            + n * 8
+        )
         return fwd, bwd
     return None, None
 
@@ -239,7 +259,7 @@ def _peak_gbps(device):
     """HBM peak of the GPU (A100: 1555 GB/s for 40 GB, 2039 GB/s for 80 GB)."""
     props = torch.cuda.get_device_properties(device)
     if "A100" in props.name:
-        return 2039.0 if props.total_memory > 50 * 2 ** 30 else 1555.0
+        return 2039.0 if props.total_memory > 50 * 2**30 else 1555.0
     return None
 
 
@@ -249,20 +269,42 @@ def cmd_run(args):
     if args.threads:
         torch.set_num_threads(args.threads)
     path, commit = _package_info()
-    print(json.dumps(dict(meta=True, label=args.label, package=path, commit=args.commit or commit,
-                          torch=torch.__version__, device=str(device),
-                          gpu=torch.cuda.get_device_name(device) if device.type == "cuda" else None,
-                          threads=torch.get_num_threads())), flush=True)
+    print(
+        json.dumps(
+            dict(
+                meta=True,
+                label=args.label,
+                package=path,
+                commit=args.commit or commit,
+                torch=torch.__version__,
+                device=str(device),
+                gpu=torch.cuda.get_device_name(device) if device.type == "cuda" else None,
+                threads=torch.get_num_threads(),
+            )
+        ),
+        flush=True,
+    )
     too_slow = set()
     peak = _peak_gbps(device) if device.type == "cuda" else None
     for level in args.levels:
         for domain in args.domains:
-            ids = (np.arange(12 * 4 ** level, dtype=np.int64) if domain == "full"
-                   else regional_ids(level))
+            ids = (
+                np.arange(12 * 4**level, dtype=np.int64)
+                if domain == "full"
+                else regional_ids(level)
+            )
             for op in args.ops:
                 name = f"L{level} {domain} {len(ids)} {op}"
-                rec = dict(config=name, op=op, level=level, domain=domain, cells=len(ids),
-                           B=args.batch, dtype=args.dtype, label=args.label)
+                rec = dict(
+                    config=name,
+                    op=op,
+                    level=level,
+                    domain=domain,
+                    cells=len(ids),
+                    B=args.batch,
+                    dtype=args.dtype,
+                    label=args.label,
+                )
                 if (op, domain) in too_slow:
                     rec["skipped"] = f"reference over {args.budget:g} s at a lower level"
                     print(json.dumps(rec), flush=True)
@@ -273,7 +315,9 @@ def cmd_run(args):
                     fn, tail = _build(op, level, ids, device, dtype)
                     rec["build_s"] = round(time.perf_counter() - t0, 3)
                     gen = torch.Generator().manual_seed(0)
-                    x = torch.randn((args.batch, *tail), generator=gen).to(device=device, dtype=dtype)
+                    x = torch.randn((args.batch, *tail), generator=gen).to(
+                        device=device, dtype=dtype
+                    )
 
                     def fwd():
                         with torch.no_grad():
@@ -325,10 +369,14 @@ def cmd_run(args):
 # Table
 # ---------------------------------------------------------------------------
 
+
 def _load(path):
     with open(path) as f:
-        return {r["config"]: r for r in (json.loads(line) for line in f if line.startswith("{"))
-                if "config" in r}
+        return {
+            r["config"]: r
+            for r in (json.loads(line) for line in f if line.startswith("{"))
+            if "config" in r
+        }
 
 
 def _ms(v):
@@ -369,19 +417,23 @@ def _bw(r, key):
 
 def cmd_table(args):
     before, after = _load(args.before), _load(args.after)
-    print("| Configuration | before fwd / fwd+bwd (ms) | after fwd / fwd+bwd (ms) "
-          "| speed-up fwd / fwd+bwd | after GB/s fwd / fwd+bwd (% of HBM peak) "
-          "| before / after peak (GiB) | build before / after (s) |")
+    print(
+        "| Configuration | before fwd / fwd+bwd (ms) | after fwd / fwd+bwd (ms) "
+        "| speed-up fwd / fwd+bwd | after GB/s fwd / fwd+bwd (% of HBM peak) "
+        "| before / after peak (GiB) | build before / after (s) |"
+    )
     print("|---|---|---|---|---|---|---|")
     for name, rb in after.items():
         ra = before.get(name)
         sp_f = _ratio((ra or {}).get("fwd_ms"), rb.get("fwd_ms"))
         sp_b = _ratio((ra or {}).get("fwdbwd_ms"), rb.get("fwdbwd_ms"))
-        print(f"| {name} | {_cell(ra, 'fwd_ms')} / {_cell(ra, 'fwdbwd_ms')} "
-              f"| {_cell(rb, 'fwd_ms')} / {_cell(rb, 'fwdbwd_ms')} | {sp_f} / {sp_b} "
-              f"| {_bw(rb, 'fwd')} / {_bw(rb, 'fwdbwd')} "
-              f"| {_gib((ra or {}).get('peak_GiB'))} / {_gib(rb.get('peak_GiB'))} "
-              f"| {(ra or {}).get('build_s', '–')} / {rb.get('build_s', '–')} |")
+        print(
+            f"| {name} | {_cell(ra, 'fwd_ms')} / {_cell(ra, 'fwdbwd_ms')} "
+            f"| {_cell(rb, 'fwd_ms')} / {_cell(rb, 'fwdbwd_ms')} | {sp_f} / {sp_b} "
+            f"| {_bw(rb, 'fwd')} / {_bw(rb, 'fwdbwd')} "
+            f"| {_gib((ra or {}).get('peak_GiB'))} / {_gib(rb.get('peak_GiB'))} "
+            f"| {(ra or {}).get('build_s', '–')} / {rb.get('build_s', '–')} |"
+        )
 
 
 def main():
@@ -390,13 +442,19 @@ def main():
     r = sub.add_parser("run")
     r.add_argument("--device", default="cpu")
     r.add_argument("--levels", type=int, nargs="+", default=[6, 7, 8, 9, 10])
-    r.add_argument("--domains", nargs="+", default=["full", "regional"], choices=["full", "regional"])
+    r.add_argument(
+        "--domains", nargs="+", default=["full", "regional"], choices=["full", "regional"]
+    )
     r.add_argument("--ops", nargs="+", default=list(OPS), choices=list(OPS))
     r.add_argument("--batch", type=int, default=8)
     r.add_argument("--dtype", default="float32")
     r.add_argument("--reps", type=int, default=5)
-    r.add_argument("--budget", type=float, default=60.0,
-                   help="seconds; slower calls are timed once and larger levels skipped")
+    r.add_argument(
+        "--budget",
+        type=float,
+        default=60.0,
+        help="seconds; slower calls are timed once and larger levels skipped",
+    )
     r.add_argument("--threads", type=int, default=0)
     r.add_argument("--label", default="")
     r.add_argument("--commit", default="")

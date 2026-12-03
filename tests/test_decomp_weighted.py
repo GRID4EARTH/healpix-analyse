@@ -6,7 +6,6 @@ import torch
 
 from healpix_analyse.decomp import HealPixDecomp, HealPixWeightedPyramid
 
-
 LEVELS = [3, 4]
 
 
@@ -14,7 +13,7 @@ LEVELS = [3, 4]
 def test_plain_compute_invert_unaffected(level):
     """New code path must not change existing exact-reconstruction behavior."""
     decomp = HealPixDecomp(level=level, ellipsoid="sphere", dtype=torch.float64)
-    npix = 12 * 4 ** level
+    npix = 12 * 4**level
     rng = np.random.default_rng(0)
     x = rng.standard_normal(npix)
 
@@ -27,7 +26,7 @@ def test_plain_compute_invert_unaffected(level):
 def test_constant_plus_mask_gives_proportional_bands(level):
     """P_q = c * P_m band by band, for a constant map behind an arbitrary mask."""
     decomp = HealPixDecomp(level=level, ellipsoid="sphere", dtype=torch.float64)
-    npix = 12 * 4 ** level
+    npix = 12 * 4**level
     rng = np.random.default_rng(1)
 
     c = -2.5
@@ -46,8 +45,7 @@ def test_constant_plus_mask_gives_proportional_bands(level):
 @pytest.mark.parametrize("level", LEVELS)
 def test_constant_reconstructs_exactly_where_supported(level):
     decomp = HealPixDecomp(level=level, ellipsoid="sphere", dtype=torch.float64)
-    npix = 12 * 4 ** level
-    rng = np.random.default_rng(2)
+    npix = 12 * 4**level
 
     c = 7.25
     mask = np.ones(npix, dtype=bool)
@@ -65,7 +63,7 @@ def test_constant_reconstructs_exactly_where_supported(level):
 def test_explicit_weights_are_honored_and_zero_weight_is_missing():
     level = 3
     decomp = HealPixDecomp(level=level, ellipsoid="sphere", dtype=torch.float64)
-    npix = 12 * 4 ** level
+    npix = 12 * 4**level
     rng = np.random.default_rng(3)
 
     x = rng.standard_normal(npix)
@@ -82,7 +80,7 @@ def test_explicit_weights_are_honored_and_zero_weight_is_missing():
 def test_fully_masked_map_yields_all_nan_with_restore_mask():
     level = 3
     decomp = HealPixDecomp(level=level, ellipsoid="sphere", dtype=torch.float64)
-    npix = 12 * 4 ** level
+    npix = 12 * 4**level
     x = np.full(npix, np.nan)
 
     wpyr = decomp.compute_weighted(x)
@@ -96,7 +94,7 @@ def test_fully_masked_map_yields_all_nan_with_restore_mask():
 def test_gradient_flows_through_weighted_pipeline():
     level = 3
     decomp = HealPixDecomp(level=level, ellipsoid="sphere", dtype=torch.float64)
-    npix = 12 * 4 ** level
+    npix = 12 * 4**level
     rng = np.random.default_rng(4)
 
     mask_np = rng.random(npix) > 0.2
@@ -115,15 +113,13 @@ def test_gradient_flows_through_weighted_pipeline():
     # gradient wrt an always-masked-out input pixel should be exactly zero
     masked_out = ~torch.tensor(mask_np)
     if masked_out.any():
-        assert torch.allclose(
-            x.grad[masked_out], torch.zeros_like(x.grad[masked_out])
-        )
+        assert torch.allclose(x.grad[masked_out], torch.zeros_like(x.grad[masked_out]))
 
 
 def test_weights_shape_mismatch_raises():
     level = 3
     decomp = HealPixDecomp(level=level, ellipsoid="sphere", dtype=torch.float64)
-    npix = 12 * 4 ** level
+    npix = 12 * 4**level
     x = np.zeros(npix)
     bad_weights = np.zeros((2, npix))
     with pytest.raises(ValueError):
@@ -133,7 +129,7 @@ def test_weights_shape_mismatch_raises():
 def test_partial_sky_compute_weighted():
     level = 3
     rng = np.random.default_rng(5)
-    npix_full = 12 * 4 ** level
+    npix_full = 12 * 4**level
     cell_ids = np.sort(rng.choice(npix_full, size=npix_full // 2, replace=False))
     decomp = HealPixDecomp(level=level, cell_ids=cell_ids, ellipsoid="sphere", dtype=torch.float64)
 

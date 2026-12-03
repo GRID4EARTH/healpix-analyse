@@ -19,7 +19,6 @@ import numpy as np
 from healpix_geo import nested as healpix_geo_nested
 from numpy.typing import ArrayLike, NDArray
 
-
 # ---------------------------------------------------------------------------
 # Public type used internally by connected-component operations
 # ---------------------------------------------------------------------------
@@ -79,20 +78,14 @@ def _validate_refinement_level(
         refinement_level,
         (int, np.integer),
     ):
-        raise TypeError(
-            "refinement_level must be an integer"
-        )
+        raise TypeError("refinement_level must be an integer")
 
-    refinement_level = int(
-        refinement_level
-    )
+    refinement_level = int(refinement_level)
 
     # For NESTED indexing represented with signed 64-bit integers,
     # refinement levels through 29 are supported safely here.
     if not 0 <= refinement_level <= 29:
-        raise ValueError(
-            "refinement_level must be in [0, 29]"
-        )
+        raise ValueError("refinement_level must be in [0, 29]")
 
     return refinement_level
 
@@ -102,33 +95,25 @@ def _as_cell_ids(
 ) -> NDArray[np.uint64]:
     """Convert HEALPix cell ids to a validated one-dimensional array."""
 
-    cells = np.asarray(
-        cell_ids
-    )
+    cells = np.asarray(cell_ids)
 
     if cells.ndim == 0:
         cells = cells.reshape(1)
 
     if cells.ndim != 1:
-        raise ValueError(
-            "cell_ids must be a one-dimensional array"
-        )
+        raise ValueError("cell_ids must be a one-dimensional array")
 
     if not np.issubdtype(
         cells.dtype,
         np.integer,
     ):
-        raise TypeError(
-            "cell_ids must contain integers"
-        )
+        raise TypeError("cell_ids must contain integers")
 
     if np.issubdtype(
         cells.dtype,
         np.signedinteger,
     ) and np.any(cells < 0):
-        raise ValueError(
-            "cell_ids must be non-negative"
-        )
+        raise ValueError("cell_ids must be non-negative")
 
     return cells.astype(
         np.uint64,
@@ -202,39 +187,25 @@ def nested_neighbours(
     exported from the top-level ``healpix_analyse`` package.
     """
 
-    refinement_level = (
-        _validate_refinement_level(
-            refinement_level
-        )
-    )
+    refinement_level = _validate_refinement_level(refinement_level)
 
-    cells = _as_cell_ids(
-        cell_ids
-    )
+    cells = _as_cell_ids(cell_ids)
 
     if connectivity not in (
         "edge",
         "edge_or_vertex",
     ):
-        raise ValueError(
-            "connectivity must be 'edge' or 'edge_or_vertex'"
-        )
+        raise ValueError("connectivity must be 'edge' or 'edge_or_vertex'")
 
     if cells.size == 0:
-        width = (
-            4
-            if connectivity == "edge"
-            else 8
-        )
+        width = 4 if connectivity == "edge" else 8
 
         return np.empty(
             (0, width),
             dtype=np.int64,
         )
 
-    npix = _npix(
-        refinement_level
-    )
+    npix = _npix(refinement_level)
 
     if np.any(cells >= npix):
         raise ValueError(
@@ -252,11 +223,7 @@ def nested_neighbours(
         dtype=np.int64,
     )
 
-    width = (
-        4
-        if connectivity == "edge"
-        else 8
-    )
+    width = 4 if connectivity == "edge" else 8
 
     expected_shape = (
         cells.size,

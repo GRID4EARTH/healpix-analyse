@@ -36,9 +36,7 @@ def _matrix(op):
 
 def _patch(k=4):
     centre = np.asarray(
-        nested.lonlat_to_healpix(
-            np.array([10.0]), np.array([45.0]), LEVEL, ellipsoid="WGS84"
-        ),
+        nested.lonlat_to_healpix(np.array([10.0]), np.array([45.0]), LEVEL, ellipsoid="WGS84"),
         dtype=np.uint64,
     )
     ring = np.asarray(nested.kth_neighbourhood(centre, LEVEL, k))[0]
@@ -74,8 +72,7 @@ def _gaussian(blocked):
     )
 
 
-@pytest.mark.parametrize("make", [_rectangular, lambda: _gaussian(False),
-                                  lambda: _gaussian(True)])
+@pytest.mark.parametrize("make", [_rectangular, lambda: _gaussian(False), lambda: _gaussian(True)])
 def test_transpose_equals_scipy(make):
     pytest.importorskip("scipy.sparse")
     op = make()
@@ -119,9 +116,7 @@ def test_adjoint_identity_and_double_transpose():
 
 
 def test_empty_operator():
-    op = FilterOperator(
-        np.zeros(4, np.int64), np.empty(0, np.int64), np.empty(0), 2
-    )
+    op = FilterOperator(np.zeros(4, np.int64), np.empty(0, np.int64), np.empty(0), 2)
     out = transpose_filter_operator(op)
     assert out.n_columns == 3
     assert np.array_equal(out.row_offsets, [0, 0, 0])
@@ -135,9 +130,7 @@ def test_a_dense_reference_of_the_rectangular_transpose():
 
 
 def test_empty_float_index_array_and_other_dtypes():
-    empty = FilterOperator(
-        np.zeros(3, np.int64), np.empty(0, np.float64), np.empty(0), 4
-    )
+    empty = FilterOperator(np.zeros(3, np.int64), np.empty(0, np.float64), np.empty(0), 4)
     out = transpose_filter_operator(empty)
     assert out.column_indices.dtype == np.int64 and out.n_columns == 2
     op = _rectangular()
@@ -148,9 +141,7 @@ def test_empty_float_index_array_and_other_dtypes():
 def test_invalid_operators_are_refused():
     op = _rectangular()
     with pytest.raises(ValueError, match="integer"):
-        transpose_filter_operator(
-            op._replace(column_indices=op.column_indices.astype(np.float64))
-        )
+        transpose_filter_operator(op._replace(column_indices=op.column_indices.astype(np.float64)))
     with pytest.raises(ValueError, match="n_columns"):
         transpose_filter_operator(op._replace(n_columns=5))
     bad = op.column_indices.copy()

@@ -14,7 +14,6 @@ no explicit tolerance; comparisons with zero (detail sums) use
 import numpy as np
 import pytest
 import torch
-
 from healpix_geo import nested
 
 from healpix_analyse.decomp import HealPixDecomp
@@ -60,6 +59,7 @@ def _sum_per_parent(values, cell_ids):
 # ---------------------------------------------------------------------------
 # HealPixDown(mode="mean")
 # ---------------------------------------------------------------------------
+
 
 def test_full_sphere_matches_reshape_mean():
     level = 4
@@ -171,7 +171,7 @@ def test_partial_sky_chain_with_carried_coverage_is_conservative():
     x = _temperature_like(level)[cell_ids]
 
     data, ones, ids = x, np.ones_like(x), cell_ids
-    for lvl in range(level, 2, -1):     # the recipe itself is a chain
+    for lvl in range(level, 2, -1):  # the recipe itself is a chain
         down = _down(lvl, cell_ids=ids)
         data = down(data)[0] * down.coverage
         ones = down(ones)[0] * down.coverage
@@ -233,12 +233,13 @@ def test_mean_only_api_on_maxpool(call, match):
 # skipna / valid_fraction
 # ---------------------------------------------------------------------------
 
+
 def test_skipna_mean_and_valid_fraction():
     level = 3
     x = _temperature_like(level)
-    x[4 * 5 + 1] = np.nan                  # parent 5: 3 finite children
-    x[4 * 9: 4 * 9 + 4] = np.nan           # parent 9: no finite child
-    x[4 * 12 + 3] = np.inf                 # inf is skipped too
+    x[4 * 5 + 1] = np.nan  # parent 5: 3 finite children
+    x[4 * 9 : 4 * 9 + 4] = np.nan  # parent 9: no finite child
+    x[4 * 12 + 3] = np.inf  # inf is skipped too
 
     down = _down(level, skipna=True)
     actual, _ = down(x)
@@ -248,7 +249,7 @@ def test_skipna_mean_and_valid_fraction():
     ref[~np.isfinite(ref)] = np.nan
     with np.errstate(invalid="ignore"), pytest.warns(RuntimeWarning):
         expected = np.nanmean(ref, axis=-1)
-    np.testing.assert_allclose(actual, expected)    # NaN at parent 9 in both
+    np.testing.assert_allclose(actual, expected)  # NaN at parent 9 in both
     expected_frac = np.ones(actual.size)
     expected_frac[[5, 9, 12]] = [0.75, 0.0, 0.75]
     np.testing.assert_array_equal(frac, expected_frac)
@@ -266,9 +267,9 @@ def test_skipna_mean_and_valid_fraction():
 
 def test_skipna_partial_sky_combines_absent_and_nan():
     level = 4
-    cell_ids = np.array([43, 40, 41, 42, 47, 44, 1203])   # parents 10, 11, 300
+    cell_ids = np.array([43, 40, 41, 42, 47, 44, 1203])  # parents 10, 11, 300
     x = _temperature_like(level)[cell_ids]
-    x[1] = np.nan                                          # cell 40
+    x[1] = np.nan  # cell 40
 
     down = _down(level, cell_ids=cell_ids, skipna=True)
     actual, _ = down(x)
@@ -291,7 +292,7 @@ def test_skipna_hierarchy_with_carried_weights_is_conservative():
 
     valid = np.isfinite(x).astype(float)
     num = np.where(np.isfinite(x), x, 0.0)
-    for lvl in range(level, 0, -1):     # the recipe itself is a chain
+    for lvl in range(level, 0, -1):  # the recipe itself is a chain
         d = _down(lvl)
         num, _ = d(num)
         valid, _ = d(valid)
@@ -316,6 +317,7 @@ def test_skipna_is_differentiable_on_finite_inputs():
 # ---------------------------------------------------------------------------
 # sparse_matrix, HealPixUp pairing
 # ---------------------------------------------------------------------------
+
 
 def test_sparse_matrix_matches_forward():
     level = 4
@@ -345,7 +347,9 @@ def test_up_paired_with_mean_down_copies_parent():
     (
         # n children present: 4 for parent 10, 2 for 11 and for 300
         pytest.param("col_l1", [1, 1, 1, 1, 2, 2, 3, 3], id="col_l1-parent"),
-        pytest.param("adjoint", [.25, .25, .25, .25, 1, 1, 1.5, 1.5], id="adjoint-parent-over-n"),
+        pytest.param(
+            "adjoint", [0.25, 0.25, 0.25, 0.25, 1, 1, 1.5, 1.5], id="adjoint-parent-over-n"
+        ),
         pytest.param("diag_l2", [4, 4, 4, 4, 4, 4, 6, 6], id="diag_l2-n-times-parent"),
     ),
 )
@@ -354,19 +358,24 @@ def test_up_paired_with_mean_down_partial_sky(up_norm, expected):
     down = _down(level, cell_ids=PARTIAL_IDS)
     np.testing.assert_array_equal(down.cell_ids_out, [10, 11, 300])
     up = HealPixUp(
-        level - 1, paired_down=down, up_norm=up_norm,
-        device="cpu", dtype=torch.float64,
+        level - 1,
+        paired_down=down,
+        up_norm=up_norm,
+        device="cpu",
+        dtype=torch.float64,
     )
 
     actual, ids = up(np.array([1.0, 2.0, 3.0]))
 
-    np.testing.assert_array_equal(ids, PARTIAL_IDS)       # caller's order
+    np.testing.assert_array_equal(ids, PARTIAL_IDS)  # caller's order
     np.testing.assert_allclose(actual, expected)
 
 
 def test_up_rejects_maxpool_paired_down():
     down = HealPixDown(3, mode="maxpool", device="cpu")
-    with pytest.raises(ValueError, match="paired_down must use mode='smooth', 'smooth_conservative' or 'mean'"):
+    with pytest.raises(
+        ValueError, match="paired_down must use mode='smooth', 'smooth_conservative' or 'mean'"
+    ):
         HealPixUp(2, paired_down=down, device="cpu")
 
 
@@ -374,9 +383,10 @@ def test_up_rejects_maxpool_paired_down():
 # HealPixResampler / HealPixDecomp wiring
 # ---------------------------------------------------------------------------
 
+
 def test_resampler_down_mode_mean():
     x = _temperature_like(5)
-    expected = x.reshape(-1, 64).mean(-1)                  # level 5 -> 2
+    expected = x.reshape(-1, 64).mean(-1)  # level 5 -> 2
 
     op = HealPixResampler(5, 2, down_mode="mean", device="cpu", dtype=torch.float64)
     actual, _ = op(x)
@@ -385,7 +395,11 @@ def test_resampler_down_mode_mean():
     assert "down_mode='mean'" in repr(op)
 
     one_shot, _ = resample_healpix(
-        x, in_level=5, out_level=2, down_mode="mean", device="cpu",
+        x,
+        in_level=5,
+        out_level=2,
+        down_mode="mean",
+        device="cpu",
         dtype=torch.float64,
     )
     np.testing.assert_array_equal(one_shot, actual)
@@ -400,16 +414,16 @@ def test_resampler_default_is_unchanged():
 @pytest.mark.parametrize("cls", [HealPixResampler, HealPixDecomp])
 def test_invalid_down_mode(cls):
     args = (5, 4) if cls is HealPixResampler else (5,)
-    with pytest.raises(ValueError, match="down_mode must be 'smooth', 'smooth_conservative' or 'mean'"):
+    with pytest.raises(
+        ValueError, match="down_mode must be 'smooth', 'smooth_conservative' or 'mean'"
+    ):
         cls(*args, down_mode="maxpool", device="cpu")
 
 
 def test_resampler_down_mode_mean_skips_nan_per_step():
     x = _temperature_like(3)
     x[4 * 7] = np.nan
-    actual, _ = HealPixResampler(
-        3, 2, down_mode="mean", device="cpu", dtype=torch.float64
-    )(x)
+    actual, _ = HealPixResampler(3, 2, down_mode="mean", device="cpu", dtype=torch.float64)(x)
     np.testing.assert_allclose(actual[7], np.nanmean(x[28:32]))
 
 
@@ -418,15 +432,20 @@ def test_resampler_partial_sky_several_steps_is_mean_of_means():
     # level 2 -> 0: level-1 cell 0 has its 4 children (0..3), level-1 cell 1
     # only one (4); both lie in level-0 cell 0
     cell_ids = np.array([3, 0, 4, 2, 1])
-    x = np.array([10.0, 10.0, 30.0, 10.0, 10.0])          # cell 4 -> 30
+    x = np.array([10.0, 10.0, 30.0, 10.0, 10.0])  # cell 4 -> 30
 
     actual, _ = HealPixResampler(
-        2, 0, in_cell_ids=cell_ids, out_cell_ids=[0], down_mode="mean",
-        device="cpu", dtype=torch.float64,
+        2,
+        0,
+        in_cell_ids=cell_ids,
+        out_cell_ids=[0],
+        down_mode="mean",
+        device="cpu",
+        dtype=torch.float64,
     )(x)
 
     np.testing.assert_allclose(actual, [(10.0 + 30.0) / 2])  # mean of means
-    assert actual[0] != pytest.approx(x.mean())             # not 14.0
+    assert actual[0] != pytest.approx(x.mean())  # not 14.0
 
 
 def test_decomp_down_mode_mean_full_sphere():
@@ -461,8 +480,12 @@ def test_decomp_down_mode_mean_partial_sky():
     level = 4
     x = _temperature_like(level)[PARTIAL_IDS]
     dec = HealPixDecomp(
-        level, cell_ids=PARTIAL_IDS, Jmax=1, down_mode="mean",
-        device="cpu", dtype=torch.float64,
+        level,
+        cell_ids=PARTIAL_IDS,
+        Jmax=1,
+        down_mode="mean",
+        device="cpu",
+        dtype=torch.float64,
     )
     pyr = dec.compute(x)
 

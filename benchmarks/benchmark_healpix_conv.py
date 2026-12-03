@@ -55,6 +55,7 @@ penalty      the defaults, and a gradient-penalty step instead of fwd+bwd:
              ``create_graph=True``, then ``(loss + sum(g**2)).backward()``.
              Before #109 its backward ran the PyTorch backend on every device.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -98,8 +99,8 @@ CONFIGS = {
 
 def nested_patch(level, m, face=4):
     """A square NESTED regional domain of 4**m cells at `level` inside base face `face`."""
-    n = 4 ** m
-    start = face * 4 ** level + (4 ** level // 2 // n) * n
+    n = 4**m
+    start = face * 4**level + (4**level // 2 // n) * n
     return np.arange(start, start + n, dtype=np.int64)
 
 
@@ -180,10 +181,15 @@ def _buffers_gib(conv):
 
 def _package_info():
     import healpix_analyse
+
     path = os.path.dirname(os.path.dirname(os.path.abspath(healpix_analyse.__file__)))
     try:
-        commit = subprocess.run(["git", "-C", path, "rev-parse", "--short", "HEAD"],
-                                capture_output=True, text=True, timeout=10).stdout.strip()
+        commit = subprocess.run(
+            ["git", "-C", path, "rev-parse", "--short", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        ).stdout.strip()
     except Exception:  # noqa: BLE001
         commit = ""
     return path, commit
@@ -194,7 +200,7 @@ def _set_variant(conv, variant):
     if not hasattr(conv, "backend"):
         return variant == "layer"
     if variant in ("layer", "penalty"):
-        conv.backend = "auto"     # deterministic keeps its default
+        conv.backend = "auto"  # deterministic keeps its default
     elif variant == "layer_atomic":
         conv.backend, conv.deterministic = "auto", False
     elif variant == "layer_det":
@@ -222,15 +228,31 @@ def cmd_conv(args):
         configs = [c for c in configs if any(s in c["name"] for s in args.only)]
     for cfg in configs:
         ids = None if cfg["m"] is None else nested_patch(cfg["level"], cfg["m"])
-        rec = dict(label=args.label, commit=commit, package=path, config=cfg["name"],
-                   device=str(device), dtype=args.dtype, torch=torch.__version__,
-                   gpu=torch.cuda.get_device_name(device) if device.type == "cuda" else None,
-                   threads=torch.get_num_threads(), results={})
+        rec = dict(
+            label=args.label,
+            commit=commit,
+            package=path,
+            config=cfg["name"],
+            device=str(device),
+            dtype=args.dtype,
+            torch=torch.__version__,
+            gpu=torch.cuda.get_device_name(device) if device.type == "cuda" else None,
+            threads=torch.get_num_threads(),
+            results={},
+        )
         try:
             t0 = time.perf_counter()
-            conv = HealPixConv(cfg["level"], cfg["C"], cfg["Co"], kernel_sz=cfg["k"],
-                               n_gauges=cfg["G"], cell_ids=ids, device=device,
-                               dtype=getattr(torch, args.dtype), cache_dir=args.cache_dir)
+            conv = HealPixConv(
+                cfg["level"],
+                cfg["C"],
+                cfg["Co"],
+                kernel_sz=cfg["k"],
+                n_gauges=cfg["G"],
+                cell_ids=ids,
+                device=device,
+                dtype=getattr(torch, args.dtype),
+                cache_dir=args.cache_dir,
+            )
             sync(device)
             rec["build_s"] = time.perf_counter() - t0
         except OOM:
@@ -257,7 +279,7 @@ def cmd_conv(args):
                 conv.zero_grad(set_to_none=True)
                 if variant == "penalty":
                     loss = conv(xr).square().mean()
-                    gx, = torch.autograd.grad(loss, xr, create_graph=True)
+                    (gx,) = torch.autograd.grad(loss, xr, create_graph=True)
                     (loss + gx.square().sum()).backward()
                 else:
                     conv(xr).square().mean().backward()
@@ -318,19 +340,34 @@ def cmd_encoder(args):
         configs = [c for c in configs if any(s in c["name"] for s in args.only)]
     for cfg in configs:
         ids = None if cfg["m"] is None else nested_patch(cfg["level"], cfg["m"])
-        rec = dict(label=args.label, commit=commit, package=path, config=cfg["name"],
-                   device=str(device), dtype=args.dtype, torch=torch.__version__,
-                   gpu=torch.cuda.get_device_name(device) if device.type == "cuda" else None,
-                   results={})
-        kw = dict(kernel_sz=cfg["k"], n_gauges=cfg["G"], cell_ids=ids, device=device,
-                  dtype=dtype, cache_dir=args.cache_dir)
+        rec = dict(
+            label=args.label,
+            commit=commit,
+            package=path,
+            config=cfg["name"],
+            device=str(device),
+            dtype=args.dtype,
+            torch=torch.__version__,
+            gpu=torch.cuda.get_device_name(device) if device.type == "cuda" else None,
+            results={},
+        )
+        kw = dict(
+            kernel_sz=cfg["k"],
+            n_gauges=cfg["G"],
+            cell_ids=ids,
+            device=device,
+            dtype=dtype,
+            cache_dir=args.cache_dir,
+        )
         B, C, Co, G = cfg["B"], cfg["C"], cfg["Co"], cfg["G"]
         try:
             conv = HealPixConv(cfg["level"], C, Co, **kw)
             strided = HealPixConv(cfg["level"], C, Co, stride=2, **kw)
             convT = HealPixConvTranspose(cfg["level"], Co, C, **kw)
-            downs = {m: HealPixDown(cfg["level"], mode=m, cell_ids=ids, device=device, dtype=dtype)
-                     for m in ("mean", "smooth")}
+            downs = {
+                m: HealPixDown(cfg["level"], mode=m, cell_ids=ids, device=device, dtype=dtype)
+                for m in ("mean", "smooth")
+            }
         except OOM:
             rec["build_error"] = "OOM"
             print(json.dumps(rec), flush=True)
@@ -394,6 +431,7 @@ def cmd_geometry(args):
             sync(device)
             timers[label] = timers.get(label, 0.0) + time.perf_counter() - t0
             return out
+
         setattr(mod, name, f)
 
     wrap(hc.healpix_geo.nested, "healpix_to_lonlat", "1_healpix_to_lonlat")
@@ -409,22 +447,41 @@ def cmd_geometry(args):
                 ids = nested_patch(level, m)
                 timers.clear()
                 t0 = time.perf_counter()
-                conv = HealPixConv(level, 1, 1, kernel_sz=k, n_gauges=G, cell_ids=ids,
-                                   device=device, cache_dir=None)
+                conv = HealPixConv(
+                    level,
+                    1,
+                    1,
+                    kernel_sz=k,
+                    n_gauges=G,
+                    cell_ids=ids,
+                    device=device,
+                    cache_dir=None,
+                )
                 sync(device)
                 total = time.perf_counter() - t0
-                rec = dict(label=args.label, commit=commit, level=level, K=len(ids), k=k, G=G,
-                           device=str(device), total_s=total,
-                           stages_s={kk: round(v, 4) for kk, v in sorted(timers.items())},
-                           us_per_cell=1e6 * total / len(ids))
+                rec = dict(
+                    label=args.label,
+                    commit=commit,
+                    level=level,
+                    K=len(ids),
+                    k=k,
+                    G=G,
+                    device=str(device),
+                    total_s=total,
+                    stages_s={kk: round(v, 4) for kk, v in sorted(timers.items())},
+                    us_per_cell=1e6 * total / len(ids),
+                )
                 print(json.dumps(rec), flush=True)
                 del conv
 
 
 def _load(path):
     with open(path) as f:
-        return {r["config"]: r for r in (json.loads(line) for line in f if line.startswith("{"))
-                if "config" in r}
+        return {
+            r["config"]: r
+            for r in (json.loads(line) for line in f if line.startswith("{"))
+            if "config" in r
+        }
 
 
 def _fmt_ms(v):
@@ -442,9 +499,11 @@ def _ratio(a, b):
 def cmd_table(args):
     before, after = _load(args.before), _load(args.after)
     va, vb = args.variant_before, args.variant_after
-    print("| Configuration | before fwd / fwd+bwd (ms) | before peak (GiB) "
-          "| after fwd / fwd+bwd (ms) | after peak (GiB) | after bwd / fwd "
-          "| speed-up fwd / fwd+bwd | memory ratio |")
+    print(
+        "| Configuration | before fwd / fwd+bwd (ms) | before peak (GiB) "
+        "| after fwd / fwd+bwd (ms) | after peak (GiB) | after bwd / fwd "
+        "| speed-up fwd / fwd+bwd | memory ratio |"
+    )
     print("|---|---|---|---|---|---|---|---|")
     for name, ra in before.items():
         rb = after.get(name)
@@ -463,8 +522,10 @@ def cmd_table(args):
             continue
         sp = f"{_ratio(a['fwd_ms'], b['fwd_ms'])} / {_ratio(a['fwdbwd_ms'], b['fwdbwd_ms'])}"
         mr = _ratio(a["fwdbwd_peak_GiB"], b["fwdbwd_peak_GiB"])
-        print(f"| {name} | {_fmt_ms(a['fwd_ms'])} / {_fmt_ms(a['fwdbwd_ms'])} "
-              f"| {_fmt_gib(a['fwdbwd_peak_GiB'])} | {after_t} | {after_m} | {ratio_b} | {sp} | {mr} |")
+        print(
+            f"| {name} | {_fmt_ms(a['fwd_ms'])} / {_fmt_ms(a['fwdbwd_ms'])} "
+            f"| {_fmt_gib(a['fwdbwd_peak_GiB'])} | {after_t} | {after_m} | {ratio_b} | {sp} | {mr} |"
+        )
 
 
 def main():
@@ -474,8 +535,12 @@ def main():
     c.add_argument("--device", default="cpu")
     c.add_argument("--configs", default="cpu", choices=sorted(CONFIGS))
     c.add_argument("--only", nargs="*", help="substrings of the configuration names to run")
-    c.add_argument("--variants", nargs="+", default=["layer"],
-                   choices=["layer", "layer_det", "layer_atomic", "torch", "torch_det", "penalty"])
+    c.add_argument(
+        "--variants",
+        nargs="+",
+        default=["layer"],
+        choices=["layer", "layer_det", "layer_atomic", "torch", "torch_det", "penalty"],
+    )
     c.add_argument("--dtype", default="float32")
     c.add_argument("--reps", type=int, default=5)
     c.add_argument("--threads", type=int, default=0)
@@ -504,8 +569,9 @@ def main():
     t.add_argument("--variant-after", default="layer")
     args = ap.parse_args()
     torch.set_grad_enabled(True)
-    {"conv": cmd_conv, "encoder": cmd_encoder, "geometry": cmd_geometry,
-     "table": cmd_table}[args.cmd](args)
+    {"conv": cmd_conv, "encoder": cmd_encoder, "geometry": cmd_geometry, "table": cmd_table}[
+        args.cmd
+    ](args)
 
 
 if __name__ == "__main__":

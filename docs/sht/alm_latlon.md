@@ -60,25 +60,26 @@ import healpy as hp
 from healpix_analyse.alm_latlon import build_rings_from_latlon, anafast_latlon
 
 nside = 64
-npix  = 12 * nside**2
-lmax  = 3 * nside - 1   # same default as healpy
+npix = 12 * nside**2
+lmax = 3 * nside - 1  # same default as healpy
 
 # Simulate a random map
 np.random.seed(0)
 im = np.random.randn(npix)
 
 # Step 1 — build rings from HEALPix pixel coordinates (ring order)
-theta, phi = hp.pix2ang(nside, np.arange(npix))   # colatitude, longitude in radians
+theta, phi = hp.pix2ang(nside, np.arange(npix))  # colatitude, longitude in radians
 ring_theta, ring_phi_list, ring_counts, sort_idx = build_rings_from_latlon(
-    theta, phi,
-    convention="colatitude_rad"   # default, no conversion needed
+    theta, phi, convention="colatitude_rad"  # default, no conversion needed
 )
 
 # Step 2 — compute Cl
 # HEALPix is an equal-area grid → use quadrature="equal_area"
 cl = anafast_latlon(
     im[sort_idx],
-    ring_theta, ring_phi_list, ring_counts,
+    ring_theta,
+    ring_phi_list,
+    ring_counts,
     lmax=lmax,
     quadrature="equal_area",
 )
@@ -88,10 +89,14 @@ cl_hp = hp.anafast(im, lmax=lmax)
 
 # Both Cl arrays should agree to within numerical precision
 import matplotlib.pyplot as plt
+
 ell = np.arange(lmax + 1)
-plt.loglog(ell[2:], cl.numpy()[2:],  label="anafast_latlon")
-plt.loglog(ell[2:], cl_hp[2:],       label="healpy.anafast", ls="--")
-plt.xlabel("ℓ"); plt.ylabel("Cℓ"); plt.legend(); plt.show()
+plt.loglog(ell[2:], cl.numpy()[2:], label="anafast_latlon")
+plt.loglog(ell[2:], cl_hp[2:], label="healpy.anafast", ls="--")
+plt.xlabel("ℓ")
+plt.ylabel("Cℓ")
+plt.legend()
+plt.show()
 ```
 
 ---
@@ -108,10 +113,10 @@ import xarray as xr
 from healpix_analyse.alm_latlon import build_rings_from_latlon, anafast_latlon
 
 # Load an ERA5 field (e.g. surface temperature, single level)
-ds  = xr.open_dataset("era5_t2m.nc")
-t2m = ds["t2m"].values.ravel()          # shape [N]
-lat = ds["latitude"].values             # 1-D, geographic degrees [-90, +90]
-lon = ds["longitude"].values            # 1-D, degrees [0, 360]
+ds = xr.open_dataset("era5_t2m.nc")
+t2m = ds["t2m"].values.ravel()  # shape [N]
+lat = ds["latitude"].values  # 1-D, geographic degrees [-90, +90]
+lon = ds["longitude"].values  # 1-D, degrees [0, 360]
 
 # Broadcast to pixel arrays if the field is on a 2-D (lat × lon) grid
 lat2d, lon2d = np.meshgrid(lat, lon, indexing="ij")
@@ -120,23 +125,27 @@ lon_flat = lon2d.ravel()
 
 # Step 1 — build rings
 ring_theta, ring_phi_list, ring_counts, sort_idx = build_rings_from_latlon(
-    lat_flat, lon_flat,
-    convention="geographic_deg"   # ERA5 uses geographic degrees
+    lat_flat, lon_flat, convention="geographic_deg"  # ERA5 uses geographic degrees
 )
 
 # Step 2 — compute Cl with Gauss-Legendre quadrature
-lmax = 2 * len(ring_theta)   # safe upper bound for a Gaussian grid
+lmax = 2 * len(ring_theta)  # safe upper bound for a Gaussian grid
 cl = anafast_latlon(
     t2m[sort_idx],
-    ring_theta, ring_phi_list, ring_counts,
+    ring_theta,
+    ring_phi_list,
+    ring_counts,
     lmax=lmax,
-    quadrature="gauss_legendre",   # mandatory for Gaussian grids
+    quadrature="gauss_legendre",  # mandatory for Gaussian grids
 )
 
 ell = np.arange(lmax + 1)
 import matplotlib.pyplot as plt
+
 plt.loglog(ell[2:], cl.numpy()[2:])
-plt.xlabel("ℓ"); plt.ylabel("Cℓ  [K²]"); plt.title("ERA5 T2m power spectrum")
+plt.xlabel("ℓ")
+plt.ylabel("Cℓ  [K²]")
+plt.title("ERA5 T2m power spectrum")
 plt.show()
 ```
 
@@ -153,8 +162,8 @@ from healpix_analyse.alm_latlon import build_rings_from_latlon, anafast_latlon
 
 # Build a regular 1° global grid
 dlat, dlon = 1.0, 1.0
-lat_1d = np.arange(-90 + dlat/2,  90, dlat)   # geographic degrees, N→S
-lon_1d = np.arange(0,            360, dlon)   # degrees, 0→360
+lat_1d = np.arange(-90 + dlat / 2, 90, dlat)  # geographic degrees, N→S
+lon_1d = np.arange(0, 360, dlon)  # degrees, 0→360
 
 lat2d, lon2d = np.meshgrid(lat_1d, lon_1d, indexing="ij")
 lat_flat = lat2d.ravel()
@@ -164,19 +173,20 @@ np.random.seed(1)
 im = np.random.randn(len(lat_flat))
 
 ring_theta, ring_phi_list, ring_counts, sort_idx = build_rings_from_latlon(
-    lat_flat, lon_flat,
-    convention="geographic_deg"
+    lat_flat, lon_flat, convention="geographic_deg"
 )
 
 # Trapezoidal rule is fine for a regular grid
 lmax = 180
 cl = anafast_latlon(
     im[sort_idx],
-    ring_theta, ring_phi_list, ring_counts,
+    ring_theta,
+    ring_phi_list,
+    ring_counts,
     lmax=lmax,
     quadrature="trapeze",
 )
-print(cl.shape)   # torch.Size([181])
+print(cl.shape)  # torch.Size([181])
 ```
 
 ---
@@ -191,10 +201,10 @@ from healpix_analyse.alm_latlon import map2alm_latlon
 import numpy as np
 from healpix_geo import nested
 
-depth = 5                                  # nside = 32
-npix  = 12 * 4 ** depth
-im    = np.random.randn(npix)
-lmax  = 3 * 2 ** depth
+depth = 5  # nside = 32
+npix = 12 * 4**depth
+im = np.random.randn(npix)
+lmax = 3 * 2**depth
 
 lon, lat = nested.healpix_to_lonlat(np.arange(npix, dtype=np.uint64), depth)
 theta, phi = np.radians(90.0 - lat), np.radians(lon)
@@ -204,16 +214,18 @@ ring_theta, ring_phi_list, ring_counts, sort_idx = build_rings_from_latlon(
 
 alm = map2alm_latlon(
     im[sort_idx],
-    ring_theta, ring_phi_list, ring_counts,
+    ring_theta,
+    ring_phi_list,
+    ring_counts,
     lmax=lmax,
     quadrature="equal_area",
 )
 
 # alm is a complex128 torch.Tensor of shape [n_alm]
 # n_alm = sum(lmax - m + 1 for m in range(lmax+1))
-print(alm.shape)        # torch.Size([n_alm])
-print(alm.dtype)        # torch.complex128
-print(alm[:3])          # a_00, a_10, a_20  (m=0 block)
+print(alm.shape)  # torch.Size([n_alm])
+print(alm.dtype)  # torch.complex128
+print(alm[:3])  # a_00, a_10, a_20  (m=0 block)
 ```
 
 ---
@@ -232,10 +244,10 @@ from healpix_analyse.alm_latlon import map2alm_latlon, alm2map_latlon
 import numpy as np
 from healpix_geo import nested
 
-depth = 5                                  # nside = 32
-npix  = 12 * 4 ** depth
-lmax  = 3 * 2 ** depth
-im    = np.random.randn(npix)
+depth = 5  # nside = 32
+npix = 12 * 4**depth
+lmax = 3 * 2**depth
+im = np.random.randn(npix)
 
 lon, lat = nested.healpix_to_lonlat(np.arange(npix, dtype=np.uint64), depth)
 theta, phi = np.radians(90.0 - lat), np.radians(lon)
@@ -247,16 +259,13 @@ im_sorted = im[sort_idx]
 
 # Analysis
 alm = map2alm_latlon(
-    im_sorted, ring_theta, ring_phi_list, ring_counts,
-    lmax=lmax, quadrature="equal_area"
+    im_sorted, ring_theta, ring_phi_list, ring_counts, lmax=lmax, quadrature="equal_area"
 )
 
 # Synthesis (same grid)
-im_rec = alm2map_latlon(
-    alm, ring_theta, ring_phi_list, ring_counts   # lmax deduced from alm
-)
+im_rec = alm2map_latlon(alm, ring_theta, ring_phi_list, ring_counts)  # lmax deduced from alm
 
-residual = (im_rec.numpy() - im_sorted)
+residual = im_rec.numpy() - im_sorted
 print(f"Max |residual| : {np.abs(residual).max():.2e}")
 print(f"RMS  residual  : {np.std(residual):.2e}")
 ```
@@ -273,10 +282,10 @@ import numpy as np
 from healpix_geo import nested
 from healpix_analyse.alm_latlon import build_rings_from_latlon, anafast_latlon
 
-depth = 6                                  # nside = 64
-B     = 50                                 # number of maps
-lmax  = 3 * 2 ** depth
-npix  = 12 * 4 ** depth
+depth = 6  # nside = 64
+B = 50  # number of maps
+lmax = 3 * 2**depth
+npix = 12 * 4**depth
 
 # Batch of B independent maps, shape [B, npix]
 im_batch = np.random.randn(B, npix)
@@ -290,11 +299,13 @@ ring_theta, ring_phi_list, ring_counts, sort_idx = build_rings_from_latlon(
 # Apply sort_idx along the pixel axis
 cl_batch = anafast_latlon(
     im_batch[:, sort_idx],
-    ring_theta, ring_phi_list, ring_counts,
+    ring_theta,
+    ring_phi_list,
+    ring_counts,
     lmax=lmax,
     quadrature="equal_area",
 )
-print(cl_batch.shape)   # torch.Size([50, lmax+1])
+print(cl_batch.shape)  # torch.Size([50, lmax+1])
 
 # Mean spectrum across realisations
 cl_mean = cl_batch.mean(dim=0)
@@ -311,15 +322,15 @@ from healpix_analyse.alm_latlon import build_rings_from_latlon, grid_summary
 import numpy as np
 from healpix_geo import nested
 
-depth = 7                                  # nside = 128
-npix  = 12 * 4 ** depth
+depth = 7  # nside = 128
+npix = 12 * 4**depth
 lon, lat = nested.healpix_to_lonlat(np.arange(npix, dtype=np.uint64), depth)
 theta, phi = np.radians(90.0 - lat), np.radians(lon)
 ring_theta, ring_phi_list, ring_counts, _ = build_rings_from_latlon(
     theta, phi, convention="colatitude_rad"
 )
 
-info = grid_summary(ring_theta, ring_phi_list, ring_counts, lmax=3 * 2 ** depth)
+info = grid_summary(ring_theta, ring_phi_list, ring_counts, lmax=3 * 2**depth)
 ```
 
 Example output:
@@ -388,9 +399,7 @@ them.
 
 ```python
 ring_theta, ring_phi_list, ring_counts, sort_idx = build_rings_from_latlon(
-    lat, lon,
-    atol=1e-10,
-    convention="colatitude_rad"
+    lat, lon, atol=1e-10, convention="colatitude_rad"
 )
 ```
 
@@ -447,12 +456,7 @@ any further processing.
 ### `compute_weights`
 
 ```python
-weights = compute_weights(
-    ring_theta,
-    ring_phi_list,
-    ring_counts,
-    quadrature="trapeze"
-)
+weights = compute_weights(ring_theta, ring_phi_list, ring_counts, quadrature="trapeze")
 ```
 
 Compute per-pixel quadrature weights in steradians such that:
@@ -565,7 +569,8 @@ def alm_index(ell, m, lmax):
     offset = sum(lmax - mp + 1 for mp in range(m))
     return offset + (ell - m)
 
-a_32 = alm[alm_index(3, 2, lmax)]   # a_{3,2}
+
+a_32 = alm[alm_index(3, 2, lmax)]  # a_{3,2}
 ```
 
 #### Notes
@@ -771,7 +776,7 @@ versions.
 
 ### Type reference
 
-```python
+```text
 # Input maps accept any of:
 ArrayLike = Union[np.ndarray, torch.Tensor, List[float]]
 

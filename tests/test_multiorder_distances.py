@@ -67,9 +67,7 @@ def _scene():
 @pytest.mark.parametrize("shortest_path", ["builtin", "scipy"])
 @pytest.mark.parametrize("normalization", ["source", "present"])
 @pytest.mark.parametrize("correction", ["none", "lattice"])
-def test_operators_from_distances_equal_direct_builds(
-    correction, normalization, shortest_path
-):
+def test_operators_from_distances_equal_direct_builds(correction, normalization, shortest_path):
     if shortest_path == "scipy":
         pytest.importorskip("scipy")
     levels, ids, blocked, wet, contacts = _scene()
@@ -81,17 +79,16 @@ def test_operators_from_distances_equal_direct_builds(
         "water_contacts": contacts,
         "shortest_path": shortest_path,
     }
-    distances = multiorder_water_distances(
-        levels, ids, max_distance_m=truncate * max(SIGMAS), **kw
-    )
+    distances = multiorder_water_distances(levels, ids, max_distance_m=truncate * max(SIGMAS), **kw)
     assert distances.ellipsoid == "WGS84"
     for sigma in SIGMAS:
         direct = multiorder_filter_operator(
-            levels, ids, sigma_m=sigma, truncate=truncate,
-            normalization=normalization, **kw
+            levels, ids, sigma_m=sigma, truncate=truncate, normalization=normalization, **kw
         )
         cut = multiorder_filter_operator_from_distances(
-            distances, sigma_m=sigma, truncate=truncate,
+            distances,
+            sigma_m=sigma,
+            truncate=truncate,
             normalization=normalization,
         )
         _same(direct, cut)
@@ -106,9 +103,7 @@ def test_area_weights_false_and_sphere_are_carried_by_the_object():
         "ellipsoid": "sphere",
         "correction": "lattice",
     }
-    distances = multiorder_water_distances(
-        levels, ids, max_distance_m=4.0 * SIGMAS[-1], **kw
-    )
+    distances = multiorder_water_distances(levels, ids, max_distance_m=4.0 * SIGMAS[-1], **kw)
     assert distances.ellipsoid == "sphere"
     assert np.all(distances.leaf_weight == 1.0)
     _same(
@@ -130,9 +125,7 @@ def test_lattice_with_holes_cut_down_equals_direct(seed, shortest_path):
     u, v = _plane(levels, ids)
     blocked = (np.abs(u - v) < 0.8) & (np.abs(u + v) < 6.0)
     kw = {"correction": "lattice", "blocked": blocked, "shortest_path": shortest_path}
-    distances = multiorder_water_distances(
-        levels, ids, max_distance_m=12.0 * CELL, **kw
-    )
+    distances = multiorder_water_distances(levels, ids, max_distance_m=12.0 * CELL, **kw)
     assert np.isfinite(distances.rim_reach).any()  # holes are within reach
     for sigma in (0.5 * CELL, 1.0 * CELL, 2.0 * CELL, 3.0 * CELL):
         _same(
@@ -163,9 +156,10 @@ def test_long_hole_is_a_barrier_only_for_the_radii_it_is_longer_than():
     _same(op_small, multiorder_filter_operator(levels, ids, sigma_m=small, **kw))
     _same(op_large, multiorder_filter_operator(levels, ids, sigma_m=large, **kw))
     # without the stored limits a plain cut at d <= R would keep the pair
-    assert distances.distance[
-        (distances.target == right) & (distances.source == left)
-    ][0] <= 4.0 * small
+    assert (
+        distances.distance[(distances.target == right) & (distances.source == left)][0]
+        <= 4.0 * small
+    )
 
 
 def test_the_radius_must_fit_in_the_stored_distance():
@@ -185,13 +179,9 @@ def test_the_radius_must_fit_in_the_stored_distance():
     with pytest.raises(ValueError, match="max_distance_m"):
         multiorder_water_distances(levels, ids, max_distance_m=0.0)
     with pytest.raises(ValueError, match="correction"):
-        multiorder_water_distances(
-            levels, ids, max_distance_m=CELL, correction="x"
-        )
+        multiorder_water_distances(levels, ids, max_distance_m=CELL, correction="x")
     with pytest.raises(ValueError, match="shortest_path"):
-        multiorder_water_distances(
-            levels, ids, max_distance_m=CELL, shortest_path="networkx"
-        )
+        multiorder_water_distances(levels, ids, max_distance_m=CELL, shortest_path="networkx")
 
 
 def test_shortest_path_auto_follows_scipy():
@@ -215,8 +205,13 @@ def test_shortest_path_auto_follows_scipy():
 def test_save_and_load_round_trip(tmp_path, correction):
     levels, ids, blocked, wet, contacts = _scene()
     distances = multiorder_water_distances(
-        levels, ids, max_distance_m=4.0 * SIGMAS[1], correction=correction,
-        blocked=blocked, wet_fraction=wet, water_contacts=contacts,
+        levels,
+        ids,
+        max_distance_m=4.0 * SIGMAS[1],
+        correction=correction,
+        blocked=blocked,
+        wet_fraction=wet,
+        water_contacts=contacts,
     )
     path = tmp_path / "distances.npz"
     distances.save(path)
@@ -258,9 +253,7 @@ def test_the_object_is_read_only():
 
 def test_distances_from_one_leaf_against_the_brute_force_path():
     levels, ids, blocked, _, _ = _scene()
-    distances = multiorder_water_distances(
-        levels, ids, max_distance_m=5.0 * CELL, blocked=blocked
-    )
+    distances = multiorder_water_distances(levels, ids, max_distance_m=5.0 * CELL, blocked=blocked)
     graph = _reference_graph(levels, ids, blocked)
     for leaf in (0, ids.size // 3, ids.size - 1):
         sources, metres = distances.distances_from(leaf)
@@ -287,8 +280,10 @@ def test_transpose_of_a_multiorder_operator_is_the_backward_pass():
     rng = np.random.default_rng(0)
     values = rng.normal(size=(2, ids.size))
     np.testing.assert_allclose(
-        apply_filter_operator(values, *top), values @ _dense(op),
-        rtol=1e-12, atol=1e-15,
+        apply_filter_operator(values, *top),
+        values @ _dense(op),
+        rtol=1e-12,
+        atol=1e-15,
     )
     # "source" normalisation: a signal of masses keeps its total, and the
     # transpose of the operator keeps the total of what it receives per column
@@ -315,9 +310,7 @@ def test_wgs84_and_sphere_differ_only_through_the_centres():
     radius = 4.0 * CELL
     tables = {}
     for name in ("WGS84", "sphere"):
-        distances = multiorder_water_distances(
-            levels, ids, max_distance_m=radius, ellipsoid=name
-        )
+        distances = multiorder_water_distances(levels, ids, max_distance_m=radius, ellipsoid=name)
         assert distances.ellipsoid == name
         tables[name] = _pair_table(distances)
         # a one-hop pair: the geodesic between the centres, with this ellipsoid
@@ -344,9 +337,7 @@ def test_wgs84_and_sphere_differ_only_through_the_centres():
     assert np.max(np.abs(a[off] - b[off]) / a[off]) < 5e-3
     # the operators differ little, and are both exactly conserving
     for name in ("WGS84", "sphere"):
-        op = multiorder_filter_operator(
-            levels, ids, sigma_m=CELL, ellipsoid=name
-        )
+        op = multiorder_filter_operator(levels, ids, sigma_m=CELL, ellipsoid=name)
         np.testing.assert_allclose(_dense(op).sum(axis=0), 1.0, rtol=1e-12)
 
 
@@ -355,7 +346,10 @@ def test_what_was_used_is_recorded():
     auto = multiorder_water_distances(levels, ids, max_distance_m=2.0 * CELL)
     assert auto.shortest_path in ("builtin", "scipy")
     built = multiorder_water_distances(
-        levels, ids, max_distance_m=2.0 * CELL, shortest_path="builtin",
+        levels,
+        ids,
+        max_distance_m=2.0 * CELL,
+        shortest_path="builtin",
         area_weights=False,
     )
     assert built.shortest_path == "builtin" and built.area_weights is False
@@ -412,8 +406,15 @@ def test_load_refuses_a_lattice_file_without_its_arrays(tmp_path, name):
 
 @pytest.mark.parametrize(
     "drop",
-    ["format", "max_distance_m", "correction", "ellipsoid", "shortest_path",
-     "area_weights", "version"],
+    [
+        "format",
+        "max_distance_m",
+        "correction",
+        "ellipsoid",
+        "shortest_path",
+        "area_weights",
+        "version",
+    ],
 )
 def test_load_refuses_a_file_without_a_setting(tmp_path, drop):
     path = _saved(tmp_path, "none")

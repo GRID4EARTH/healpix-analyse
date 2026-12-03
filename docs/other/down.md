@@ -44,16 +44,16 @@ operator `dtype` (float32 by default). `forward` returns a tuple
 ```python
 HealPixDown(
     level,
-    mode        = "smooth",
-    ellipsoid   = "WGS84",       # third positional argument
-    radius_deg  = None,
-    sigma_deg   = None,
-    weight_norm = "l1",
-    cell_ids    = None,
-    device      = None,
-    dtype       = torch.float32,
-    skipna      = False,
-    backend     = "auto",
+    mode="smooth",
+    ellipsoid="WGS84",  # third positional argument
+    radius_deg=None,
+    sigma_deg=None,
+    weight_norm="l1",
+    cell_ids=None,
+    device=None,
+    dtype=torch.float32,
+    skipna=False,
+    backend="auto",
 )
 ```
 
@@ -270,17 +270,17 @@ from healpix_analyse.down import HealPixDown
 
 level = 6
 nside = 2**level
-down  = HealPixDown(level=level)                         # "smooth", l1
+down = HealPixDown(level=level)  # "smooth", l1
 
 # Single map
-x = np.random.randn(12 * nside**2)                      # [N]
+x = np.random.randn(12 * nside**2)  # [N]
 y, ids_out = down(x)
-print(y.shape)       # (12288,) = 12 * 32²
+print(y.shape)  # (12288,) = 12 * 32²
 
 # Batch
-x_batch = np.random.randn(8, 12 * nside**2)             # [B, N]
+x_batch = np.random.randn(8, 12 * nside**2)  # [B, N]
 y_batch, _ = down(x_batch)
-print(y_batch.shape) # (8, 12288)
+print(y_batch.shape)  # (8, 12288)
 ```
 
 ### Regional domain
@@ -290,7 +290,7 @@ import numpy as np
 from healpix_geo import nested
 from healpix_analyse.down import HealPixDown
 
-level = 6                       # nside = 2**6
+level = 6  # nside = 2**6
 # the NESTED cells within 20 degrees of (lon, lat) = (0, 0); with one centre,
 # cone_coverage returns (cell_ids, depths, fully_covered)
 patch, _, _ = nested.cone_coverage((0.0, 0.0), 20.0, level)
@@ -300,7 +300,7 @@ down = HealPixDown(level=level, cell_ids=patch)
 x_patch = np.random.randn(len(patch))
 y_patch, coarse_ids = down(x_patch)
 print(f"Fine   pixels: {len(patch)}")
-print(f"Coarse pixels: {len(coarse_ids)}")    # ≈ len(patch) / 4
+print(f"Coarse pixels: {len(coarse_ids)}")  # ≈ len(patch) / 4
 ```
 
 ### Torch tensor, GPU
@@ -311,11 +311,11 @@ from healpix_analyse.down import HealPixDown
 
 level = 7
 nside = 2**level
-down  = HealPixDown(level=level, device="cuda", dtype=torch.float32)
+down = HealPixDown(level=level, device="cuda", dtype=torch.float32)
 
-x = torch.randn(4, 12 * nside**2, device="cuda")        # [B, N]
+x = torch.randn(4, 12 * nside**2, device="cuda")  # [B, N]
 y, ids_out = down(x)
-print(y.shape, y.device)   # (4, 49152) cuda:0
+print(y.shape, y.device)  # (4, 49152) cuda:0
 ```
 
 ### Maxpool mode
@@ -348,21 +348,21 @@ down_wide = HealPixDown(
 
 ```python
 from healpix_analyse.convol import HealPixConv
-from healpix_analyse.down   import HealPixDown
+from healpix_analyse.down import HealPixDown
 import torch
 
 level = 6
 nside = 2**level
-conv1 = HealPixConv(level,     in_channels=1,  out_channels=32, use_norm=True)
-down1 = HealPixDown(level,     mode="smooth")
+conv1 = HealPixConv(level, in_channels=1, out_channels=32, use_norm=True)
+down1 = HealPixDown(level, mode="smooth")
 conv2 = HealPixConv(level - 1, in_channels=32, out_channels=64, use_norm=True)
 down2 = HealPixDown(level - 1, mode="smooth")
 
-x = torch.randn(4, 1, 12 * nside**2)        # [B, 1, N]
-f1 = conv1(x)                               # [B, 32, N]
-f1_down, _ = down1(f1)                      # [B, 32, N/4], no copy of f1
-f2 = conv2(f1_down)                         # [B, 64, N/4]
-f2_down, _ = down2(f2)                      # [B, 64, N/16]
+x = torch.randn(4, 1, 12 * nside**2)  # [B, 1, N]
+f1 = conv1(x)  # [B, 32, N]
+f1_down, _ = down1(f1)  # [B, 32, N/4], no copy of f1
+f2 = conv2(f1_down)  # [B, 64, N/4]
+f2_down, _ = down2(f2)  # [B, 64, N/16]
 ```
 
 ---
@@ -396,14 +396,14 @@ and `sigma_deg`.  Use the same values in both constructors:
 
 ```python
 from healpix_analyse.down import HealPixDown
-from healpix_analyse.up   import HealPixUp
+from healpix_analyse.up import HealPixUp
 
 level = 6
 nside = 2**level
 down = HealPixDown(level=level, weight_norm="l1")
-up   = HealPixUp(level=level - 1, weight_norm="l1", up_norm="col_l1")
+up = HealPixUp(level=level - 1, weight_norm="l1", up_norm="col_l1")
 
 x = torch.randn(4, 12 * nside**2)
-y, _  = down(x)          # [4, N/4]
-x_up, _ = up(y)          # [4, N]  ← approximate round-trip
+y, _ = down(x)  # [4, N/4]
+x_up, _ = up(y)  # [4, N]  ← approximate round-trip
 ```

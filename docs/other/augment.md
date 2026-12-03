@@ -14,21 +14,31 @@ of NESTED `cell_ids`, in any order) or on the full sphere (`cell_ids=None`).
 
 ```python
 import torch
-from healpix_analyse import (HealPixAugment, RandomShift, RandomRotation,
-                             RandomZoom, RandomFlip, AdditiveNoise, RandomMask)
+from healpix_analyse import (
+    HealPixAugment,
+    RandomShift,
+    RandomRotation,
+    RandomZoom,
+    RandomFlip,
+    AdditiveNoise,
+    RandomMask,
+)
 
 aug = HealPixAugment(
-    [RandomShift(0.02),            # move the domain by up to 0.02 rad (~127 km)
-     RandomRotation(),             # any angle about the domain centre
-     RandomZoom((0.8, 1.25)),      # homothety, log-uniform per sample
-     RandomFlip(),                 # east-west mirror, p = 0.5
-     AdditiveNoise((0.0, 0.05)),   # per-sample noise level
-     RandomMask(0.75, block=64)],  # MAE: mask 75 % of the 64-cell NESTED tokens
-    level=10, cell_ids=cell_ids,
+    [
+        RandomShift(0.02),  # move the domain by up to 0.02 rad (~127 km)
+        RandomRotation(),  # any angle about the domain centre
+        RandomZoom((0.8, 1.25)),  # homothety, log-uniform per sample
+        RandomFlip(),  # east-west mirror, p = 0.5
+        AdditiveNoise((0.0, 0.05)),  # per-sample noise level
+        RandomMask(0.75, block=64),
+    ],  # MAE: mask 75 % of the 64-cell NESTED tokens
+    level=10,
+    cell_ids=cell_ids,
 ).to("cuda")
 
 g = torch.Generator().manual_seed(0)
-out = aug(x, labels=land_mask, generator=g)   # x: [B, C, N]
+out = aug(x, labels=land_mask, generator=g)  # x: [B, C, N]
 out.x, out.valid, out.mask, out.labels, out.ids_keep, out.ids_restore
 ```
 
@@ -121,7 +131,7 @@ draw the plan once and apply it to both:
 ```python
 plan = aug.sample(B, generator=g)
 xa = plan.apply(x).x
-ya = plan.apply(y).x          # same rotation, shift, zoom, noise and mask
+ya = plan.apply(y).x  # same rotation, shift, zoom, noise and mask
 ```
 
 ## Determinism and accuracy

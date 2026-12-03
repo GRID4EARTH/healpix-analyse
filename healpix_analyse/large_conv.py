@@ -11,22 +11,22 @@ from __future__ import annotations
 import math
 import operator
 import warnings
+import weakref
 from functools import lru_cache
 from pathlib import Path
-from typing import NamedTuple, Optional, Union
+from typing import NamedTuple
 
 import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from healpix_analyse.convol import HealPixConv, _DEFAULT_CACHE_DIR
+from healpix_analyse._ellipsoid import canonicalize_ellipsoid
+from healpix_analyse.convol import _DEFAULT_CACHE_DIR, HealPixConv
 from healpix_analyse.down import HealPixDown
 from healpix_analyse.up import HealPixUp
-from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 
-
-ArrayLike = Union[np.ndarray, torch.Tensor]
+ArrayLike = np.ndarray | torch.Tensor
 
 
 def _as_int(name: str, value, minimum: int) -> int:
@@ -45,7 +45,7 @@ def _as_int(name: str, value, minimum: int) -> int:
 def _kernel_plan(
     kernel_sz: int,
     max_compact_kernel_sz: int,
-    n_levels: Optional[int] = None,
+    n_levels: int | None = None,
 ) -> tuple[int, int]:
     """Return ``(n_levels, compact_kernel_sz)`` from fine-scale radii.
 
@@ -70,9 +70,7 @@ def _kernel_plan(
     if fine_radius == 0:
         return 0, 1
     if max_radius == 0:
-        raise ValueError(
-            "max_compact_kernel_sz=1 can only represent kernel_sz=1"
-        )
+        raise ValueError("max_compact_kernel_sz=1 can only represent kernel_sz=1")
 
     n_levels = 0
     compact_radius = fine_radius
@@ -106,13 +104,10 @@ def _prepare_input(
         tensor = tensor.unsqueeze(1)
     elif tensor.ndim != 3:
         raise ValueError(
-            "Input must have shape [N], [B, N] or [B, C, N], "
-            f"got {tuple(tensor.shape)}"
+            "Input must have shape [N], [B, N] or [B, C, N], " f"got {tuple(tensor.shape)}"
         )
     if tensor.shape[1] != in_channels:
-        raise ValueError(
-            f"Expected in_channels={in_channels}, got {tensor.shape[1]}"
-        )
+        raise ValueError(f"Expected in_channels={in_channels}, got {tensor.shape[1]}")
     if tensor.shape[2] != n_pixels:
         raise ValueError(f"Expected {n_pixels} HEALPix values, got {tensor.shape[2]}")
     return tensor, is_numpy, was_1d
@@ -178,6 +173,27 @@ class LargeConv(nn.Module):
     up_norm : {"adjoint", "col_l1", "diag_l2"}, default="col_l1"
         Upsampling normalisation.  ``col_l1`` preserves constant fields when
         paired with ``weight_norm="l1"``.
+    normalization : {"target", "source"}, default="target"
+        ``"target"``: the operator as built, whose rows sum to one with an
+        ``l1`` kernel (a constant field stays constant).  Its columns do not:
+        with Down/Up stages the total of the response to one cell is about
+        1.045 and varies from cell to cell, so the operator neither conserves
+        the mean of a field nor the total of a probability map.
+        ``"source"``: every input cell is first divided by the total weight it
+        gives away, ``s = A^T 1`` (the column sums of the linear part ``A``,
+        summed over all the output channels and gauges), so that the weights
+        leaving each cell sum to exactly one: the total of the input is
+        conserved (the transition of a probability map), a constant field is
+        then only approximately kept.  The total is conserved over all the
+        outputs together, not per output channel (with ``n_gauges=G`` each
+        gauge carries about ``1/G`` of it): use one input and one output
+        channel, one gauge, for a transition.  ``use_norm=True`` and NaN
+        inputs break the conservation, and a cell that gives away less than
+        ``1e-6`` of the largest total keeps nothing.  ``s`` is computed with one adjoint (autograd)
+        pass and cached while the kernel is unchanged; when the kernel is
+        trained it is recomputed at every call and differentiated.  On a
+        regional domain the weight that would leave the domain is given back
+        to the cells inside it.  The bias is added after the normalisation.
     use_norm : bool, default=False
         Apply GroupNorm and ReLU after the final fine-resolution upsampling.
     dtype, device, cache_dir :
@@ -198,31 +214,36 @@ class LargeConv(nn.Module):
         out_channels: int,
         kernel_sz: int,
         *,
-        max_compact_kernel_sz: Optional[int] = None,
-        n_levels: Optional[int] = None,
+        max_compact_kernel_sz: int | None = None,
+        n_levels: int | None = None,
         n_gauges: int = 1,
         gauge_type: str = "phi",
-        singularity_lonlat: Optional[tuple[float, float]] = None,
+        singularity_lonlat: tuple[float, float] | None = None,
         ref_direction=None,
         cell_ids=None,
         nest: bool = True,
         ellipsoid: str = "WGS84",
-        radius_deg: Optional[float] = None,
-        sigma_deg: Optional[float] = None,
+        radius_deg: float | None = None,
+        sigma_deg: float | None = None,
         weight_norm: str = "l1",
         up_norm: str = "col_l1",
         use_norm: bool = False,
+        normalization: str = "target",
         dtype: torch.dtype = torch.float32,
-        device: Optional[Union[str, torch.device]] = None,
-        cache_dir: "Path | str | None" = _DEFAULT_CACHE_DIR,
+        device: str | torch.device | None = None,
+        cache_dir: Path | str | None = _DEFAULT_CACHE_DIR,
     ) -> None:
         ellipsoid = canonicalize_ellipsoid(ellipsoid)
         super().__init__()
+        if normalization not in ("target", "source"):
+            raise ValueError("normalization must be 'target' or 'source'")
+        self.normalization = str(normalization)
+        self._source_cache = None
 
         if isinstance(level, bool) or int(level) != level or int(level) < 0:
             raise ValueError("level must be an integer >= 0")
         self.level = int(level)
-        self.nside = 2 ** self.level
+        self.nside = 2**self.level
         if int(in_channels) < 1 or int(out_channels) < 1:
             raise ValueError("in_channels and out_channels must be positive")
         if not nest:
@@ -360,9 +381,7 @@ class LargeConv(nn.Module):
             groups = min(8, total_channels)
             while total_channels % groups != 0 and groups > 1:
                 groups -= 1
-            self.norm = nn.GroupNorm(groups, total_channels).to(
-                device=resolved_device, dtype=dtype
-            )
+            self.norm = nn.GroupNorm(groups, total_channels).to(device=resolved_device, dtype=dtype)
         else:
             self.norm = None
 
@@ -394,9 +413,7 @@ class LargeConv(nn.Module):
             if bias is None:
                 self.bias.zero_()
             else:
-                bias_tensor = torch.as_tensor(
-                    bias, dtype=self.dtype, device=self.device
-                ).ravel()
+                bias_tensor = torch.as_tensor(bias, dtype=self.dtype, device=self.device).ravel()
                 if bias_tensor.numel() != self.bias.numel():
                     raise ValueError(f"bias must contain {self.bias.numel()} values")
                 self.bias.copy_(bias_tensor)
@@ -427,11 +444,11 @@ class LargeConv(nn.Module):
                 )
             mine = _layer_options(self)
             if mine != plan.options:
-                names = ("level", "ellipsoid", "radius_deg", "sigma_deg",
-                         "weight_norm", "up_norm")
+                names = ("level", "ellipsoid", "radius_deg", "sigma_deg", "weight_norm", "up_norm")
                 diff = ", ".join(
                     f"{k}={a!r} (plan: {b!r})"
-                    for k, a, b in zip(names, mine, plan.options) if a != b
+                    for k, a, b in zip(names, mine, plan.options)
+                    if a != b
                 )
                 raise ValueError(
                     f"the plan was measured with other options than this layer: {diff}; "
@@ -465,23 +482,23 @@ class LargeConv(nn.Module):
     def from_gaussian(
         cls,
         level: int,
-        sigma: Optional[float] = None,
+        sigma: float | None = None,
         cell_ids=None,
         *,
-        sigma_m: Optional[float] = None,
+        sigma_m: float | None = None,
         channels: int = 1,
-        reference_cell: Optional[int] = None,
-        max_levels: Optional[int] = None,
+        reference_cell: int | None = None,
+        max_levels: int | None = None,
         patch_depth: int = 8,
         ellipsoid: str = "WGS84",
-        radius_deg: Optional[float] = None,
-        sigma_deg: Optional[float] = None,
+        radius_deg: float | None = None,
+        sigma_deg: float | None = None,
         weight_norm: str = "l1",
         up_norm: str = "col_l1",
         dtype: torch.dtype = torch.float32,
-        device: Optional[Union[str, torch.device]] = None,
+        device: str | torch.device | None = None,
         **kwargs,
-    ) -> "LargeConv":
+    ) -> LargeConv:
         """Gaussian smoothing layer of width ``sigma`` (radians, one-axis RMS).
 
         The width is given in radians as ``sigma`` or in metres as
@@ -503,32 +520,77 @@ class LargeConv(nn.Module):
             # here, so that a wide-domain warning points at the caller
             reference_cell = _centre_cell(level, cell_ids, str(ellipsoid))
         plan = gaussian_plan(
-            level, sigma, sigma_m=sigma_m, max_levels=max_levels, ellipsoid=ellipsoid,
-            radius_deg=radius_deg, sigma_deg=sigma_deg, weight_norm=weight_norm,
-            up_norm=up_norm, patch_depth=patch_depth,
-            reference_cell=reference_cell, cell_ids=cell_ids,
+            level,
+            sigma,
+            sigma_m=sigma_m,
+            max_levels=max_levels,
+            ellipsoid=ellipsoid,
+            radius_deg=radius_deg,
+            sigma_deg=sigma_deg,
+            weight_norm=weight_norm,
+            up_norm=up_norm,
+            patch_depth=patch_depth,
+            reference_cell=reference_cell,
+            cell_ids=cell_ids,
         )
         layer = cls(
-            level, channels, channels, plan.fine_kernel_sz, n_levels=plan.n_levels,
-            cell_ids=cell_ids, ellipsoid=ellipsoid, radius_deg=radius_deg,
-            sigma_deg=sigma_deg, weight_norm=weight_norm, up_norm=up_norm,
-            dtype=dtype, device=device, **kwargs,
+            level,
+            channels,
+            channels,
+            plan.fine_kernel_sz,
+            n_levels=plan.n_levels,
+            cell_ids=cell_ids,
+            ellipsoid=ellipsoid,
+            radius_deg=radius_deg,
+            sigma_deg=sigma_deg,
+            weight_norm=weight_norm,
+            up_norm=up_norm,
+            dtype=dtype,
+            device=device,
+            **kwargs,
         )
         layer.set_gaussian_kernel(plan)
         layer.gaussian_plan = plan
         return layer
 
-    def forward(self, x: ArrayLike) -> ArrayLike:
-        tensor, is_numpy, was_1d = _prepare_input(
-            x,
-            device=self.device,
-            dtype=self.dtype,
-            in_channels=self.in_channels,
-            n_pixels=self.n_pixels,
-        )
-        tensor = tensor.index_select(-1, self._input_sort)
-        batch_size, channels, _ = tensor.shape
+    def _source_sums(self) -> torch.Tensor:
+        """Column sums ``A^T 1`` of the linear part, ``[C_in, N]`` (sorted order).
 
+        One adjoint pass: the gradient of ``sum(A x)`` with respect to ``x``
+        is ``A^T 1`` whatever ``x``, since ``A`` is linear.  Cached while the
+        kernel is unchanged; recomputed and kept in the graph when the kernel
+        is trained.
+        """
+        w = self.conv.weight
+        train = torch.is_grad_enabled() and w.requires_grad
+        # the weight object (weakly held), its storage and its version: a
+        # change through .data keeps _version but the cache is then rebuilt
+        # whenever the storage or the object changes; in-place updates under
+        # no_grad, set_compact_kernel and load_state_dict bump _version
+        key = (w._version, w.data_ptr(), w.device, w.dtype)
+        cache = self._source_cache
+        if not train and cache is not None and cache[0]() is w and cache[1] == key:
+            return cache[2]
+        with torch.inference_mode(False), torch.enable_grad():
+            probe = torch.zeros(
+                1,
+                self.in_channels,
+                self.n_pixels,
+                device=w.device,
+                dtype=w.dtype,
+                requires_grad=True,
+            )
+            out = self._linear(probe)
+            (s,) = torch.autograd.grad(out.sum(), probe, create_graph=train)
+        s = s[0]
+        if not train:
+            s = s.detach()
+            self._source_cache = (weakref.ref(w), key, s)
+        return s
+
+    def _linear(self, tensor: torch.Tensor) -> torch.Tensor:
+        """Down, compact convolution and Up on ``[B, C, N]`` in sorted order."""
+        batch_size, channels, _ = tensor.shape
         for down in self.down_layers:
             flattened = tensor.reshape(batch_size * channels, tensor.shape[-1])
             flattened, _ = down(flattened)
@@ -541,7 +603,25 @@ class LargeConv(nn.Module):
             flattened = tensor.reshape(batch_size * output_channels, tensor.shape[-1])
             flattened, _ = up(flattened)
             tensor = flattened.reshape(batch_size, output_channels, -1)
+        return tensor
 
+    def forward(self, x: ArrayLike) -> ArrayLike:
+        tensor, is_numpy, was_1d = _prepare_input(
+            x,
+            device=self.device,
+            dtype=self.dtype,
+            in_channels=self.in_channels,
+            n_pixels=self.n_pixels,
+        )
+        tensor = tensor.index_select(-1, self._input_sort)
+        if self.normalization == "source":
+            s = self._source_sums()
+            # a cell that gives (almost) nothing away keeps nothing to give
+            keep = s.abs() > 1e-6 * s.abs().amax()
+            tensor = tensor * torch.where(
+                keep, 1.0 / torch.where(keep, s, torch.ones_like(s)), torch.zeros_like(s)
+            )
+        tensor = self._linear(tensor)
         tensor = tensor.index_select(-1, self._input_unsort)
         tensor = tensor + self.bias.view(1, -1, 1)
         if self.use_norm and self.norm is not None:
@@ -553,7 +633,7 @@ class LargeConv(nn.Module):
             f"level={self.level}, nside={self.nside}, in={self.in_channels}, out={self.out_channels}, "
             f"requested_kernel={self.kernel_sz}, compact_kernel={self.compact_kernel_sz}, "
             f"levels={self.n_levels}, effective_kernel={self.effective_kernel_sz}, "
-            f"gauges={self.G}, partial={self.partial}"
+            f"gauges={self.G}, partial={self.partial}, normalization={self.normalization!r}"
         )
 
 
@@ -606,9 +686,7 @@ def _patch(level, depth, ellipsoid, parent=None):
     ids = parent * 4**depth + np.arange(4**depth, dtype=np.int64)
     lon, lat = hgn.healpix_to_lonlat(ids, level, ellipsoid=ellipsoid)
     lon, lat = np.deg2rad(lon), np.deg2rad(lat)
-    xyz = np.stack(
-        [np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)], axis=-1
-    )
+    xyz = np.stack([np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)], axis=-1)
     centre = int(np.argmax(xyz @ xyz.mean(axis=0)))
     dist = np.arccos(np.clip(xyz @ xyz[centre], -1.0, 1.0))
     return ids, centre, dist
@@ -630,8 +708,14 @@ def _edge_distance(level, depth, ellipsoid, parent=None):
 
 
 def _layer_options(layer):
-    return (layer.level, layer.ellipsoid, getattr(layer, "radius_deg", None),
-            getattr(layer, "sigma_deg", None), layer.weight_norm, layer.up_norm)
+    return (
+        layer.level,
+        layer.ellipsoid,
+        getattr(layer, "radius_deg", None),
+        getattr(layer, "sigma_deg", None),
+        layer.weight_norm,
+        layer.up_norm,
+    )
 
 
 def _impulse_width(layer, centre, dist, n_cells):
@@ -645,10 +729,20 @@ def _measure_layer(level, n_levels, depth, kernel_sz, options):
     ellipsoid, radius_deg, sigma_deg, weight_norm, up_norm, parent = options
     ids, centre, dist = _patch(level, depth, ellipsoid, parent)
     layer = LargeConv(
-        level, 1, 1, kernel_sz, n_levels=n_levels, cell_ids=ids,
-        ellipsoid=ellipsoid, radius_deg=radius_deg, sigma_deg=sigma_deg,
-        weight_norm=weight_norm, up_norm=up_norm,
-        dtype=torch.float64, device="cpu", cache_dir=None,
+        level,
+        1,
+        1,
+        kernel_sz,
+        n_levels=n_levels,
+        cell_ids=ids,
+        ellipsoid=ellipsoid,
+        radius_deg=radius_deg,
+        sigma_deg=sigma_deg,
+        weight_norm=weight_norm,
+        up_norm=up_norm,
+        dtype=torch.float64,
+        device="cpu",
+        cache_dir=None,
     )
     return layer, centre, dist, ids.size
 
@@ -668,9 +762,7 @@ def _centre_cell(level, cell_ids, ellipsoid, stacklevel=2):
         raise ValueError("cell_ids contain invalid identifiers")
     lon, lat = hgn.healpix_to_lonlat(ids, level, ellipsoid=ellipsoid)
     lon, lat = np.deg2rad(lon), np.deg2rad(lat)
-    xyz = np.stack(
-        [np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)], axis=-1
-    )
+    xyz = np.stack([np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)], axis=-1)
     k = int(np.argmax(xyz @ xyz.mean(axis=0)))
     spread = float(np.degrees(np.arccos(np.clip(np.min(xyz @ xyz[k]), -1.0, 1.0))))
     if spread > _WIDE_DOMAIN_DEG:
@@ -684,9 +776,7 @@ def _centre_cell(level, cell_ids, ellipsoid, stacklevel=2):
     return int(ids[k])
 
 
-def _options(
-    ellipsoid, radius_deg, sigma_deg, weight_norm, up_norm, level, depth, reference_cell
-):
+def _options(ellipsoid, radius_deg, sigma_deg, weight_norm, up_norm, level, depth, reference_cell):
     parent_level = level - depth
     parent = 5 if parent_level == 0 else 5 * 4**parent_level + 3 * 4 ** (parent_level - 1)
     if reference_cell is not None:
@@ -709,12 +799,12 @@ def down_up_blur(
     n_levels: int,
     *,
     ellipsoid: str = "WGS84",
-    radius_deg: Optional[float] = None,
-    sigma_deg: Optional[float] = None,
+    radius_deg: float | None = None,
+    sigma_deg: float | None = None,
     weight_norm: str = "l1",
     up_norm: str = "col_l1",
     patch_depth: int = 8,
-    reference_cell: Optional[int] = None,
+    reference_cell: int | None = None,
 ) -> float:
     """Narrowest response of a :class:`LargeConv` with ``n_levels`` levels.
 
@@ -768,15 +858,11 @@ def _calibration(level, n_levels, depth, options):
     kernel_sz = (2 * radius) * 2**n_levels + 1
     layer, centre, dist, n = _measure_layer(level, n_levels, depth, kernel_sz, options)
     assert layer.compact_kernel_sz == 2 * radius + 1
-    sigmas = np.arange(
-        0.0, _COMPACT_SIGMA_MAX + 0.5 * _COMPACT_SIGMA_STEP, _COMPACT_SIGMA_STEP
-    )
+    sigmas = np.arange(0.0, _COMPACT_SIGMA_MAX + 0.5 * _COMPACT_SIGMA_STEP, _COMPACT_SIGMA_STEP)
     widths = np.empty_like(sigmas)
     for k, sc in enumerate(sigmas):
         if sc == 0.0:
-            layer.set_compact_kernel(
-                np.eye(1, layer.conv.P, layer.conv.P // 2).reshape(1, 1, -1)
-            )
+            layer.set_compact_kernel(np.eye(1, layer.conv.P, layer.conv.P // 2).reshape(1, 1, -1))
         else:
             layer.set_gaussian_kernel(sc)
         widths[k] = _impulse_width(layer, centre, dist, n)
@@ -831,17 +917,17 @@ def _resolve_sigma(level: int, sigma, sigma_m) -> float:
 
 def gaussian_plan(
     level: int,
-    sigma: Optional[float] = None,
+    sigma: float | None = None,
     *,
-    sigma_m: Optional[float] = None,
-    max_levels: Optional[int] = None,
+    sigma_m: float | None = None,
+    max_levels: int | None = None,
     ellipsoid: str = "WGS84",
-    radius_deg: Optional[float] = None,
-    sigma_deg: Optional[float] = None,
+    radius_deg: float | None = None,
+    sigma_deg: float | None = None,
     weight_norm: str = "l1",
     up_norm: str = "col_l1",
     patch_depth: int = 8,
-    reference_cell: Optional[int] = None,
+    reference_cell: int | None = None,
     cell_ids=None,
 ) -> GaussianPlan:
     """Levels and compact Gaussian that give a response of width ``sigma``.
@@ -907,7 +993,8 @@ def gaussian_plan(
     if sigma > edge / _EDGE_SIGMAS:
         hint = (
             f"use patch_depth={depth + 1} (4 times more cells, slower calibration)"
-            if depth < level else "use a larger level"
+            if depth < level
+            else "use a larger level"
         )
         raise ValueError(
             f"sigma={_fmt_width(level, sigma)} is too wide for the calibration patch "
@@ -960,7 +1047,6 @@ def _fmt_width(level: int, width: float) -> str:
 def _nominal_cell(level: int) -> float:
     """Nominal cell size ``sqrt(4 pi / 12) / 2**level`` in radians."""
     return math.sqrt(4.0 * math.pi / 12.0) / 2**level
-
 
 
 __all__ = ["LargeConv", "GaussianPlan", "down_up_blur", "gaussian_plan"]

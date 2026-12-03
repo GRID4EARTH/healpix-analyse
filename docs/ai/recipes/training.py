@@ -52,7 +52,7 @@ def make_data(level, cell_ids, n, cloud_fraction=0.2):
     coarse = np.unique(np.asarray(cell_ids) // 16)
     up1 = HealPixUp(level - 2, cell_ids=coarse, device="cpu")
     up2 = HealPixUp(level - 1, cell_ids=np.unique(np.asarray(cell_ids) // 4), device="cpu")
-    clean = up2(up1(torch.randn(n, len(coarse)))[0])[0][:, None]     # [n, 1, N]
+    clean = up2(up1(torch.randn(n, len(coarse)))[0])[0][:, None]  # [n, 1, N]
     noisy = clean + 0.3 * torch.randn_like(clean)
     clouds = torch.rand(n, 1, len(cell_ids)) < cloud_fraction
     noisy[clouds] = float("nan")
@@ -64,15 +64,15 @@ class Denoiser(nn.Module):
         super().__init__()
         self.conv1 = HealPixConv(level, 2, width, kernel_sz=3, cell_ids=cell_ids, device=DEVICE)
         self.norm1 = HealPixGroupNorm(4, width)
-        self.mix = nn.Linear(width, width)          # per-cell channel mixing (bf16 under autocast)
+        self.mix = nn.Linear(width, width)  # per-cell channel mixing (bf16 under autocast)
         self.conv2 = HealPixConv(level, width, 1, kernel_sz=3, cell_ids=cell_ids, device=DEVICE)
 
-    def forward(self, x):                           # x [B, 1, N], NaN = missing
-        mask = torch.isfinite(x[:, 0])              # [B, N]
+    def forward(self, x):  # x [B, 1, N], NaN = missing
+        mask = torch.isfinite(x[:, 0])  # [B, N]
         h = torch.cat([torch.nan_to_num(x), mask[:, None].to(x.dtype)], dim=1)
         h = torch.relu(self.norm1(self.conv1(h), mask))
         h = self.mix(h.transpose(1, 2)).transpose(1, 2)
-        return self.conv2(h)                        # bf16 on CUDA + Triton, float32 on CPU
+        return self.conv2(h)  # bf16 on CUDA + Triton, float32 on CPU
 
 
 def masked_mse(pred, target, valid):
@@ -87,15 +87,21 @@ def main(level=4, steps=40):
     loader = DataLoader(TensorDataset(noisy, clean), batch_size=8, shuffle=True)
 
     # geometric augmentation: one plan per batch, applied to input and target
-    geom = HealPixAugment([RandomShift(0.05),            # up to 0.05 rad on the sphere
-                           RandomRotation(math.pi),      # any angle about the domain centre
-                           RandomZoom((0.8, 1.25)),      # log-uniform per sample
-                           RandomFlip()],                # east-west mirror, p = 0.5
-                          level=level, cell_ids=cell_ids).to(DEVICE)
+    geom = HealPixAugment(
+        [
+            RandomShift(0.05),  # up to 0.05 rad on the sphere
+            RandomRotation(math.pi),  # any angle about the domain centre
+            RandomZoom((0.8, 1.25)),  # log-uniform per sample
+            RandomFlip(),
+        ],  # east-west mirror, p = 0.5
+        level=level,
+        cell_ids=cell_ids,
+    ).to(DEVICE)
     # synthetic gaps on the input only: 20 % of the 16-cell NESTED blocks set to NaN
-    gaps = HealPixAugment([RandomMask(0.2, block=16, fill=float("nan"))],
-                          level=level, cell_ids=cell_ids).to(DEVICE)
-    gen = torch.Generator().manual_seed(0)              # reproducible draws
+    gaps = HealPixAugment(
+        [RandomMask(0.2, block=16, fill=float("nan"))], level=level, cell_ids=cell_ids
+    ).to(DEVICE)
+    gen = torch.Generator().manual_seed(0)  # reproducible draws
 
     model = Denoiser(level, cell_ids).to(DEVICE)
     opt = torch.optim.AdamW(model.parameters(), lr=3e-3)
@@ -104,8 +110,8 @@ def main(level=4, steps=40):
         for x, y in loader:
             x, y = x.to(DEVICE), y.to(DEVICE)
             plan = geom.sample(x.shape[0], generator=gen)
-            xa, ya = plan.apply(x), plan.apply(y)       # same draw, bilinear for both
-            x_in = gaps(xa.x, generator=gen).x          # NaN outside the domain and in the gaps
+            xa, ya = plan.apply(x), plan.apply(y)  # same draw, bilinear for both
+            x_in = gaps(xa.x, generator=gen).x  # NaN outside the domain and in the gaps
             with torch.autocast(device_type=DEVICE, dtype=torch.bfloat16):
                 pred = model(x_in)
             # score every cell where the augmented target exists (valid=False outside)

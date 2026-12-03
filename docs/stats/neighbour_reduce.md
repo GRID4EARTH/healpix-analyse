@@ -35,7 +35,7 @@ For example,
 
 ```python
 cell_ids = [10, 11, 12]
-values   = [2.0, 4.0, 1000.0]
+values = [2.0, 4.0, 1000.0]
 ```
 
 means:
@@ -53,7 +53,7 @@ cell 12 -> 1000.0
 If `domain` is omitted,
 
 ```python
-domain=None
+domain = None
 ```
 
 is equivalent to using all input cells:
@@ -93,8 +93,8 @@ For example:
 
 ```python
 cell_ids = [10, 11, 12]
-values   = [2.0, 4.0, 1000.0]
-domain   = [10, 11]
+values = [2.0, 4.0, 1000.0]
+domain = [10, 11]
 ```
 
 Assume that the geometrical neighbourhood around cell `11` is
@@ -125,7 +125,7 @@ This rule is important for regional or masked HEALPix datasets. The library does
 By default,
 
 ```python
-include_self=True
+include_self = True
 ```
 
 and the target cell participates in its own neighbourhood reduction.
@@ -133,7 +133,7 @@ and the target cell participates in its own neighbourhood reduction.
 With
 
 ```python
-include_self=False
+include_self = False
 ```
 
 the target cell is explicitly removed from the effective neighbourhood.
@@ -228,11 +228,13 @@ builds a new one at every call):
 from healpix_analyse import HealPixNeighbourReducer
 
 reducer = HealPixNeighbourReducer(
-    cell_ids, refinement_level=17, radius_m=240.0,
+    cell_ids,
+    refinement_level=17,
+    radius_m=240.0,
 )
 med = reducer(values, reduction="median")
 p_max = reducer(values, reduction="max")
-reducer.output_cell_ids          # the domain, in output order
+reducer.output_cell_ids  # the domain, in output order
 ```
 
 ## Differentiability, missing values and cost

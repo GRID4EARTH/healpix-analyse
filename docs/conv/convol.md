@@ -52,25 +52,25 @@ import numpy as np
 import torch
 from healpix_analyse.convol import HealPixConv
 
-level      = 6                         # Grid4Earth resolution level
-nside      = 2**level                  # internal HEALPix resolution
-npix       = 12 * nside ** 2           # 49 152 pixels
+level = 6  # Grid4Earth resolution level
+nside = 2**level  # internal HEALPix resolution
+npix = 12 * nside**2  # 49 152 pixels
 in_ch, out_ch = 3, 16
 
 # --- build the layer (geometry precomputed here) ---
 conv = HealPixConv(
-    level       = level,
-    in_channels = in_ch,
-    out_channels= out_ch,
-    kernel_sz   = 3,          # 3×3 = 9 stencil points
-    n_gauges    = 4,          # G=4 gauge orientations
-    gauge_type  = "projected_ref",
-    singularity_lonlat = (84.0, 28.0),   # Himalayas + antipodal Pacific
+    level=level,
+    in_channels=in_ch,
+    out_channels=out_ch,
+    kernel_sz=3,  # 3×3 = 9 stencil points
+    n_gauges=4,  # G=4 gauge orientations
+    gauge_type="projected_ref",
+    singularity_lonlat=(84.0, 28.0),  # Himalayas + antipodal Pacific
 )
 
 # --- forward pass (differentiable) ---
-x = torch.randn(8, in_ch, npix)         # batch of 8 maps
-y = conv(x)                             # [8, G*out_ch, npix] = [8, 64, 49152]
+x = torch.randn(8, in_ch, npix)  # batch of 8 maps
+y = conv(x)  # [8, G*out_ch, npix] = [8, 64, 49152]
 
 # --- inspect singularity placement ---
 print(conv.singularity_info())
@@ -204,16 +204,18 @@ appears automatically. The full set of four bad points is thus:
 ### Full-sphere convolution, `"phi"` gauge
 
 ```python
-conv = HealPixConv(level=6, in_channels=1, out_channels=32,
-                   kernel_sz=3, n_gauges=1, gauge_type="phi")
-y = conv(x)   # x: [B, 1, 49152]  →  y: [B, 32, 49152]
+conv = HealPixConv(
+    level=6, in_channels=1, out_channels=32, kernel_sz=3, n_gauges=1, gauge_type="phi"
+)
+y = conv(x)  # x: [B, 1, 49152]  →  y: [B, 32, 49152]
 ```
 
 ### Multi-gauge equivariant layer
 
 ```python
-conv = HealPixConv(level=6, in_channels=16, out_channels=16,
-                   kernel_sz=3, n_gauges=4, gauge_type="phi")
+conv = HealPixConv(
+    level=6, in_channels=16, out_channels=16, kernel_sz=3, n_gauges=4, gauge_type="phi"
+)
 # output has G * C_out = 64 channels
 ```
 
@@ -223,7 +225,9 @@ conv = HealPixConv(level=6, in_channels=16, out_channels=16,
 # Singularity pair 1: Amazon basin + Borneo (its antipode)
 # Singularity pair 2: Africa + central Pacific (its antipode)
 conv = HealPixConv(
-    level=6, in_channels=3, out_channels=16,
+    level=6,
+    in_channels=3,
+    out_channels=16,
     gauge_type="two_ref",
     singularity_lonlat=[(-55.0, -10.0), (20.0, 5.0)],
 )
@@ -234,9 +238,11 @@ print(conv.singularity_info())
 
 ```python
 conv = HealPixConv(
-    level=6, in_channels=5, out_channels=32,
+    level=6,
+    in_channels=5,
+    out_channels=32,
     gauge_type="projected_ref",
-    singularity_lonlat=(-160.0, 0.0),   # central Pacific + Indian Ocean antipode
+    singularity_lonlat=(-160.0, 0.0),  # central Pacific + Indian Ocean antipode
 )
 ```
 
@@ -247,11 +253,11 @@ import healpix_geo
 
 level = 6
 nside = 2**level
-cell_ids, _, _ = healpix_geo.nested.cone_coverage(
-    (0.0, 45.0), 20.0, level, ellipsoid="WGS84"
-)
+cell_ids, _, _ = healpix_geo.nested.cone_coverage((0.0, 45.0), 20.0, level, ellipsoid="WGS84")
 conv = HealPixConv(
-    level=level, in_channels=1, out_channels=8,
+    level=level,
+    in_channels=1,
+    out_channels=8,
     cell_ids=cell_ids,
 )
 x_patch = torch.randn(4, 1, len(cell_ids))
@@ -286,11 +292,12 @@ earlier versions did. Without missing pixels, the result is the same as the
 default.
 
 ```python
-conv = HealPixConv(level=6, in_channels=1, out_channels=8, kernel_sz=5,
-                   cell_ids=cell_ids, missing="local_mean")
-y = conv(x_with_nan)                     # NaN completed, finite output
-y = conv(x, mask=valid)                  # or an explicit mask in [0, 1]
-z, cov = conv.completed_stencil(x_with_nan)   # [B, C, G, N, P] values and valid fraction
+conv = HealPixConv(
+    level=6, in_channels=1, out_channels=8, kernel_sz=5, cell_ids=cell_ids, missing="local_mean"
+)
+y = conv(x_with_nan)  # NaN completed, finite output
+y = conv(x, mask=valid)  # or an explicit mask in [0, 1]
+z, cov = conv.completed_stencil(x_with_nan)  # [B, C, G, N, P] values and valid fraction
 ```
 
 `completed_stencil` returns the values the kernel multiplies and the valid
@@ -317,13 +324,13 @@ the fine cells, in the order of `cell_ids`.
 from healpix_analyse.convol import HealPixConv, HealPixConvTranspose
 
 level, G = 7, 4
-enc = HealPixConv(level, 16, 32, kernel_sz=3, n_gauges=G, stride=2)       # level 7 -> 6
-dec = HealPixConvTranspose(level, 32, 16, kernel_sz=3, n_gauges=G)        # level 6 -> 7
+enc = HealPixConv(level, 16, 32, kernel_sz=3, n_gauges=G, stride=2)  # level 7 -> 6
+dec = HealPixConvTranspose(level, 32, 16, kernel_sz=3, n_gauges=G)  # level 6 -> 7
 
 x = torch.randn(8, 16, 12 * 4**level)
-h = enc(x)                      # [8, G*32, 12 * 4**6], on enc.cell_ids_out
-z = dec(h)                      # [8, 16, 12 * 4**7]
-dec.weight = enc.weight         # optional: tie the decoder to the encoder
+h = enc(x)  # [8, G*32, 12 * 4**6], on enc.cell_ids_out
+z = dec(h)  # [8, 16, 12 * 4**7]
+dec.weight = enc.weight  # optional: tie the decoder to the encoder
 ```
 
 **Definition of the strided output.** Output `k` is the stride-1
@@ -363,8 +370,8 @@ deterministic by default.
 ```python
 conv = HealPixConv(level=5, in_channels=1, out_channels=1, kernel_sz=3)
 W = np.zeros((1, 1, 9), dtype=np.float32)
-W[0, 0, 4]              = 0.5       # centre
-W[0, 0, [0,1,2,3,5,6,7,8]] = 0.5/8 # ring
+W[0, 0, 4] = 0.5  # centre
+W[0, 0, [0, 1, 2, 3, 5, 6, 7, 8]] = 0.5 / 8  # ring
 conv.set_kernel(W, requires_grad=False)
 ```
 
@@ -372,8 +379,11 @@ conv.set_kernel(W, requires_grad=False)
 
 ```python
 conv = HealPixConv(
-    level=6, in_channels=16, out_channels=16,
-    n_gauges=4, use_norm=True,
+    level=6,
+    in_channels=16,
+    out_channels=16,
+    n_gauges=4,
+    use_norm=True,
 )
 # The output is already passed through GroupNorm then ReLU inside forward()
 ```
@@ -382,7 +392,7 @@ conv = HealPixConv(
 
 ```python
 x_np = np.random.randn(49152).astype(np.float32)
-y_np = conv(x_np)   # returns np.ndarray, same shape policy as input
+y_np = conv(x_np)  # returns np.ndarray, same shape policy as input
 ```
 
 ---
@@ -396,23 +406,23 @@ HealPixConv(
     level,
     in_channels,
     out_channels,
-    kernel_sz          = 3,
-    n_gauges           = 1,
-    gauge_type         = "phi",
-    singularity_lonlat = None,
-    ref_direction      = None,
-    cell_ids           = None,
-    nest               = True,
-    use_norm           = False,
-    device             = None,
-    ellipsoid          = "WGS84",
-    dtype              = torch.float32,
-    cache_dir          = <default>,   # $HEALPIXCONV_CACHE or ~/.cache/healpixconv
-    missing            = "centre",
-    local_mean_weights = None,
-    backend            = "auto",
-    deterministic      = True,
-    stride             = 1,
+    kernel_sz=3,
+    n_gauges=1,
+    gauge_type="phi",
+    singularity_lonlat=None,
+    ref_direction=None,
+    cell_ids=None,
+    nest=True,
+    use_norm=False,
+    device=None,
+    ellipsoid="WGS84",
+    dtype=torch.float32,
+    cache_dir=DEFAULT_CACHE_DIR,  # $HEALPIXCONV_CACHE or ~/.cache/healpixconv
+    missing="centre",
+    local_mean_weights=None,
+    backend="auto",
+    deterministic=True,
+    stride=1,
 )
 ```
 
@@ -499,7 +509,7 @@ Apply the gauge-equivariant spherical convolution.
 
 ```python
 y = conv(x)
-y = conv(x, mask=valid)        # missing="local_mean" only
+y = conv(x, mask=valid)  # missing="local_mean" only
 ```
 
 **Parameters:**
@@ -540,8 +550,8 @@ conv.set_kernel(W, bias=None, requires_grad=False)
 
 ```python
 W = np.zeros((1, 1, 9), dtype=np.float32)
-W[0, 0, 4]              = 0.5          # centre point (index 4 in a 3×3 grid)
-W[0, 0, [0,1,2,3,5,6,7,8]] = 0.5 / 8  # 8 neighbours equally weighted
+W[0, 0, 4] = 0.5  # centre point (index 4 in a 3×3 grid)
+W[0, 0, [0, 1, 2, 3, 5, 6, 7, 8]] = 0.5 / 8  # 8 neighbours equally weighted
 conv.set_kernel(W)
 ```
 
@@ -655,4 +665,3 @@ A stencil point whose bilinear neighbours are not in `cell_ids` takes the
 neighbours of the centre point of the same stencil: at the edge of a regional
 domain the missing samples are silently replaced by the centre value. Include a
 margin around the area of interest.
-

@@ -42,6 +42,7 @@ default   the constructor defaults of the installed version
 csr       ``backend="csr"``: the CSR reference (versions with backends)
 torch     ``backend="torch"``: ELL with the PyTorch gather (versions with backends)
 """
+
 from __future__ import annotations
 
 import argparse
@@ -72,7 +73,7 @@ ROWS = {
 def regional_patch(level, face=4):
     """A quarter of base face ``face`` at ``level``: sorted, complete parents."""
     n = 4 ** (level - 1)
-    start = face * 4 ** level
+    start = face * 4**level
     return np.arange(start, start + n, dtype=np.int64)
 
 
@@ -148,10 +149,15 @@ def peak_mem(fn, device):
 
 def _package_info():
     import healpix_analyse
+
     path = os.path.dirname(os.path.dirname(os.path.abspath(healpix_analyse.__file__)))
     try:
-        commit = subprocess.run(["git", "-C", path, "rev-parse", "--short", "HEAD"],
-                                capture_output=True, text=True, timeout=10).stdout.strip()
+        commit = subprocess.run(
+            ["git", "-C", path, "rev-parse", "--short", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        ).stdout.strip()
     except Exception:  # noqa: BLE001
         commit = ""
     return path, commit
@@ -159,7 +165,9 @@ def _package_info():
 
 def _has_backend():
     import inspect
+
     from healpix_analyse.down import HealPixDown
+
     return "backend" in inspect.signature(HealPixDown).parameters
 
 
@@ -198,11 +206,22 @@ def cmd_run(args):
         ids = None if args.domain == "full" else regional_patch(level)
         for op in args.ops:
             name = f"{op} L{level} {args.domain} rows{rows[level]} {args.dtype}"
-            rec = dict(label=args.label, commit=commit, package=path, config=name, op=op,
-                       level=level, domain=args.domain, rows=rows[level], device=str(device),
-                       dtype=args.dtype, torch=torch.__version__,
-                       gpu=torch.cuda.get_device_name(device) if device.type == "cuda" else None,
-                       threads=torch.get_num_threads(), results={})
+            rec = dict(
+                label=args.label,
+                commit=commit,
+                package=path,
+                config=name,
+                op=op,
+                level=level,
+                domain=args.domain,
+                rows=rows[level],
+                device=str(device),
+                dtype=args.dtype,
+                torch=torch.__version__,
+                gpu=torch.cuda.get_device_name(device) if device.type == "cuda" else None,
+                threads=torch.get_num_threads(),
+                results={},
+            )
             for variant in args.variants:
                 r = {}
                 try:
@@ -212,8 +231,9 @@ def cmd_run(args):
                         continue
                     sync(device)
                     r["build_s"] = time.perf_counter() - t0
-                    r["buffers_MiB"] = sum(b.numel() * b.element_size()
-                                           for b in layer.buffers()) / 2**20
+                    r["buffers_MiB"] = (
+                        sum(b.numel() * b.element_size() for b in layer.buffers()) / 2**20
+                    )
                     x = torch.randn(rows[level], layer.N_in, device=device).to(dtype)
 
                     def fwd():
@@ -231,7 +251,7 @@ def cmd_run(args):
                     io = rows[level] * (layer.N_in + n_out) * es
                     op_bytes = r["buffers_MiB"] * 2**20
                     if op.startswith("down_smooth") or op == "up_smooth":
-                        op_bytes /= 2           # the forward reads one of the two operators
+                        op_bytes /= 2  # the forward reads one of the two operators
                     r["min_bytes_fwd"] = io + op_bytes
                     r["fwd_ms"] = 1e3 * timeit(fwd, device, args.reps)
                     r["fwd_peak_MiB"] = peak_mem(fwd, device)
@@ -253,8 +273,11 @@ def cmd_run(args):
 
 def _load(path):
     with open(path) as f:
-        return {r["config"]: r for r in (json.loads(line) for line in f if line.startswith("{"))
-                if "config" in r}
+        return {
+            r["config"]: r
+            for r in (json.loads(line) for line in f if line.startswith("{"))
+            if "config" in r
+        }
 
 
 def _fmt_ms(v):
@@ -272,9 +295,11 @@ def _ratio(a, b):
 def cmd_table(args):
     before, after = _load(args.before), _load(args.after)
     va, vb = args.variant_before, args.variant_after
-    print("| Operator | before fwd / fwd+bwd (ms) | before peak / buffers (MiB) "
-          "| after fwd / fwd+bwd (ms) | after peak / buffers (MiB) "
-          "| speed-up fwd / fwd+bwd | peak ratio |")
+    print(
+        "| Operator | before fwd / fwd+bwd (ms) | before peak / buffers (MiB) "
+        "| after fwd / fwd+bwd (ms) | after peak / buffers (MiB) "
+        "| speed-up fwd / fwd+bwd | peak ratio |"
+    )
     print("|---|---|---|---|---|---|---|")
     for name, ra in before.items():
         rb = after.get(name)
@@ -292,13 +317,20 @@ def cmd_table(args):
             continue
         sp = f"{_ratio(a['fwd_ms'], b['fwd_ms'])} / {_ratio(a['fwdbwd_ms'], b['fwdbwd_ms'])}"
         mr = _ratio(a["fwdbwd_peak_MiB"], b["fwdbwd_peak_MiB"])
-        print(f"| {name} | {_fmt_ms(a['fwd_ms'])} / {_fmt_ms(a['fwdbwd_ms'])} "
-              f"| {_fmt_mib(a['fwdbwd_peak_MiB'])} / {_fmt_mib(a['buffers_MiB'])} "
-              f"| {after_t} | {after_m} | {sp} | {mr} |")
+        print(
+            f"| {name} | {_fmt_ms(a['fwd_ms'])} / {_fmt_ms(a['fwdbwd_ms'])} "
+            f"| {_fmt_mib(a['fwdbwd_peak_MiB'])} / {_fmt_mib(a['buffers_MiB'])} "
+            f"| {after_t} | {after_m} | {sp} | {mr} |"
+        )
 
 
-PEAK_GBPS = {"A100-SXM4-80GB": 2039, "A100-PCIE-80GB": 1935, "A100 80GB PCIe": 1935,
-             "A100-SXM4-40GB": 1555, "A100-PCIE-40GB": 1555}
+PEAK_GBPS = {
+    "A100-SXM4-80GB": 2039,
+    "A100-PCIE-80GB": 1935,
+    "A100 80GB PCIe": 1935,
+    "A100-SXM4-40GB": 1555,
+    "A100-PCIE-40GB": 1555,
+}
 
 
 def cmd_roofline(args):
@@ -313,8 +345,10 @@ def cmd_roofline(args):
         gpu = rec.get("gpu") or ""
         peak = args.peak or next((v for k, v in PEAK_GBPS.items() if k in gpu), None)
         pct = (lambda v: f"{100 * v / peak:.0f}%") if peak else (lambda v: "n/a")
-        print(f"| {name} | {_fmt_ms(r['fwd_ms'])} | {r['fwd_GBps']:,.0f} | {pct(r['fwd_GBps'])} "
-              f"| {_fmt_ms(r['fwdbwd_ms'])} | {r['fwdbwd_GBps']:,.0f} | {pct(r['fwdbwd_GBps'])} |")
+        print(
+            f"| {name} | {_fmt_ms(r['fwd_ms'])} | {r['fwd_GBps']:,.0f} | {pct(r['fwd_GBps'])} "
+            f"| {_fmt_ms(r['fwdbwd_ms'])} | {r['fwdbwd_GBps']:,.0f} | {pct(r['fwdbwd_GBps'])} |"
+        )
 
 
 def main():
@@ -325,10 +359,15 @@ def main():
     c.add_argument("--levels", type=int, nargs="+", default=[6, 7, 8, 9, 10])
     c.add_argument("--ops", nargs="+", default=list(OPS), choices=OPS)
     c.add_argument("--domain", default="full", choices=["full", "regional"])
-    c.add_argument("--rows", default=None, choices=sorted(ROWS),
-                   help="rows per level (default: gpu on CUDA, cpu otherwise)")
-    c.add_argument("--variants", nargs="+", default=["default"],
-                   choices=["default", "csr", "torch"])
+    c.add_argument(
+        "--rows",
+        default=None,
+        choices=sorted(ROWS),
+        help="rows per level (default: gpu on CUDA, cpu otherwise)",
+    )
+    c.add_argument(
+        "--variants", nargs="+", default=["default"], choices=["default", "csr", "torch"]
+    )
     c.add_argument("--dtype", default="float32")
     c.add_argument("--reps", type=int, default=10)
     c.add_argument("--threads", type=int, default=0)
@@ -342,7 +381,9 @@ def main():
     f = sub.add_parser("roofline")
     f.add_argument("results")
     f.add_argument("--variant", default="default")
-    f.add_argument("--peak", type=float, default=None, help="peak GB/s (default: from the GPU name)")
+    f.add_argument(
+        "--peak", type=float, default=None, help="peak GB/s (default: from the GPU name)"
+    )
     args = ap.parse_args()
     if args.cmd == "run" and args.rows is None:
         args.rows = "gpu" if args.device.startswith("cuda") else "cpu"

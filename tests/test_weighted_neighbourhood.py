@@ -353,10 +353,7 @@ def test_numpy_nan_value_is_excluded():
     )
 
     expected = np.array(
-        [
-            1.0 * 2.0
-            + 3.0 * 8.0
-        ],
+        [1.0 * 2.0 + 3.0 * 8.0],
     )
 
     np.testing.assert_allclose(
@@ -399,16 +396,7 @@ def test_numpy_nan_value_is_removed_from_normalization():
     )
 
     expected = np.array(
-        [
-            (
-                1.0 * 2.0
-                + 3.0 * 8.0
-            )
-            / (
-                1.0
-                + 3.0
-            )
-        ],
+        [(1.0 * 2.0 + 3.0 * 8.0) / (1.0 + 3.0)],
     )
 
     np.testing.assert_allclose(
@@ -541,9 +529,7 @@ def test_numpy_empty_neighbour_dimension():
         np.zeros(2),
     )
 
-    assert np.all(
-        np.isnan(normalized)
-    )
+    assert np.all(np.isnan(normalized))
 
 
 def test_numpy_multidimensional_values():

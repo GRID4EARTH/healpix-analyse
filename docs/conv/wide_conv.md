@@ -14,11 +14,15 @@ import numpy as np
 from healpix_analyse import HealPixWideConv
 
 conv = HealPixWideConv.from_radial(
-    lambda r: np.exp(-r / 500.0),        # r in metres
-    level=17, n=64, lon=2.3198, lat=48.8704,
-    Jmax=6, compact_kernel_sz=5,
+    lambda r: np.exp(-r / 500.0),  # r in metres
+    level=17,
+    n=64,
+    lon=2.3198,
+    lat=48.8704,
+    Jmax=6,
+    compact_kernel_sz=5,
 )
-y = conv(x, cell_ids)                    # x: [N] or [..., N] -> same shape
+y = conv(x, cell_ids)  # x: [N] or [..., N] -> same shape
 ```
 
 That is the whole API. `x` may be numpy or torch, on CPU or GPU; the output
@@ -172,7 +176,11 @@ everywhere (§B.5).
 ```python
 conv = HealPixWideConv.from_function(
     lambda x_m, y_m: np.exp(-np.hypot(x_m / 1500.0, y_m / 400.0)),
-    level=17, n=64, lon=2.3198, lat=48.8704, Jmax=6,
+    level=17,
+    n=64,
+    lon=2.3198,
+    lat=48.8704,
+    Jmax=6,
 )
 ```
 
@@ -186,8 +194,13 @@ ground, not about pixel indices.
 
 ```python
 conv = HealPixWideConv.from_grid(
-    raster, pixel_size_m=25.0,           # or (sx, sy)
-    level=17, n=32, lon=2.3198, lat=48.8704, Jmax=6,
+    raster,
+    pixel_size_m=25.0,  # or (sx, sy)
+    level=17,
+    n=32,
+    lon=2.3198,
+    lat=48.8704,
+    Jmax=6,
 )
 ```
 
@@ -215,7 +228,11 @@ Cells falling outside the raster are set to `fill` (default 0) and a
 ```python
 conv = HealPixWideConv.from_radial(
     lambda r_m: np.exp(-r_m / 500.0),
-    level=17, n=64, lon=2.3198, lat=48.8704, Jmax=6,
+    level=17,
+    n=64,
+    lon=2.3198,
+    lat=48.8704,
+    Jmax=6,
 )
 ```
 
@@ -378,7 +395,7 @@ image only, not in the convolution.
 
 ## D. API reference
 
-```python
+```text
 class HealPixWideConv:
 
     def __init__(self, kernel_image, level, *,
@@ -442,9 +459,10 @@ a **different** cell inflates the error badly. Measured: the same setup scored
 
 ```python
 c = conv.reference_centre(cell_ids)
-x = np.zeros(cell_ids.size); x[np.searchsorted(cell_ids, c)] = 1.0
+x = np.zeros(cell_ids.size)
+x[np.searchsorted(cell_ids, c)] = 1.0
 y = conv(x, cell_ids)
-K = conv.kernel_as_field(cell_ids, centre_cell=c)     # the right reference
+K = conv.kernel_as_field(cell_ids, centre_cell=c)  # the right reference
 ```
 
 ---

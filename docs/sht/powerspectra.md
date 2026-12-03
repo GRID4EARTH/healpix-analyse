@@ -25,7 +25,7 @@ is not differentiable (it bins in NumPy), and the harmonic path of the
 ```
 
 ```python
-from healpix_analyse.powerspectra import powerspectra   # DeprecationWarning
+from healpix_analyse.powerspectra import powerspectra  # DeprecationWarning
 
 f, pk = powerspectra(cell_ids, level, data, dx=1.0)
 ```

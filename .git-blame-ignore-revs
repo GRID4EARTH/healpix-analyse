@@ -1,0 +1,4 @@
+# Formatting-only commits, ignored by git blame:
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+# black on the whole repository (#118)
+54e82db52c971f71addb0dafd9ff0c0bc9421c79

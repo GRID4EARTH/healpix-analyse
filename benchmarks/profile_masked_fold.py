@@ -7,6 +7,7 @@ kernel of ``patches.fold(y, index=sel)`` and of the full fold, from
 
     python benchmarks/profile_masked_fold.py
 """
+
 from __future__ import annotations
 
 import torch
@@ -67,8 +68,10 @@ def main():
                 if shift != "noskip":
                     mk, _ = pb.selection_mark(geom, sel.int())
                     frac = f", marked {float(mk[:, :-1].float().mean()):.2f}"
-                print(f"\n== L{cfg['level']} N{cfg['N']} B{B} C{C} keep {keep:.0%} {label}"
-                      f": CUDA total {total:.3f} ms{frac}")
+                print(
+                    f"\n== L{cfg['level']} N{cfg['N']} B{B} C{C} keep {keep:.0%} {label}"
+                    f": CUDA total {total:.3f} ms{frac}"
+                )
                 for t, k in rows[:8]:
                     print(f"   {t:8.3f} ms  {k}")
         pb.MASKED_FOLD_SKIP = True
@@ -76,8 +79,10 @@ def main():
         geom._footprint = None
         yf = torch.randn(B, hp.M, hp.G, C, cfg["N"], cfg["N"], device=dev)
         rows = kernel_table(lambda: hp.fold(yf))
-        print(f"\n== L{cfg['level']} N{cfg['N']} full fold: CUDA total "
-              f"{sum(r[0] for r in rows):.3f} ms")
+        print(
+            f"\n== L{cfg['level']} N{cfg['N']} full fold: CUDA total "
+            f"{sum(r[0] for r in rows):.3f} ms"
+        )
         for t, k in rows[:6]:
             print(f"   {t:8.3f} ms  {k}")
 

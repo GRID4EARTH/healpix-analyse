@@ -36,7 +36,6 @@ from __future__ import annotations
 import math
 import os
 import warnings
-from typing import Optional
 
 import torch
 
@@ -77,6 +76,7 @@ def triton_available() -> bool:
 # ===========================================================================
 # HEALPix bilinear interpolation in torch (RING get_interpol + RING -> NEST)
 # ===========================================================================
+
 
 def _ring_above(z: torch.Tensor, nside: int) -> torch.Tensor:
     az = z.abs()
@@ -272,6 +272,7 @@ def bilinear_nested(vec: torch.Tensor, order: int):
 # Fused plan kernel: positions -> bilinear lookup -> domain search -> weights
 # ===========================================================================
 
+
 def triton_on(device: torch.device) -> bool:
     """Triton kernels usable for tensors on ``device`` (CUDA, or the Triton
     interpreter on the CPU when ``TRITON_INTERPRET=1``, for tests)."""
@@ -290,12 +291,22 @@ if _HAS_TRITON:
         big = t > 0.66
         x = tl.where(big, (t - 1.0) / (t + 1.0), t)
         z = x * x
-        p = ((((-8.750608600031904122785e-1 * z - 1.615753718733365076637e1) * z
-               - 7.500855792314704667340e1) * z - 1.228866684490136173410e2) * z
-             - 6.485021904942025371773e1)
-        q = (((((z + 2.485846490142306297962e1) * z + 1.650270098316988542046e2) * z
-               + 4.328810604912902668951e2) * z + 4.853903996359136964868e2) * z
-             + 1.945506571482613964425e2)
+        p = (
+            (
+                (-8.750608600031904122785e-1 * z - 1.615753718733365076637e1) * z
+                - 7.500855792314704667340e1
+            )
+            * z
+            - 1.228866684490136173410e2
+        ) * z - 6.485021904942025371773e1
+        q = (
+            (
+                ((z + 2.485846490142306297962e1) * z + 1.650270098316988542046e2) * z
+                + 4.328810604912902668951e2
+            )
+            * z
+            + 4.853903996359136964868e2
+        ) * z + 1.945506571482613964425e2
         r = x + x * z * p / q
         return tl.where(big, 0.7853981633974483 + (r + 3.061616997868383e-17), r)
 
@@ -320,8 +331,9 @@ if _HAS_TRITON:
         cap = northring < nside
         ringpix = tl.where(cap, 4 * northring, 4 * nside)
         shifted = cap | (((northring - nside) & 1) == 0)
-        startpix = tl.where(cap, 2 * northring * (northring - 1),
-                            ncap + (northring - nside) * 4 * nside)
+        startpix = tl.where(
+            cap, 2 * northring * (northring - 1), ncap + (northring - nside) * 4 * nside
+        )
         south = northring != ring
         startpix = tl.where(south, npix - startpix - ringpix, startpix)
         return startpix, ringpix, shifted
@@ -439,14 +451,31 @@ if _HAS_TRITON:
                 slot = tl.load(rs_ptr + (nest >> n_rs))
                 has = slot >= 0
                 bsz = tl.full(nest.shape, 1, tl.int64) << n_rs
-                pos = tl.load(rp_ptr + tl.maximum(slot, 0).to(tl.int64) * bsz + (nest & (bsz - 1)),
-                              mask=has, other=-1).to(tl.int64)
+                pos = tl.load(
+                    rp_ptr + tl.maximum(slot, 0).to(tl.int64) * bsz + (nest & (bsz - 1)),
+                    mask=has,
+                    other=-1,
+                ).to(tl.int64)
                 present = pos >= 0
         return pos, present
 
     @triton.jit
-    def _tl_lookup(qx, qy, qz, nside, npix, thr_ptr, rs_ptr, rp_ptr, n_rs, n_tab, snap, pos_off,
-                   MODE: tl.constexpr, LOG2: tl.constexpr):
+    def _tl_lookup(
+        qx,
+        qy,
+        qz,
+        nside,
+        npix,
+        thr_ptr,
+        rs_ptr,
+        rp_ptr,
+        n_rs,
+        n_tab,
+        snap,
+        pos_off,
+        MODE: tl.constexpr,
+        LOG2: tl.constexpr,
+    ):
         """get_interpol (RING) at the points q, then the domain lookup.
 
         Returns the 4 source positions, the 4 snapped bilinear weights and
@@ -497,8 +526,20 @@ if _HAS_TRITON:
         q1, f1 = _tl_find(k1, rs_ptr, rp_ptr, n_rs, n_tab, MODE, LOG2)
         q2, f2 = _tl_find(k2, rs_ptr, rp_ptr, n_rs, n_tab, MODE, LOG2)
         q3, f3 = _tl_find(k3, rs_ptr, rp_ptr, n_rs, n_tab, MODE, LOG2)
-        return (q0 + pos_off, q1 + pos_off, q2 + pos_off, q3 + pos_off,
-                g0, g1, g2, g3, f0, f1, f2, f3)
+        return (
+            q0 + pos_off,
+            q1 + pos_off,
+            q2 + pos_off,
+            q3 + pos_off,
+            g0,
+            g1,
+            g2,
+            g3,
+            f0,
+            f1,
+            f2,
+            f3,
+        )
 
     @triton.jit
     def _tl_nearest(q0, q1, q2, q3, g0, g1, g2, g3, f0, f1, f2, f3, pos_off):
@@ -528,20 +569,59 @@ if _HAS_TRITON:
             return [triton.Config({"BLOCK": 64}, num_warps=4)]
         # A small space of likely winners (the kernel is latency-bound on
         # the gathers and the binary searches: enough warps, medium tiles).
-        return [triton.Config({"BLOCK": bl}, num_warps=nw) for bl, nw in ((128, 4), (256, 4), (256, 8))]
+        return [
+            triton.Config({"BLOCK": bl}, num_warps=nw) for bl, nw in ((128, 4), (256, 4), (256, 8))
+        ]
 
-    @triton.autotune(configs=_aug_configs(),
-                     key=["N", "C", "T", "GATHER", "SCATTER", "STORE_MAP", "HAS_A", "HAS_R"],
-                     reset_to_zero=["gsrc_ptr"])
+    @triton.autotune(
+        configs=_aug_configs(),
+        key=["N", "C", "T", "GATHER", "SCATTER", "STORE_MAP", "HAS_A", "HAS_R"],
+        reset_to_zero=["gsrc_ptr"],
+    )
     @triton.jit
     def _aug_kernel(
-        uv_ptr, xyz_ptr, a_ptr, r_ptr, off_ptr, fr_ptr, thr_ptr, rs_ptr, rp_ptr, bsel_ptr,
-        src_ptr, out_ptr, idx_ptr, w_ptr, scale_ptr, nn_ptr, gout_ptr, gsrc_ptr, fsc_ptr,
-        N, NS, C, n_rs, n_tab, nside_in, pos_off, min_support, snap, fill,
-        T: tl.constexpr, T_NN: tl.constexpr, HAS_A: tl.constexpr, HAS_R: tl.constexpr,
-        MODE: tl.constexpr, LOG2: tl.constexpr, GATHER: tl.constexpr, SCATTER: tl.constexpr,
-        STORE_MAP: tl.constexpr, STORE_NN: tl.constexpr, FIXED: tl.constexpr,
-        BLOCK_C: tl.constexpr, BLOCK: tl.constexpr,
+        uv_ptr,
+        xyz_ptr,
+        a_ptr,
+        r_ptr,
+        off_ptr,
+        fr_ptr,
+        thr_ptr,
+        rs_ptr,
+        rp_ptr,
+        bsel_ptr,
+        src_ptr,
+        out_ptr,
+        idx_ptr,
+        w_ptr,
+        scale_ptr,
+        nn_ptr,
+        gout_ptr,
+        gsrc_ptr,
+        fsc_ptr,
+        N,
+        NS,
+        C,
+        n_rs,
+        n_tab,
+        nside_in,
+        pos_off,
+        min_support,
+        snap,
+        fill,
+        T: tl.constexpr,
+        T_NN: tl.constexpr,
+        HAS_A: tl.constexpr,
+        HAS_R: tl.constexpr,
+        MODE: tl.constexpr,
+        LOG2: tl.constexpr,
+        GATHER: tl.constexpr,
+        SCATTER: tl.constexpr,
+        STORE_MAP: tl.constexpr,
+        STORE_NN: tl.constexpr,
+        FIXED: tl.constexpr,
+        BLOCK_C: tl.constexpr,
+        BLOCK: tl.constexpr,
     ):
         """One augmented batch in one pass.
 
@@ -608,8 +688,11 @@ if _HAS_TRITON:
         src_b = src_ptr + b * C * NS + offs_c.to(tl.int64)[:, None] * NS
         acc = tl.zeros((BLOCK_C, BLOCK), dtype=tl.float32)
         if SCATTER:
-            g_in = tl.load(gout_ptr + b * C * N + offs_c.to(tl.int64)[:, None] * N + o64[None, :],
-                           mask=mc[:, None] & m[None, :], other=0.0)
+            g_in = tl.load(
+                gout_ptr + b * C * N + offs_c.to(tl.int64)[:, None] * N + o64[None, :],
+                mask=mc[:, None] & m[None, :],
+                other=0.0,
+            )
             sc_in = tl.load(scale_ptr + b * N + o64, mask=m, other=0.0)
             coef = sc_in[None, :] * g_in.to(sc_in.dtype)
             if FIXED:
@@ -641,7 +724,21 @@ if _HAS_TRITON:
                 qy = py
                 qz = pz
             q0, q1, q2, q3, g0, g1, g2, g3, f0, f1, f2, f3 = _tl_lookup(
-                qx, qy, qz, nside, npix, thr_ptr, rs_ptr, rp_ptr, n_rs, n_tab, snap, pos_off, MODE, LOG2)
+                qx,
+                qy,
+                qz,
+                nside,
+                npix,
+                thr_ptr,
+                rs_ptr,
+                rp_ptr,
+                n_rs,
+                n_tab,
+                snap,
+                pos_off,
+                MODE,
+                LOG2,
+            )
             h0 = tl.where(f0, g0, 0.0)
             h1 = tl.where(f1, g1, 0.0)
             h2 = tl.where(f2, g2, 0.0)
@@ -650,13 +747,21 @@ if _HAS_TRITON:
             tot += g0 + g1 + g2 + g3
             if GATHER:
                 # raw (unnormalised) weights; one scale per cell at the end
-                val = tl.load(src_b + q0[None, :], mask=mc[:, None] & (m & (h0 > 0))[None, :], other=0.0)
+                val = tl.load(
+                    src_b + q0[None, :], mask=mc[:, None] & (m & (h0 > 0))[None, :], other=0.0
+                )
                 acc += h0.to(tl.float32)[None, :] * val.to(tl.float32)
-                val = tl.load(src_b + q1[None, :], mask=mc[:, None] & (m & (h1 > 0))[None, :], other=0.0)
+                val = tl.load(
+                    src_b + q1[None, :], mask=mc[:, None] & (m & (h1 > 0))[None, :], other=0.0
+                )
                 acc += h1.to(tl.float32)[None, :] * val.to(tl.float32)
-                val = tl.load(src_b + q2[None, :], mask=mc[:, None] & (m & (h2 > 0))[None, :], other=0.0)
+                val = tl.load(
+                    src_b + q2[None, :], mask=mc[:, None] & (m & (h2 > 0))[None, :], other=0.0
+                )
                 acc += h2.to(tl.float32)[None, :] * val.to(tl.float32)
-                val = tl.load(src_b + q3[None, :], mask=mc[:, None] & (m & (h3 > 0))[None, :], other=0.0)
+                val = tl.load(
+                    src_b + q3[None, :], mask=mc[:, None] & (m & (h3 > 0))[None, :], other=0.0
+                )
                 acc += h3.to(tl.float32)[None, :] * val.to(tl.float32)
             if SCATTER:
                 ma = mc[:, None] & (m & (h0 > 0))[None, :]
@@ -702,7 +807,21 @@ if _HAS_TRITON:
                     qy = py
                     qz = pz
                 q0, q1, q2, q3, g0, g1, g2, g3, f0, f1, f2, f3 = _tl_lookup(
-                    qx, qy, qz, nside, npix, thr_ptr, rs_ptr, rp_ptr, n_rs, n_tab, snap, pos_off, MODE, LOG2)
+                    qx,
+                    qy,
+                    qz,
+                    nside,
+                    npix,
+                    thr_ptr,
+                    rs_ptr,
+                    rp_ptr,
+                    n_rs,
+                    n_tab,
+                    snap,
+                    pos_off,
+                    MODE,
+                    LOG2,
+                )
                 nn_pos = _tl_nearest(q0, q1, q2, q3, g0, g1, g2, g3, f0, f1, f2, f3, pos_off)
         ok = (s_in >= (min_support - 0.1 * snap) * tot) & (s_in > 0)  # relative tolerance
         scale = tl.where(ok, 1.0 / tl.where(ok, s_in, 1.0), 0.0)
@@ -731,8 +850,18 @@ def ring_theta_table(nside: int, dtype, device) -> torch.Tensor:
 _FIXED_BITS = 50
 
 
-def fused_augment_triton(geo, src=None, *, gout=None, scale=None, store_map=False,
-                         store_nn=False, fill=float("nan"), deterministic=True, n_src=None):
+def fused_augment_triton(
+    geo,
+    src=None,
+    *,
+    gout=None,
+    scale=None,
+    store_map=False,
+    store_nn=False,
+    fill=float("nan"),
+    deterministic=True,
+    n_src=None,
+):
     """Run the fused augmentation kernel for one geometric group.
 
     ``geo`` is a dict with the per-launch geometry: ``uv``, ``xyz``, ``A``
@@ -769,7 +898,7 @@ def fused_augment_triton(geo, src=None, *, gout=None, scale=None, store_map=Fals
         fixed = bool(deterministic) and math.isfinite(gmax)
         if fixed:
             k = _FIXED_BITS - (math.frexp(gmax)[1] if gmax > 0 else 0)
-            fsc = torch.tensor([2.0 ** k], dtype=torch.float64, device=dev)
+            fsc = torch.tensor([2.0**k], dtype=torch.float64, device=dev)
             gsrc = torch.zeros(B, C, NS, dtype=torch.int64, device=dev)
         else:
             gsrc = torch.zeros(B, C, NS, dtype=torch.float32, device=dev)
@@ -786,8 +915,10 @@ def fused_augment_triton(geo, src=None, *, gout=None, scale=None, store_map=Fals
     if not scatter:
         scale = torch.empty(B, N, dtype=gd, device=dev)
     if store_map:
-        maps = (torch.empty(B, J, N, dtype=torch.int32, device=dev),
-                torch.empty(B, J, N, dtype=gd, device=dev))
+        maps = (
+            torch.empty(B, J, N, dtype=torch.int32, device=dev),
+            torch.empty(B, J, N, dtype=gd, device=dev),
+        )
     if store_nn:
         nn = torch.empty(B, N, dtype=torch.long, device=dev)
     idx, w = maps if store_map else (dummy, dummy)
@@ -800,25 +931,55 @@ def fused_augment_triton(geo, src=None, *, gout=None, scale=None, store_map=Fals
         n_tab = 0
         if lookup[0] == "full":
             mode, rs, rp, n_rs = 0, dummy, dummy, 0
-        elif lookup[0] == "r2n":       # full sphere, RING -> NESTED table
+        elif lookup[0] == "r2n":  # full sphere, RING -> NESTED table
             mode, rs, rp, n_rs = 2, lookup[1], dummy, 0
-        elif lookup[0] == "ringtab":   # dense RING -> position over [rmin, rmin + n)
+        elif lookup[0] == "ringtab":  # dense RING -> position over [rmin, rmin + n)
             mode, rs, rp, n_rs, n_tab = 3, lookup[1], dummy, lookup[2], lookup[1].numel()
         else:  # ("nest2", parent table, block table, 2k)
             mode, rs, rp, n_rs = 1, lookup[1], lookup[2], lookup[3]
         grid = lambda meta: (triton.cdiv(N, meta["BLOCK"]), n_cb, nb)  # noqa: E731
         _aug_kernel[grid](
-            geo["uv"] if has_a else dummy, geo["xyz"] if not has_a else dummy,
-            geo["A"] if has_a else dummy, geo["R"] if has_r else dummy,
-            geo["off"] if has_a else dummy, geo["frame_h"], thr, rs, rp, bsel,
-            src if gather else dummy, out if gather else dummy, idx, w, scale,
-            nn if store_nn else dummy, gout if scatter else dummy,
-            gsrc if scatter else torch.zeros(1, device=dev), fsc,
-            N, NS, C, n_rs, n_tab, int(nside), int(pos_off),
-            float(geo["min_support"]), float(geo["snap"]), float(fill),
-            T=T, T_NN=geo["t_nn"], HAS_A=bool(has_a), HAS_R=bool(has_r), MODE=mode, LOG2=log2,
-            GATHER=gather, SCATTER=scatter, STORE_MAP=bool(store_map), STORE_NN=bool(store_nn),
-            FIXED=fixed, BLOCK_C=BLOCK_C,
+            geo["uv"] if has_a else dummy,
+            geo["xyz"] if not has_a else dummy,
+            geo["A"] if has_a else dummy,
+            geo["R"] if has_r else dummy,
+            geo["off"] if has_a else dummy,
+            geo["frame_h"],
+            thr,
+            rs,
+            rp,
+            bsel,
+            src if gather else dummy,
+            out if gather else dummy,
+            idx,
+            w,
+            scale,
+            nn if store_nn else dummy,
+            gout if scatter else dummy,
+            gsrc if scatter else torch.zeros(1, device=dev),
+            fsc,
+            N,
+            NS,
+            C,
+            n_rs,
+            n_tab,
+            int(nside),
+            int(pos_off),
+            float(geo["min_support"]),
+            float(geo["snap"]),
+            float(fill),
+            T=T,
+            T_NN=geo["t_nn"],
+            HAS_A=bool(has_a),
+            HAS_R=bool(has_r),
+            MODE=mode,
+            LOG2=log2,
+            GATHER=gather,
+            SCATTER=scatter,
+            STORE_MAP=bool(store_map),
+            STORE_NN=bool(store_nn),
+            FIXED=fixed,
+            BLOCK_C=BLOCK_C,
         )
     if scatter:
         if fixed:
@@ -830,6 +991,7 @@ def fused_augment_triton(geo, src=None, *, gout=None, scale=None, store_map=Fals
 # ===========================================================================
 # Gather map
 # ===========================================================================
+
 
 class GatherMap:
     """Indices and weights of one fused geometric gather.
@@ -877,7 +1039,7 @@ class GatherMap:
             b_off = (torch.arange(B, device=self.idx.device) * ns).view(B, 1, 1)
             key = torch.where(ok, self.idx.long() + b_off, torch.full_like(b_off, B * ns))
             key = key.reshape(-1)
-            if B * ns < 2 ** 31 - 1:
+            if B * ns < 2**31 - 1:
                 key = key.int()
             skey, order = torch.sort(key, stable=True)
             counts = torch.bincount(skey.long(), minlength=B * ns + 1)[: B * ns]
@@ -886,7 +1048,7 @@ class GatherMap:
             n_valid = int(rowptr[-1].item())
             entries = order[:n_valid]
             max_cnt = int(counts.max().item()) if counts.numel() else 0
-            if B * J * N < 2 ** 31 - 1:
+            if B * J * N < 2**31 - 1:
                 entries = entries.int()
             self._csr = (rowptr, entries, max_cnt)
         return self._csr
@@ -895,6 +1057,7 @@ class GatherMap:
 # ===========================================================================
 # Torch reference gather
 # ===========================================================================
+
 
 def gather_torch(src: torch.Tensor, gmap: GatherMap, fill: float) -> torch.Tensor:
     """Reference gather ``[B, C, n_src] -> [B, C, N]`` (autograd backward)."""
@@ -907,8 +1070,12 @@ def gather_torch(src: torch.Tensor, gmap: GatherMap, fill: float) -> torch.Tenso
         ij = gmap.idx[:, j].clamp_min(0).long()
         v = torch.gather(s, 2, ij.unsqueeze(1).expand(B, C, N))
         wj = gmap.w[:, j].to(acc_dtype).unsqueeze(1)
-        out = out + torch.where(wj != 0, wj * v, torch.zeros((), dtype=acc_dtype, device=src.device))
-    out = torch.where(gmap.valid.unsqueeze(1), out, torch.full((), fill, dtype=acc_dtype, device=src.device))
+        out = out + torch.where(
+            wj != 0, wj * v, torch.zeros((), dtype=acc_dtype, device=src.device)
+        )
+    out = torch.where(
+        gmap.valid.unsqueeze(1), out, torch.full((), fill, dtype=acc_dtype, device=src.device)
+    )
     return out.to(src.dtype)
 
 
@@ -926,9 +1093,17 @@ if _HAS_TRITON:
     @triton.autotune(configs=_cfg("BLOCK_N"), key=["C", "N", "J"])
     @triton.jit
     def _gather_fwd_kernel(
-        src_ptr, idx_ptr, w_ptr, out_ptr,
-        C, NS, N, fill,
-        J: tl.constexpr, BLOCK_N: tl.constexpr, BLOCK_C: tl.constexpr,
+        src_ptr,
+        idx_ptr,
+        w_ptr,
+        out_ptr,
+        C,
+        NS,
+        N,
+        fill,
+        J: tl.constexpr,
+        BLOCK_N: tl.constexpr,
+        BLOCK_C: tl.constexpr,
     ):
         pid_n = tl.program_id(0)
         pid_c = tl.program_id(1)
@@ -945,7 +1120,9 @@ if _HAS_TRITON:
             ij = tl.load(idx_ptr + base + offs_n, mask=mn, other=-1)
             wj = tl.load(w_ptr + base + offs_n, mask=mn, other=0.0).to(tl.float32)
             ok = (ij >= 0) & (wj != 0.0)
-            val = tl.load(src_b + ij.to(tl.int64)[None, :], mask=mc[:, None] & ok[None, :], other=0.0)
+            val = tl.load(
+                src_b + ij.to(tl.int64)[None, :], mask=mc[:, None] & ok[None, :], other=0.0
+            )
             acc += wj[None, :] * val.to(tl.float32)
             wsum += tl.abs(wj)
         res = tl.where((wsum > 0.0)[None, :], acc, fill)
@@ -955,9 +1132,16 @@ if _HAS_TRITON:
     @triton.autotune(configs=_cfg("BLOCK_N"), key=["C", "N", "J"], reset_to_zero=["gsrc_ptr"])
     @triton.jit
     def _gather_bwd_atomic_kernel(
-        gout_ptr, idx_ptr, w_ptr, gsrc_ptr,
-        C, NS, N,
-        J: tl.constexpr, BLOCK_N: tl.constexpr, BLOCK_C: tl.constexpr,
+        gout_ptr,
+        idx_ptr,
+        w_ptr,
+        gsrc_ptr,
+        C,
+        NS,
+        N,
+        J: tl.constexpr,
+        BLOCK_N: tl.constexpr,
+        BLOCK_C: tl.constexpr,
     ):
         pid_n = tl.program_id(0)
         pid_c = tl.program_id(1)
@@ -968,7 +1152,8 @@ if _HAS_TRITON:
         mc = offs_c < C
         g = tl.load(
             gout_ptr + b * C * N + offs_c.to(tl.int64)[:, None] * N + offs_n[None, :],
-            mask=mc[:, None] & mn[None, :], other=0.0,
+            mask=mc[:, None] & mn[None, :],
+            other=0.0,
         ).to(tl.float32)
         gs_b = gsrc_ptr + b * C * NS + offs_c.to(tl.int64)[:, None] * NS
         for j in range(J):
@@ -976,15 +1161,23 @@ if _HAS_TRITON:
             ij = tl.load(idx_ptr + base + offs_n, mask=mn, other=-1)
             wj = tl.load(w_ptr + base + offs_n, mask=mn, other=0.0).to(tl.float32)
             ok = (ij >= 0) & (wj != 0.0)
-            tl.atomic_add(gs_b + ij.to(tl.int64)[None, :], wj[None, :] * g,
-                          mask=mc[:, None] & ok[None, :])
+            tl.atomic_add(
+                gs_b + ij.to(tl.int64)[None, :], wj[None, :] * g, mask=mc[:, None] & ok[None, :]
+            )
 
     @triton.autotune(configs=_cfg("BLOCK_R", sizes=(64, 128)), key=["C", "NS"])
     @triton.jit
     def _gather_bwd_csr_kernel(
-        gout_ptr, rowptr_ptr, ent_ptr, w_ptr, gsrc_ptr,
-        C, NS, N,
-        BLOCK_R: tl.constexpr, BLOCK_C: tl.constexpr,
+        gout_ptr,
+        rowptr_ptr,
+        ent_ptr,
+        w_ptr,
+        gsrc_ptr,
+        C,
+        NS,
+        N,
+        BLOCK_R: tl.constexpr,
+        BLOCK_C: tl.constexpr,
     ):
         pid_r = tl.program_id(0)
         pid_c = tl.program_id(1)
@@ -1022,7 +1215,16 @@ def _gather_triton(src, gmap, fill):
     BLOCK_C = _block_c(C)
     grid = lambda meta: (triton.cdiv(N, meta["BLOCK_N"]), triton.cdiv(C, BLOCK_C), B)  # noqa: E731
     _gather_fwd_kernel[grid](
-        src, gmap.idx, gmap.w32, out, C, NS, N, float(fill), J=J, BLOCK_C=BLOCK_C,
+        src,
+        gmap.idx,
+        gmap.w32,
+        out,
+        C,
+        NS,
+        N,
+        float(fill),
+        J=J,
+        BLOCK_C=BLOCK_C,
     )
     return out
 
@@ -1069,15 +1271,35 @@ def gather_backward(gout, gmap, deterministic, src_dtype):
     if deterministic:
         rowptr, entries, _ = gmap.csr()
         gsrc = torch.empty(B, C, ns, dtype=src_dtype, device=gout.device)
-        grid = lambda meta: (triton.cdiv(ns, meta["BLOCK_R"]), triton.cdiv(C, BLOCK_C), B)  # noqa: E731
+        grid = lambda meta: (
+            triton.cdiv(ns, meta["BLOCK_R"]),
+            triton.cdiv(C, BLOCK_C),
+            B,
+        )  # noqa: E731
         _gather_bwd_csr_kernel[grid](
-            gout, rowptr, entries, gmap.w32, gsrc, C, ns, N, BLOCK_C=BLOCK_C,
+            gout,
+            rowptr,
+            entries,
+            gmap.w32,
+            gsrc,
+            C,
+            ns,
+            N,
+            BLOCK_C=BLOCK_C,
         )
         return gsrc
     gsrc = torch.zeros(B, C, ns, dtype=torch.float32, device=gout.device)
     grid = lambda meta: (triton.cdiv(N, meta["BLOCK_N"]), triton.cdiv(C, BLOCK_C), B)  # noqa: E731
     _gather_bwd_atomic_kernel[grid](
-        gout, gmap.idx, gmap.w32, gsrc, C, ns, N, J=J, BLOCK_C=BLOCK_C,
+        gout,
+        gmap.idx,
+        gmap.w32,
+        gsrc,
+        C,
+        ns,
+        N,
+        J=J,
+        BLOCK_C=BLOCK_C,
     )
     return gsrc.to(src_dtype)
 

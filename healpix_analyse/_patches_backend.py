@@ -32,7 +32,6 @@ from __future__ import annotations
 
 import contextlib
 from dataclasses import dataclass, field
-from typing import Optional
 
 import torch
 
@@ -60,6 +59,7 @@ def triton_available() -> bool:
 # Geometry
 # ===========================================================================
 
+
 @dataclass(eq=False)
 class PatchGeometry:
     """Sparse map from ``K`` cells to ``M`` patches of ``G`` gauges and ``P`` pixels.
@@ -75,11 +75,11 @@ class PatchGeometry:
     M: int
     G: int
     P: int
-    _tmap: Optional[tuple] = field(default=None, repr=False)
+    _tmap: tuple | None = field(default=None, repr=False)
     _norms: dict = field(default_factory=dict, repr=False)
-    _idx64: Optional[torch.Tensor] = field(default=None, repr=False)
+    _idx64: torch.Tensor | None = field(default=None, repr=False)
     _wcast: dict = field(default_factory=dict, repr=False)
-    _footprint: Optional[torch.Tensor] = field(default=None, repr=False)
+    _footprint: torch.Tensor | None = field(default=None, repr=False)
 
     def footprint(self):
         """``(fp [M, F] int32, shift)``: the blocks of ``2**shift`` consecutive
@@ -91,11 +91,13 @@ class PatchGeometry:
         ``MARK_MAX_F`` blocks per centre.
         """
         fp = self._footprint
-        if fp is None or fp[0].device != self.idx.device or (
-                MARK_SHIFT is not None and fp[1] != MARK_SHIFT):
+        if (
+            fp is None
+            or fp[0].device != self.idx.device
+            or (MARK_SHIFT is not None and fp[1] != MARK_SHIFT)
+        ):
             if MARK_SHIFT is not None:
-                fp = (build_footprint(self.idx, self.w, self.K, self.M, MARK_SHIFT),
-                      MARK_SHIFT)
+                fp = (build_footprint(self.idx, self.w, self.K, self.M, MARK_SHIFT), MARK_SHIFT)
             else:
                 for shift in range(0, 2 * 16):
                     f = build_footprint(self.idx, self.w, self.K, self.M, shift)
@@ -150,8 +152,9 @@ class PatchGeometry:
             else:
                 # summed in float64 on the CPU: deterministic, once per geometry
                 n = torch.zeros(self.K, dtype=torch.float64)
-                n.index_add_(0, self.idx.reshape(-1).cpu().long(),
-                             self.w.reshape(-1).cpu().to(torch.float64))
+                n.index_add_(
+                    0, self.idx.reshape(-1).cpu().long(), self.w.reshape(-1).cpu().to(torch.float64)
+                )
                 n = n.to(device=self.w.device, dtype=self.w.dtype)
             self._norms[key] = n
         return self._norms[key]
@@ -184,8 +187,8 @@ def build_footprint(idx, w, K, M, shift, chunk_entries=1 << 24):
     parts, F = [], 1
     for m0 in range(0, M, per):
         m1 = min(M, m0 + per)
-        v = (idx[:, m0 * GP:m1 * GP].long() >> shift)
-        v = torch.where(w[:, m0 * GP:m1 * GP] != 0, v, torch.full_like(v, nblk))
+        v = idx[:, m0 * GP : m1 * GP].long() >> shift
+        v = torch.where(w[:, m0 * GP : m1 * GP] != 0, v, torch.full_like(v, nblk))
         v = v.view(J, m1 - m0, GP).permute(1, 0, 2).reshape(m1 - m0, J * GP)
         v = torch.sort(v, dim=1).values
         first = torch.ones_like(v, dtype=torch.bool)
@@ -201,7 +204,7 @@ def build_footprint(idx, w, K, M, shift, chunk_entries=1 << 24):
     fp = torch.full((M, F), nblk, dtype=torch.int32, device=idx.device)
     m0 = 0
     for part in parts:
-        fp[m0:m0 + part.shape[0], :part.shape[1]] = part.to(torch.int32)
+        fp[m0 : m0 + part.shape[0], : part.shape[1]] = part.to(torch.int32)
         m0 += part.shape[0]
     return fp
 
@@ -212,7 +215,7 @@ def selection_mark(geom, sel):
     receives the same value, so the scatter is deterministic."""
     fp, shift = geom.footprint()
     nblk = n_mark_blocks(geom.K, shift)
-    blocks = fp[sel.long()].reshape(sel.shape[0], -1).long()          # [Bs, Ms*F]
+    blocks = fp[sel.long()].reshape(sel.shape[0], -1).long()  # [Bs, Ms*F]
     mark = torch.zeros(sel.shape[0], nblk + 1, dtype=torch.uint8, device=sel.device)
     mark.scatter_(1, blocks, 1)
     return mark, shift
@@ -239,6 +242,7 @@ def build_transposed_map(idx, w, K):
 # PyTorch backend
 # ===========================================================================
 
+
 def _torch_extract(x, geom, sel):
     """x [B, C, K] -> y [B, Msel, G, C, P]."""
     B, C, K = x.shape
@@ -249,25 +253,26 @@ def _torch_extract(x, geom, sel):
     # channels last: one row of B*C contiguous values per cell, so each
     # neighbour is a contiguous row copy (20-37x faster than gathering along
     # the last axis of [B, C, K] on a 16-core CPU)
-    xt = x.reshape(B * C, K).t().contiguous()                     # [K, B*C]
+    xt = x.reshape(B * C, K).t().contiguous()  # [K, B*C]
     if sel is None:
         Ms = geom.M
-        y = xt[idx[0]] * w[0, :, None]                             # [R, B*C]
+        y = xt[idx[0]] * w[0, :, None]  # [R, B*C]
         for j in range(1, J):
             y.addcmul_(xt[idx[j]], w[j, :, None])
     else:
         Ms = sel.shape[1]
-        rows = (sel.long().unsqueeze(-1) * GP
-                + torch.arange(GP, device=x.device)).reshape(sel.shape[0], -1)   # [Bs, Rs]
+        rows = (sel.long().unsqueeze(-1) * GP + torch.arange(GP, device=x.device)).reshape(
+            sel.shape[0], -1
+        )  # [Bs, Rs]
         if sel.shape[0] == 1:
             r = rows[0]
-            y = xt[idx[0][r]] * w[0][r, None]                      # [Rs, B*C]
+            y = xt[idx[0][r]] * w[0][r, None]  # [Rs, B*C]
             for j in range(1, J):
                 y.addcmul_(xt[idx[j][r]], w[j][r, None])
-        else:                                                      # one draw per sample
+        else:  # one draw per sample
             x3 = xt.view(K, B, C)
             bb = torch.arange(B, device=x.device).view(B, 1)
-            y = x3[idx[0][rows], bb] * w[0][rows, None]            # [B, Rs, C]
+            y = x3[idx[0][rows], bb] * w[0][rows, None]  # [B, Rs, C]
             for j in range(1, J):
                 y.addcmul_(x3[idx[j][rows], bb], w[j][rows, None])
             return y.view(B, Ms, G, P, C).transpose(3, 4).contiguous()
@@ -282,7 +287,7 @@ def _torch_fold(y, geom, ones=False):
     if ones:
         w = (w != 0).to(y.dtype)
     idx = geom.idx64()
-    yt = y.permute(1, 2, 4, 0, 3).reshape(M * G * P, B * C)       # [R, B*C]
+    yt = y.permute(1, 2, 4, 0, 3).reshape(M * G * P, B * C)  # [R, B*C]
     out = y.new_zeros(geom.K, B * C)
     for j in range(J):
         out.index_add_(0, idx[j], yt * w[j, :, None])
@@ -292,6 +297,7 @@ def _torch_fold(y, geom, ones=False):
 # ===========================================================================
 # Triton backend
 # ===========================================================================
+
 
 def _next_pow2(n):
     return 1 << max(0, int(n) - 1).bit_length()
@@ -304,16 +310,31 @@ def _block_c(C):
 if _HAS_TRITON:
 
     _GATHER_CONFIGS = [
-        triton.Config({"BLOCK_R": br}, num_warps=nw)
-        for br, nw in ((128, 4), (256, 8))
+        triton.Config({"BLOCK_R": br}, num_warps=nw) for br, nw in ((128, 4), (256, 8))
     ]
 
     @triton.autotune(configs=_GATHER_CONFIGS, key=["C", "J", "P", "CL", "SIZE"])
     @triton.jit
-    def _gather_kernel(x_ptr, idx_ptr, w_ptr, sel_ptr, y_ptr,
-                       C, K, R_FULL, G, P, NSEL, SEL_SB, SIZE,
-                       J: tl.constexpr, HAS_SEL: tl.constexpr, CL: tl.constexpr,
-                       BLOCK_R: tl.constexpr, BLOCK_C: tl.constexpr):
+    def _gather_kernel(
+        x_ptr,
+        idx_ptr,
+        w_ptr,
+        sel_ptr,
+        y_ptr,
+        C,
+        K,
+        R_FULL,
+        G,
+        P,
+        NSEL,
+        SEL_SB,
+        SIZE,
+        J: tl.constexpr,
+        HAS_SEL: tl.constexpr,
+        CL: tl.constexpr,
+        BLOCK_R: tl.constexpr,
+        BLOCK_C: tl.constexpr,
+    ):
         """y[b, i, g, c, p] = sum_j w[j, r] x[b, c, idx[j, r]], r = (sel[b, i]*G + g)*P + p."""
         pid_r = tl.program_id(0)
         b = tl.program_id(1).to(tl.int64)
@@ -331,9 +352,9 @@ if _HAS_TRITON:
         c = pid_c * BLOCK_C + tl.arange(0, BLOCK_C)
         c_ok = c < C
         ok = r_ok[:, None] & c_ok[None, :]
-        if CL:   # x is [B, K, C]: one contiguous run of C values per neighbour
+        if CL:  # x is [B, K, C]: one contiguous run of C values per neighbour
             x_base = x_ptr + b * K * C + c[None, :]
-        else:    # x is [B, C, K]
+        else:  # x is [B, C, K]
             x_base = x_ptr + (b * C + c.to(tl.int64))[None, :] * K
         acc = tl.zeros((BLOCK_R, BLOCK_C), dtype=tl.float32)
         for j in tl.static_range(J):
@@ -350,8 +371,7 @@ if _HAS_TRITON:
         tl.store(y_ptr + out * P + p[:, None], acc.to(y_ptr.dtype.element_ty), mask=ok)
 
     _FOLD_CONFIGS = [
-        triton.Config({"BLOCK_S": bs}, num_warps=nw)
-        for bs, nw in ((64, 2), (64, 4), (128, 4))
+        triton.Config({"BLOCK_S": bs}, num_warps=nw) for bs, nw in ((64, 2), (64, 4), (128, 4))
     ]
 
     def _prune_fold_configs(configs, named_args, **kwargs):
@@ -364,8 +384,21 @@ if _HAS_TRITON:
         return [cf for cf in configs if cf.num_warps != 2]
 
     @triton.jit
-    def _fold_entry(e_ok, e, rows_ptr, tw_ptr, y_base, inv_base, c, c_ok, C, G, P,
-                    HAS_INV: tl.constexpr, CL: tl.constexpr):
+    def _fold_entry(
+        e_ok,
+        e,
+        rows_ptr,
+        tw_ptr,
+        y_base,
+        inv_base,
+        c,
+        c_ok,
+        C,
+        G,
+        P,
+        HAS_INV: tl.constexpr,
+        CL: tl.constexpr,
+    ):
         """Weight, value and validity of entry ``e`` of each cell of the tile."""
         r = tl.load(rows_ptr + e, mask=e_ok, other=0).to(tl.int64)
         mg = r // P
@@ -379,21 +412,46 @@ if _HAS_TRITON:
             ok = e_ok
             yrow = mg
         wv = tl.load(tw_ptr + e, mask=ok, other=0.0).to(tl.float32)
-        if CL:   # y is [B, NY, G, P, C]
+        if CL:  # y is [B, NY, G, P, C]
             off = ((yrow * P + p) * C)[:, None] + c[None, :]
         else:
             off = (yrow * C)[:, None] * P + c[None, :] * P + p[:, None]
         v = tl.load(y_base + off, mask=ok[:, None] & c_ok[None, :], other=0.0)
         return wv, v.to(tl.float32), ok
 
-    @triton.autotune(configs=_FOLD_CONFIGS, key=["C", "P", "HAS_INV", "HAS_MARK", "CL", "UNROLL", "SIZE"],
-                     prune_configs_by={"early_config_prune": _prune_fold_configs})
+    @triton.autotune(
+        configs=_FOLD_CONFIGS,
+        key=["C", "P", "HAS_INV", "HAS_MARK", "CL", "UNROLL", "SIZE"],
+        prune_configs_by={"early_config_prune": _prune_fold_configs},
+    )
     @triton.jit
-    def _fold_kernel(y_ptr, inv_ptr, ptr_ptr, rows_ptr, tw_ptr, x_ptr, scale_ptr, mark_ptr,
-                     C, K, NY, G, P, INV_SB, MARK_SB, SIZE,
-                     HAS_INV: tl.constexpr, NORM: tl.constexpr, WRITE_SCALE: tl.constexpr,
-                     CL: tl.constexpr, HAS_MARK: tl.constexpr, MARK_SHIFT: tl.constexpr,
-                     UNROLL: tl.constexpr, BLOCK_S: tl.constexpr, BLOCK_C: tl.constexpr):
+    def _fold_kernel(
+        y_ptr,
+        inv_ptr,
+        ptr_ptr,
+        rows_ptr,
+        tw_ptr,
+        x_ptr,
+        scale_ptr,
+        mark_ptr,
+        C,
+        K,
+        NY,
+        G,
+        P,
+        INV_SB,
+        MARK_SB,
+        SIZE,
+        HAS_INV: tl.constexpr,
+        NORM: tl.constexpr,
+        WRITE_SCALE: tl.constexpr,
+        CL: tl.constexpr,
+        HAS_MARK: tl.constexpr,
+        MARK_SHIFT: tl.constexpr,
+        UNROLL: tl.constexpr,
+        BLOCK_S: tl.constexpr,
+        BLOCK_C: tl.constexpr,
+    ):
         """x[b, c, s] = sum_e tw[e] y[b, i(e), g(e), c, p(e)] / norm[b, s], no atomics.
 
         ``y`` is ``[B, NY, G, C, P]`` (``[B, NY, G, P, C]`` with ``CL``).
@@ -442,14 +500,66 @@ if _HAS_TRITON:
         if UNROLL:
             n_four = (n_max // 4) * 4
             for jj in range(0, n_four, 4):
-                w0, v0, o0 = _fold_entry(s_ok & (jj < n), start + jj, rows_ptr, tw_ptr, y_base,
-                                         inv_base, c, c_ok, C, G, P, HAS_INV, CL)
-                w1, v1, o1 = _fold_entry(s_ok & (jj + 1 < n), start + jj + 1, rows_ptr, tw_ptr,
-                                         y_base, inv_base, c, c_ok, C, G, P, HAS_INV, CL)
-                w2, v2, o2 = _fold_entry(s_ok & (jj + 2 < n), start + jj + 2, rows_ptr, tw_ptr,
-                                         y_base, inv_base, c, c_ok, C, G, P, HAS_INV, CL)
-                w3, v3, o3 = _fold_entry(s_ok & (jj + 3 < n), start + jj + 3, rows_ptr, tw_ptr,
-                                         y_base, inv_base, c, c_ok, C, G, P, HAS_INV, CL)
+                w0, v0, o0 = _fold_entry(
+                    s_ok & (jj < n),
+                    start + jj,
+                    rows_ptr,
+                    tw_ptr,
+                    y_base,
+                    inv_base,
+                    c,
+                    c_ok,
+                    C,
+                    G,
+                    P,
+                    HAS_INV,
+                    CL,
+                )
+                w1, v1, o1 = _fold_entry(
+                    s_ok & (jj + 1 < n),
+                    start + jj + 1,
+                    rows_ptr,
+                    tw_ptr,
+                    y_base,
+                    inv_base,
+                    c,
+                    c_ok,
+                    C,
+                    G,
+                    P,
+                    HAS_INV,
+                    CL,
+                )
+                w2, v2, o2 = _fold_entry(
+                    s_ok & (jj + 2 < n),
+                    start + jj + 2,
+                    rows_ptr,
+                    tw_ptr,
+                    y_base,
+                    inv_base,
+                    c,
+                    c_ok,
+                    C,
+                    G,
+                    P,
+                    HAS_INV,
+                    CL,
+                )
+                w3, v3, o3 = _fold_entry(
+                    s_ok & (jj + 3 < n),
+                    start + jj + 3,
+                    rows_ptr,
+                    tw_ptr,
+                    y_base,
+                    inv_base,
+                    c,
+                    c_ok,
+                    C,
+                    G,
+                    P,
+                    HAS_INV,
+                    CL,
+                )
                 if NORM == 1:
                     nacc += w0
                     nacc += w1
@@ -465,8 +575,21 @@ if _HAS_TRITON:
                 acc += w2[:, None] * v2
                 acc += w3[:, None] * v3
         for jj in range(n_four, n_max):
-            w0, v0, o0 = _fold_entry(s_ok & (jj < n), start + jj, rows_ptr, tw_ptr, y_base,
-                                     inv_base, c, c_ok, C, G, P, HAS_INV, CL)
+            w0, v0, o0 = _fold_entry(
+                s_ok & (jj < n),
+                start + jj,
+                rows_ptr,
+                tw_ptr,
+                y_base,
+                inv_base,
+                c,
+                c_ok,
+                C,
+                G,
+                P,
+                HAS_INV,
+                CL,
+            )
             if NORM == 1:
                 nacc += w0
             if NORM == 2:
@@ -477,8 +600,11 @@ if _HAS_TRITON:
             acc = acc * sc[:, None]
             if WRITE_SCALE:
                 tl.store(scale_ptr + b * K + s, sc, mask=s_ok & (pid_c == 0))
-        tl.store(x_ptr + (b * C + c.to(tl.int64))[None, :] * K + s[:, None],
-                 acc.to(x_ptr.dtype.element_ty), mask=s_ok[:, None] & c_ok[None, :])
+        tl.store(
+            x_ptr + (b * C + c.to(tl.int64))[None, :] * K + s[:, None],
+            acc.to(x_ptr.dtype.element_ty),
+            mask=s_ok[:, None] & c_ok[None, :],
+        )
 
 
 def _device_ctx(t):
@@ -513,7 +639,7 @@ def _triton_extract(x, geom, sel):
     x = x.transpose(1, 2).contiguous() if cl else x.contiguous()
     G, P = geom.G, geom.P
     if sel is None:
-        nsel, sel_t, sel_sb = geom.M, geom.idx, 0      # sel_ptr unused
+        nsel, sel_t, sel_sb = geom.M, geom.idx, 0  # sel_ptr unused
     else:
         nsel = sel.shape[1]
         sel_t = sel
@@ -529,9 +655,23 @@ def _triton_extract(x, geom, sel):
 
     with _device_ctx(x):
         _gather_kernel[grid](
-            x, geom.idx, geom.w, sel_t, y,
-            C, K, R_full, G, P, nsel, sel_sb, _size_class(nsel * G * P),
-            J=geom.J, HAS_SEL=sel is not None, CL=cl, BLOCK_C=BLOCK_C,
+            x,
+            geom.idx,
+            geom.w,
+            sel_t,
+            y,
+            C,
+            K,
+            R_full,
+            G,
+            P,
+            nsel,
+            sel_sb,
+            _size_class(nsel * G * P),
+            J=geom.J,
+            HAS_SEL=sel is not None,
+            CL=cl,
+            BLOCK_C=BLOCK_C,
         )
     return y
 
@@ -550,8 +690,9 @@ def _triton_fold(y, geom, inv=None, norm="none", want_scale=False, mark=None):
     ptr, rows, tw = geom.transposed()
     x = torch.empty(B, C, K, device=y.device, dtype=y.dtype)
     mode = {"none": 0, "weight": 1, "count": 2}[norm]
-    scale = (torch.empty(B, K, device=y.device, dtype=torch.float32)
-             if (want_scale and mode) else None)
+    scale = (
+        torch.empty(B, K, device=y.device, dtype=torch.float32) if (want_scale and mode) else None
+    )
     if x.numel() == 0:
         return x, scale
     inv_sb = inv.stride(0) if (inv is not None and inv.shape[0] > 1) else 0
@@ -566,12 +707,30 @@ def _triton_fold(y, geom, inv=None, norm="none", want_scale=False, mark=None):
 
     with _device_ctx(y):
         _fold_kernel[grid](
-            y, inv if inv is not None else ptr, ptr, rows, tw, x,
-            scale if scale is not None else tw, mark_t if mark_t is not None else ptr,
-            C, K, NY, G, P, inv_sb, mark_sb, _size_class(K),
-            HAS_INV=inv is not None, NORM=mode, WRITE_SCALE=scale is not None, CL=cl,
-            HAS_MARK=mark_t is not None, MARK_SHIFT=shift,
-            UNROLL=(BLOCK_C <= FOLD_UNROLL_MAX_C and geom.J > 1), BLOCK_C=BLOCK_C,
+            y,
+            inv if inv is not None else ptr,
+            ptr,
+            rows,
+            tw,
+            x,
+            scale if scale is not None else tw,
+            mark_t if mark_t is not None else ptr,
+            C,
+            K,
+            NY,
+            G,
+            P,
+            inv_sb,
+            mark_sb,
+            _size_class(K),
+            HAS_INV=inv is not None,
+            NORM=mode,
+            WRITE_SCALE=scale is not None,
+            CL=cl,
+            HAS_MARK=mark_t is not None,
+            MARK_SHIFT=shift,
+            UNROLL=(BLOCK_C <= FOLD_UNROLL_MAX_C and geom.J > 1),
+            BLOCK_C=BLOCK_C,
         )
     return x, scale
 
@@ -579,6 +738,7 @@ def _triton_fold(y, geom, inv=None, norm="none", want_scale=False, mark=None):
 # ===========================================================================
 # Dispatch
 # ===========================================================================
+
 
 def use_triton(x, backend):
     if backend not in BACKENDS:
@@ -725,6 +885,7 @@ def fold_scale(geom, norm, sel, B, device, dtype):
         n = geom.norm(norm).to(device=device, dtype=dtype)
     else:
         ones = torch.ones((B, sel.shape[1], geom.G, 1, geom.P), device=device, dtype=dtype)
-        n = _torch_fold(_expand_selected(ones, sel, geom.M), geom,
-                        ones=(norm == "count")).view(B, geom.K)
+        n = _torch_fold(_expand_selected(ones, sel, geom.M), geom, ones=(norm == "count")).view(
+            B, geom.K
+        )
     return torch.where(n > 0, 1.0 / n.clamp_min(torch.finfo(n.dtype).tiny), torch.zeros_like(n))

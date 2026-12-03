@@ -72,8 +72,8 @@ where:
 ```python
 healpix_analyse.minkowski.minkowski_functionals(
     img,
-    threshold  = None,
-    temperature = 20.0,
+    threshold=None,
+    temperature=20.0,
 )
 ```
 
@@ -118,7 +118,7 @@ mf = minkowski_functionals(img)
 # mf['W0'].shape == mf['W1'].shape == mf['W2'].shape == [8]
 
 # Backpropagate
-mf['W2'].sum().backward()
+mf["W2"].sum().backward()
 
 # ── Scalar threshold ──────────────────────────────────────────────────────
 mf = minkowski_functionals(img, threshold=0.5, temperature=30.0)
@@ -130,8 +130,8 @@ mf = minkowski_functionals(img, threshold=t)
 # ── Spatial threshold [B, N, N] (learned) ────────────────────────────────
 t_spatial = torch.rand(B, N, N, requires_grad=True)
 mf = minkowski_functionals(img, threshold=t_spatial)
-mf['W0'].sum().backward()
-print(t_spatial.grad is not None)   # True — gradient through threshold
+mf["W0"].sum().backward()
+print(t_spatial.grad is not None)  # True — gradient through threshold
 ```
 
 ---
@@ -142,7 +142,7 @@ print(t_spatial.grad is not None)   # True — gradient through threshold
 healpix_analyse.minkowski.minkowski_curves(
     img,
     thresholds,
-    temperature = 20.0,
+    temperature=20.0,
 )
 ```
 
@@ -179,13 +179,13 @@ curves = minkowski_curves(img, thresholds)
 # curves['W0'].shape == [4, 16]
 
 # Use as a feature vector in a loss
-loss = curves['W2'].pow(2).mean()
+loss = curves["W2"].pow(2).mean()
 loss.backward()
 
 # ── Per-image threshold grid [B, T] ──────────────────────────────────────
 thresholds_bt = torch.rand(B, T, requires_grad=True)
 curves = minkowski_curves(img, thresholds_bt)
-curves['W1'].sum().backward()
+curves["W1"].sum().backward()
 print(thresholds_bt.grad is not None)  # True
 ```
 
@@ -197,28 +197,25 @@ print(thresholds_bt.grad is not None)  # True
 import torch
 from healpix_analyse import minkowski_curves
 
+
 def minkowski_loss(pred, target, T=16, temperature=25.0):
     """
     MSE between the Minkowski curves of pred and target.
     Encourages the network to match morphological structure,
     not just pixel-wise intensities.
     """
-    thresholds = torch.linspace(0.05, 0.95, T,
-                                device=pred.device, dtype=pred.dtype)
-    c_pred   = minkowski_curves(pred,   thresholds, temperature)
+    thresholds = torch.linspace(0.05, 0.95, T, device=pred.device, dtype=pred.dtype)
+    c_pred = minkowski_curves(pred, thresholds, temperature)
     c_target = minkowski_curves(target, thresholds, temperature)
 
-    loss = sum(
-        (c_pred[k] - c_target[k]).pow(2).mean()
-        for k in ('W0', 'W1', 'W2')
-    )
+    loss = sum((c_pred[k] - c_target[k]).pow(2).mean() for k in ("W0", "W1", "W2"))
     return loss
 
 
 # In your training loop:
-pred   = model(x)                        # [B, N, N]
-target = y                               # [B, N, N]
-loss   = minkowski_loss(pred, target)
+pred = model(x)  # [B, N, N]
+target = y  # [B, N, N]
+loss = minkowski_loss(pred, target)
 loss.backward()
 ```
 
@@ -267,9 +264,9 @@ therefore the output, are the same for both orderings.
 ```python
 healpix_analyse.minkowski.build_healpix_adjacency(
     level,
-    cell_ids  = None,
-    nest      = True,
-    device    = None,
+    cell_ids=None,
+    nest=True,
+    device=None,
 )
 ```
 
@@ -294,8 +291,8 @@ healpix_analyse.minkowski.minkowski_functionals_healpix(
     img,
     edges,
     triangles,
-    threshold   = None,
-    temperature = 20.0,
+    threshold=None,
+    temperature=20.0,
 )
 ```
 
@@ -317,7 +314,7 @@ healpix_analyse.minkowski.minkowski_curves_healpix(
     edges,
     triangles,
     thresholds,
-    temperature = 20.0,
+    temperature=20.0,
 )
 ```
 
@@ -337,7 +334,7 @@ from healpix_analyse import (
 
 level = 6
 nside = 2**level
-B     = 4
+B = 4
 
 # ── One-time setup (geometry only, not differentiable) ───────────────────
 edges, triangles = build_healpix_adjacency(level, nest=True, device="cpu")
@@ -345,13 +342,13 @@ print(f"Edges: {edges.shape}, Triangles: {triangles.shape}")
 
 # ── Forward pass (fully differentiable) ──────────────────────────────────
 Npix = 12 * nside**2
-img  = torch.rand(B, Npix, requires_grad=True)
+img = torch.rand(B, Npix, requires_grad=True)
 
 mf = minkowski_functionals_healpix(img, edges, triangles, threshold=0.5)
 # mf['W0'].shape == mf['W1'].shape == mf['W2'].shape == [4]
 
-mf['W2'].sum().backward()
-print(img.grad is not None)   # True
+mf["W2"].sum().backward()
+print(img.grad is not None)  # True
 
 # ── Minkowski curves ──────────────────────────────────────────────────────
 T = 16
@@ -361,12 +358,13 @@ curves = minkowski_curves_healpix(img, edges, triangles, thresholds)
 
 # ── Regional domain ───────────────────────────────────────────────────────────
 from healpix_geo import nested
+
 patch = nested.cone_coverage((0.0, 0.0), 20.0, level)
 patch = np.asarray(getattr(patch, "data", patch), dtype=np.int64).reshape(-1)
 edges_p, tri_p = build_healpix_adjacency(level, cell_ids=patch, nest=True)
 
 img_patch = torch.rand(B, len(patch), requires_grad=True)
-mf_patch  = minkowski_functionals_healpix(img_patch, edges_p, tri_p)
+mf_patch = minkowski_functionals_healpix(img_patch, edges_p, tri_p)
 ```
 
 ### Sanity checks (HEALPix)

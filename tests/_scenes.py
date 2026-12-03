@@ -24,9 +24,7 @@ EARTH = 6_371_007.1809
 
 def _patch(k: int) -> np.ndarray:
     centre = np.asarray(
-        nested.lonlat_to_healpix(
-            np.array([10.0]), np.array([45.0]), LEVEL, ellipsoid="WGS84"
-        ),
+        nested.lonlat_to_healpix(np.array([10.0]), np.array([45.0]), LEVEL, ellipsoid="WGS84"),
         dtype=np.uint64,
     )
     ring = np.asarray(nested.kth_neighbourhood(centre, LEVEL, k))[0]
@@ -53,9 +51,7 @@ def _mixed(k: int = 10):
     split = u > 0
     children = (base[split, None] * 4 + np.arange(4)).ravel()
     ids = np.concatenate((base[~split], children))
-    lev = np.concatenate(
-        (np.full((~split).sum(), LEVEL), np.full(children.size, LEVEL + 1))
-    )
+    lev = np.concatenate((np.full((~split).sum(), LEVEL), np.full(children.size, LEVEL + 1)))
     return lev, ids
 
 
@@ -107,7 +103,7 @@ def _reference_graph(levels, ids, blocked, corner_rule=True):
         x, y = nested.healpix_to_lonlat(ids[m], int(level), ellipsoid="WGS84")
         lon[m], lat[m] = np.asarray(x), np.asarray(y)
     touching = [set() for _ in range(n)]
-    for (a, b) in pairs:
+    for a, b in pairs:
         if not blocked[a] and not blocked[b]:
             touching[a].add(b)
             touching[b].add(a)

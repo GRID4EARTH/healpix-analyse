@@ -17,19 +17,19 @@ regional domain.
 import torch
 from healpix_analyse import HealPixPatches
 
-level = 10                               # data at level 10 (12.6 M cells)
-patches = HealPixPatches(level, patch_size=16)   # 16 x 16 tokens, centres at level 6
+level = 10  # data at level 10 (12.6 M cells)
+patches = HealPixPatches(level, patch_size=16)  # 16 x 16 tokens, centres at level 6
 
-x = torch.randn(4, 3, 12 * 4**level)     # [B, C, K]
-y = patches(x)                           # [4, 49152, 1, 3, 16, 16]  = [B, M, G, C, N, N]
-tokens = y.flatten(2)                    # [4, 49152, 768], a free view
+x = torch.randn(4, 3, 12 * 4**level)  # [B, C, K]
+y = patches(x)  # [4, 49152, 1, 3, 16, 16]  = [B, M, G, C, N, N]
+tokens = y.flatten(2)  # [4, 49152, 768], a free view
 
 # MAE: keep 25 % of the tokens, a different draw per sample
 keep = torch.rand(4, patches.M).argsort(1)[:, : patches.M // 4]
-visible = patches(x, index=keep)         # gathers only those patches
+visible = patches(x, index=keep)  # gathers only those patches
 
 # dense head: back to the cells
-x_rec = patches.fold(y)                  # [4, 3, K]
+x_rec = patches.fold(y)  # [4, 3, K]
 ```
 
 The centre of patch `m` is the NESTED cell `patches.centre_ids[m]` at level
@@ -104,8 +104,7 @@ Two modes give the pixels of a patch:
   trained on 10 m imagery:
 
   ```python
-  img = HealPixPatches(20, 128, cell_ids=ids, centres=14, ellipsoid="WGS84",
-                       pixel_size=10.0)
+  img = HealPixPatches(20, 128, cell_ids=ids, centres=14, ellipsoid="WGS84", pixel_size=10.0)
   ```
 
   The angle of a step is `pixel_size / R`, `R` the radius of the sphere of

@@ -34,11 +34,23 @@ from collections import Counter
 
 import numpy as np
 
-WC_URL = ("https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/"
-          "ESA_WorldCover_10m_2021_v200_{tile}_Map.tif")
-WC_NAMES = {10: "tree cover", 20: "shrubland", 30: "grassland", 40: "cropland",
-            50: "built-up", 60: "bare / sparse", 70: "snow and ice", 80: "water",
-            90: "herbaceous wetland", 95: "mangroves", 100: "moss and lichen"}
+WC_URL = (
+    "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/"
+    "ESA_WorldCover_10m_2021_v200_{tile}_Map.tif"
+)
+WC_NAMES = {
+    10: "tree cover",
+    20: "shrubland",
+    30: "grassland",
+    40: "cropland",
+    50: "built-up",
+    60: "bare / sparse",
+    70: "snow and ice",
+    80: "water",
+    90: "herbaceous wetland",
+    95: "mangroves",
+    100: "moss and lichen",
+}
 
 
 def wc_tile(lon, lat):
@@ -50,7 +62,8 @@ def wc_tile(lon, lat):
 def worldcover_labels(lon, lat, half_m=150.0, n=9):
     """Majority WorldCover class in an n x n grid within +-half_m of each point."""
     import rasterio
-    lon = (np.asarray(lon, float) + 180.0) % 360.0 - 180.0     # healpix-geo gives [0, 360)
+
+    lon = (np.asarray(lon, float) + 180.0) % 360.0 - 180.0  # healpix-geo gives [0, 360)
     u = np.linspace(-half_m, half_m, n)
     dy, dx = np.meshgrid(u, u, indexing="ij")
     dlat = dy.ravel() / 111320.0
@@ -64,7 +77,7 @@ def worldcover_labels(lon, lat, half_m=150.0, n=9):
         try:
             with rasterio.open(WC_URL.format(tile=t)) as src:
                 vals[m] = np.array([v[0] for v in src.sample(zip(pts_lon[m], pts_lat[m]))])
-        except Exception as e:                                  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001
             print(f"WorldCover tile {t} not readable ({e}); its samples left unlabelled")
             vals[m] = 0
     for i in range(len(lon)):
@@ -85,6 +98,7 @@ def probe(Xtr, ytr, Xte_list, yte, folds, k=5):
     of Xte_list (same points, other views), held-out folds only."""
     from sklearn.linear_model import LogisticRegression
     from sklearn.metrics import accuracy_score, f1_score
+
     norm = lambda X: X / np.linalg.norm(X, axis=1, keepdims=True)
     Xtr = norm(Xtr.astype(np.float32))
     Xte_list = [norm(X.astype(np.float32)) for X in Xte_list]
@@ -99,8 +113,12 @@ def probe(Xtr, ytr, Xte_list, yte, folds, k=5):
     out = []
     for p in preds:
         ok = p >= 0
-        out.append(dict(acc=float(accuracy_score(yte[ok], p[ok])),
-                        f1=float(f1_score(yte[ok], p[ok], average="macro"))))
+        out.append(
+            dict(
+                acc=float(accuracy_score(yte[ok], p[ok])),
+                f1=float(f1_score(yte[ok], p[ok], average="macro")),
+            )
+        )
     return out
 
 
@@ -113,9 +131,15 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--runs", default=os.path.expanduser("~/dino_utm_bands_bl"))
     p.add_argument("--configs", default="Notebooks/utm_configs")
-    p.add_argument("--bands", nargs="+", default=["equator_highlands:equator_kenya_highlands",
-                                                  "europe_france:europe_france",
-                                                  "high_norway:high_norway"])
+    p.add_argument(
+        "--bands",
+        nargs="+",
+        default=[
+            "equator_highlands:equator_kenya_highlands",
+            "europe_france:europe_france",
+            "high_norway:high_norway",
+        ],
+    )
     p.add_argument("--out", default=os.path.expanduser("~/dino_worldcover_probe.json"))
     a = p.parse_args()
 
@@ -138,15 +162,24 @@ def main():
             if len(np.unique(y[m])) < 2:
                 continue
             fo = folds_of(z["cells"][m])
-            base, utm, hpx = probe(z["utm_c"][m], y[m], [z["utm_c"][m], z["utm"][m], z["hpx"][m]],
-                                   y[m], fo)
-            res["sites"][name] = dict(gamma=float(np.median(np.abs(z["gamma"]))), n=int(m.sum()),
-                                      classes={WC_NAMES.get(int(c), str(c)): int(v)
-                                               for c, v in Counter(y[m]).items()},
-                                      true_north=base, utm=utm, hpx=hpx)
-            print(band, name, f"|g|={res['sites'][name]['gamma']:.2f}",
-                  f"acc trueN {base['acc']:.3f} -> UTM {utm['acc']:.3f}, HEALPix {hpx['acc']:.3f}",
-                  flush=True)
+            base, utm, hpx = probe(
+                z["utm_c"][m], y[m], [z["utm_c"][m], z["utm"][m], z["hpx"][m]], y[m], fo
+            )
+            res["sites"][name] = dict(
+                gamma=float(np.median(np.abs(z["gamma"]))),
+                n=int(m.sum()),
+                classes={WC_NAMES.get(int(c), str(c)): int(v) for c, v in Counter(y[m]).items()},
+                true_north=base,
+                utm=utm,
+                hpx=hpx,
+            )
+            print(
+                band,
+                name,
+                f"|g|={res['sites'][name]['gamma']:.2f}",
+                f"acc trueN {base['acc']:.3f} -> UTM {utm['acc']:.3f}, HEALPix {hpx['acc']:.3f}",
+                flush=True,
+            )
         for n1, n2, label in cfg["pairs"]:
             if label != "cross-zone" or n1 not in data or n2 not in data:
                 continue
@@ -160,15 +193,28 @@ def main():
                 A, B = z1[kind][i1][m], z2[kind][i2][m]
                 same, cross = probe(A, y[m], [A, B], y[m], fo)
                 same2, cross2 = probe(B, y[m], [B, A], y[m], fo)
-                out[kind] = dict(same=dict(acc=(same["acc"] + same2["acc"]) / 2,
-                                           f1=(same["f1"] + same2["f1"]) / 2),
-                                 cross=dict(acc=(cross["acc"] + cross2["acc"]) / 2,
-                                            f1=(cross["f1"] + cross2["f1"]) / 2))
-            res["pairs"][label] = dict(n=int(m.sum()), classes={WC_NAMES.get(int(c), str(c)): int(v)
-                                                                 for c, v in Counter(y[m]).items()},
-                                       **out)
-            print(band, label, {k: (round(v["same"]["acc"], 3), round(v["cross"]["acc"], 3))
-                                for k, v in out.items()}, flush=True)
+                out[kind] = dict(
+                    same=dict(
+                        acc=(same["acc"] + same2["acc"]) / 2, f1=(same["f1"] + same2["f1"]) / 2
+                    ),
+                    cross=dict(
+                        acc=(cross["acc"] + cross2["acc"]) / 2, f1=(cross["f1"] + cross2["f1"]) / 2
+                    ),
+                )
+            res["pairs"][label] = dict(
+                n=int(m.sum()),
+                classes={WC_NAMES.get(int(c), str(c)): int(v) for c, v in Counter(y[m]).items()},
+                **out,
+            )
+            print(
+                band,
+                label,
+                {
+                    k: (round(v["same"]["acc"], 3), round(v["cross"]["acc"], 3))
+                    for k, v in out.items()
+                },
+                flush=True,
+            )
         result[band] = res
     json.dump(result, open(a.out, "w"), indent=1)
     print("written", a.out)

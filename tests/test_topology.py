@@ -209,15 +209,9 @@ def test_edge_is_subset_of_edge_or_vertex(level):
         full,
         strict=True,
     ):
-        full_set = {
-            int(value)
-            for value in full_row
-            if value >= 0
-        }
+        full_set = {int(value) for value in full_row if value >= 0}
 
-        assert set(map(int, edge_row)).issubset(
-            full_set
-        )
+        assert set(map(int, edge_row)).issubset(full_set)
 
 
 @pytest.mark.parametrize("level", [1, 2, 3])
@@ -236,9 +230,7 @@ def test_full_neighbourhood_has_seven_or_eight_neighbours(level):
         axis=1,
     )
 
-    assert np.all(
-        (counts == 7) | (counts == 8)
-    )
+    assert np.all((counts == 7) | (counts == 8))
 
 
 @pytest.mark.parametrize("level", [1, 2, 3])
@@ -309,8 +301,7 @@ LEVEL1_NEIGHBOURS = {
 # Level 1 cells with exactly seven neighbours: the two side corners
 # (W and E vertices) of every base cell.
 LEVEL1_SEVEN_NEIGHBOUR_CELLS = np.array(
-    [1, 2, 5, 6, 9, 10, 13, 14, 16, 19, 20, 23,
-     24, 27, 28, 31, 33, 34, 37, 38, 41, 42, 45, 46],
+    [1, 2, 5, 6, 9, 10, 13, 14, 16, 19, 20, 23, 24, 27, 28, 31, 33, 34, 37, 38, 41, 42, 45, 46],
 )
 
 
@@ -385,9 +376,7 @@ def test_edge_selection_matches_healpy_documented_order():
         nest=True,
     )
 
-    expected = all_neighbours[
-        [0, 2, 4, 6]
-    ].T
+    expected = all_neighbours[[0, 2, 4, 6]].T
 
     actual = nested_edge_neighbours(
         cells,
@@ -604,10 +593,7 @@ def test_all_twelve_base_pixels_are_represented(level):
     cells_per_base_pixel = 4**level
 
     cells = np.array(
-        [
-            base_pixel * cells_per_base_pixel
-            for base_pixel in range(12)
-        ],
+        [base_pixel * cells_per_base_pixel for base_pixel in range(12)],
         dtype=np.uint64,
     )
 

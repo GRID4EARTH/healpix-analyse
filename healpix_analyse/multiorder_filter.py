@@ -68,18 +68,17 @@ import warnings
 from dataclasses import dataclass
 
 import numpy as np
-
 from healpix_geo import nested
 
-from ._neighbourhood import _wgs84_distance
-from ._topology import nested_neighbours
-from .radial_filter import (
+from healpix_analyse._ellipsoid import canonicalize_ellipsoid
+from healpix_analyse._neighbourhood import _wgs84_distance
+from healpix_analyse._topology import nested_neighbours
+from healpix_analyse.radial_filter import (
     FilterOperator,
     _normalise,
     _validate_normalization,
     _validate_positive_finite,
 )
-from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 
 _NORMALIZATIONS = ("present", "source")
 _CORRECTIONS = ("none", "lattice")
@@ -98,21 +97,16 @@ _SEARCH_FACTOR = 1.5
 _HOLE_SEARCH_FACTOR = 3.0
 
 
-def _validate_leaves(
-    levels: np.ndarray, cell_ids: np.ndarray
-) -> tuple[np.ndarray, np.ndarray]:
+def _validate_leaves(levels: np.ndarray, cell_ids: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     levels = np.asarray(levels)
     cell_ids = np.asarray(cell_ids)
     if levels.ndim != 1 or cell_ids.shape != levels.shape:
         raise ValueError(
-            "'levels' and 'cell_ids' must be one-dimensional arrays of the "
-            "same length."
+            "'levels' and 'cell_ids' must be one-dimensional arrays of the " "same length."
         )
     if levels.size == 0:
         raise ValueError("The cell set is empty.")
-    if not np.issubdtype(levels.dtype, np.integer) or not np.issubdtype(
-        cell_ids.dtype, np.integer
-    ):
+    if not np.issubdtype(levels.dtype, np.integer) or not np.issubdtype(cell_ids.dtype, np.integer):
         raise ValueError("'levels' and 'cell_ids' must be integer arrays.")
     if levels.min() < 0 or levels.max() > 29:
         raise ValueError("Refinement levels must lie between 0 and 29.")
@@ -142,9 +136,7 @@ def _check_no_overlap(levels: np.ndarray, cell_ids: np.ndarray) -> None:
         for up in range(1, int(level) + 1):
             ancestors = _key(level - up, ids >> (2 * up))
             if any(a in present for a in ancestors.tolist()):
-                raise ValueError(
-                    "The cell set overlaps: a leaf lies inside another leaf."
-                )
+                raise ValueError("The cell set overlaps: a leaf lies inside another leaf.")
 
 
 def leaf_adjacency(
@@ -201,13 +193,9 @@ def _leaf_contacts(levels: np.ndarray, cell_ids: np.ndarray):
                 # children that touch this leaf count (a child touches the
                 # leaf when it neighbours one of the leaf's own children).
                 own = 4 * ids[valid][:, None] + np.arange(4)
-                near = nested_neighbours(own.ravel(), level + 1).reshape(
-                    own.shape[0], -1
-                )
+                near = nested_neighbours(own.ravel(), level + 1).reshape(own.shape[0], -1)
                 for child in range(4):
-                    touches = np.any(
-                        near == (4 * cell + child)[:, None], axis=1
-                    )
+                    touches = np.any(near == (4 * cell + child)[:, None], axis=1)
                     key = _key(level + 1, 4 * cell + child).tolist()
                     present = np.array([k in position for k in key])
                     covered |= touches & present
@@ -239,9 +227,7 @@ def _centres(levels: np.ndarray, cell_ids: np.ndarray, ellipsoid: str):
     lat = np.empty(levels.size)
     for level in np.unique(levels):
         member = levels == level
-        x, y = nested.healpix_to_lonlat(
-            cell_ids[member], int(level), ellipsoid=ellipsoid
-        )
+        x, y = nested.healpix_to_lonlat(cell_ids[member], int(level), ellipsoid=ellipsoid)
         lon[member] = np.asarray(x)
         lat[member] = np.asarray(y)
     return lon, lat
@@ -258,9 +244,7 @@ class _Graph:
         self.src = src[order]
         self.dst = dst[order]
         self.length = weight[order]
-        self.indptr = np.concatenate(
-            ([0], np.cumsum(np.bincount(self.src, minlength=n)))
-        )
+        self.indptr = np.concatenate(([0], np.cumsum(np.bincount(self.src, minlength=n))))
 
     def lists(self):
         """Python adjacency lists: ``[(neighbour, length), ...]`` per node."""
@@ -342,30 +326,23 @@ def _validate_water_contacts(water_contacts, n):
     try:
         first, second = water_contacts
     except (TypeError, ValueError):
-        raise ValueError(
-            "'water_contacts' must be a pair (first, second) of arrays."
-        ) from None
+        raise ValueError("'water_contacts' must be a pair (first, second) of arrays.") from None
     first, second = np.asarray(first), np.asarray(second)
     if first.ndim != 1 or second.ndim != 1 or first.shape != second.shape:
         raise ValueError(
-            "'water_contacts' must be two one-dimensional arrays of the "
-            "same length."
+            "'water_contacts' must be two one-dimensional arrays of the " "same length."
         )
     if first.size == 0:
         empty = np.empty(0, dtype=np.int64)
         return empty, empty
-    if not (
-        np.issubdtype(first.dtype, np.integer)
-        and np.issubdtype(second.dtype, np.integer)
-    ):
+    if not (np.issubdtype(first.dtype, np.integer) and np.issubdtype(second.dtype, np.integer)):
         raise ValueError("'water_contacts' must hold integer positions.")
     first, second = first.astype(np.int64), second.astype(np.int64)
     low = min(first.min(), second.min())
     high = max(first.max(), second.max())
     if low < 0 or high >= n:
         raise ValueError(
-            "'water_contacts' positions must lie in [0, n) with n the number "
-            "of leaves."
+            "'water_contacts' positions must lie in [0, n) with n the number " "of leaves."
         )
     return first, second
 
@@ -421,9 +398,7 @@ def _water_search(
     if shortest_path == "builtin":
         water_lists = _Graph(n, first[ok], second[ok], length[ok]).lists()
         free_lists = (
-            _Graph(n, first[ok_free], second[ok_free], length[ok_free]).lists()
-            if lattice
-            else None
+            _Graph(n, first[ok_free], second[ok_free], length[ok_free]).lists() if lattice else None
         )
 
     def searches(at, at_limit):
@@ -431,19 +406,13 @@ def _water_search(
         if shortest_path == "scipy":
             water = _scipy_paths(n, first[ok], second[ok], length[ok], at, at_limit)
             free = (
-                _scipy_paths(
-                    n, first[ok_free], second[ok_free], length[ok_free], at, at_limit
-                )
+                _scipy_paths(n, first[ok_free], second[ok_free], length[ok_free], at, at_limit)
                 if lattice
                 else [None] * at.size
             )
         else:
             water = _builtin_paths(water_lists, at, at_limit)
-            free = (
-                _builtin_paths(free_lists, at, at_limit)
-                if lattice
-                else [None] * at.size
-            )
+            free = _builtin_paths(free_lists, at, at_limit) if lattice else [None] * at.size
         return water, free
 
     rows_l: list[np.ndarray] = []
@@ -487,13 +456,9 @@ def _water_search(
     if lattice:
         d_free = np.concatenate(df_l) if df_l else empty
         df_l.clear()
-        straight = _wgs84_distance(
-            lon[rows_a], lat[rows_a], lon[columns_a], lat[columns_a]
-        )
+        straight = _wgs84_distance(lon[rows_a], lat[rows_a], lon[columns_a], lat[columns_a])
         with np.errstate(invalid="ignore", divide="ignore"):
-            distance_a = np.where(
-                rows_a == columns_a, 0.0, straight * d_water / d_free
-            )
+            distance_a = np.where(rows_a == columns_a, 0.0, straight * d_water / d_free)
         del straight
     else:
         distance_a = d_water  # the path itself: no second copy
@@ -526,8 +491,7 @@ def _resolve_shortest_path(shortest_path: str) -> str:
     """Validate ``shortest_path`` and turn ``"auto"`` into a concrete method."""
     if shortest_path not in _SHORTEST_PATHS:
         raise ValueError(
-            f"'shortest_path' must be one of {_SHORTEST_PATHS}; "
-            f"got {shortest_path!r}."
+            f"'shortest_path' must be one of {_SHORTEST_PATHS}; " f"got {shortest_path!r}."
         )
     if shortest_path != "auto":
         return shortest_path
@@ -656,9 +620,7 @@ class MultiorderDistances:
             if getattr(self, name).shape != (n,):
                 raise ValueError(f"'{name}' must have one value per leaf.")
         m = self.target.size
-        for name in _PAIR_ARRAYS + (
-            _LATTICE_ARRAYS[:2] if self.correction == "lattice" else ()
-        ):
+        for name in _PAIR_ARRAYS + (_LATTICE_ARRAYS[:2] if self.correction == "lattice" else ()):
             if getattr(self, name) is None or getattr(self, name).shape != (m,):
                 raise ValueError(f"'{name}' must have one value per pair.")
         if self.correction == "lattice" and (
@@ -716,9 +678,7 @@ class MultiorderDistances:
         """
         leaf = int(leaf)
         if not 0 <= leaf < self.n_leaves:
-            raise IndexError(
-                f"'leaf' must lie in [0, {self.n_leaves}); got {leaf}."
-            )
+            raise IndexError(f"'leaf' must lie in [0, {self.n_leaves}); got {leaf}.")
         a, b = np.searchsorted(self.target, [leaf, leaf + 1])
         return self.source[a:b], self.distance[a:b]
 
@@ -755,9 +715,7 @@ class MultiorderDistances:
         try:
             data = np.load(path, allow_pickle=False)
         except ValueError as error:
-            raise ValueError(
-                f"{path!r} is not a saved MultiorderDistances: {error}"
-            ) from error
+            raise ValueError(f"{path!r} is not a saved MultiorderDistances: {error}") from error
         if not isinstance(data, np.lib.npyio.NpzFile):
             raise ValueError(  # noqa: TRY004 - a bad file is a value error
                 f"{path!r} is not a saved MultiorderDistances."
@@ -775,8 +733,7 @@ class MultiorderDistances:
             missing = [k for k in scalars if k not in data.files]
             if missing:
                 raise ValueError(
-                    f"{path!r} is not a saved MultiorderDistances "
-                    f"(missing {missing})."
+                    f"{path!r} is not a saved MultiorderDistances " f"(missing {missing})."
                 )
             if int(data["format"]) != _DISTANCES_FORMAT:
                 raise ValueError(
@@ -829,8 +786,7 @@ def _validate_wet_fraction(wet_fraction, n: int) -> np.ndarray | None:
     wet = np.asarray(wet_fraction, dtype=np.float64)
     if wet.shape != (n,) or not np.all((wet > 0.0) & (wet <= 1.0)):
         raise ValueError(
-            "'wet_fraction' must be a finite array over the leaves with "
-            "values in (0, 1]."
+            "'wet_fraction' must be a finite array over the leaves with " "values in (0, 1]."
         )
     return wet
 
@@ -922,9 +878,7 @@ def _water_distances(
     ellipsoid = canonicalize_ellipsoid(ellipsoid)
     shortest_path = _resolve_shortest_path(shortest_path)
     if correction not in _CORRECTIONS:
-        raise ValueError(
-            f"'correction' must be one of {_CORRECTIONS}; got {correction!r}."
-        )
+        raise ValueError(f"'correction' must be one of {_CORRECTIONS}; got {correction!r}.")
     _validate_positive_finite(max_distance_m, name="max_distance_m")
     levels, cell_ids = _validate_leaves(levels, cell_ids)
     n = levels.size
@@ -973,9 +927,7 @@ def _pairs_within(distances: MultiorderDistances, radius: float):
     if distances.correction == "lattice":
         reach = distances.rim_reach[distances.target]
         near_hole = reach <= radius * _SEARCH_FACTOR
-        limit = np.where(
-            near_hole, radius * _HOLE_SEARCH_FACTOR, radius * _SEARCH_FACTOR
-        )
+        limit = np.where(near_hole, radius * _HOLE_SEARCH_FACTOR, radius * _SEARCH_FACTOR)
         keep &= (distances.water_path <= limit) & (distances.free_path <= limit)
     return distances.target[keep], distances.source[keep], distances.distance[keep]
 

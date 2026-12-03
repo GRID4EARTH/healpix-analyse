@@ -23,7 +23,7 @@ def _make(level=4, jmax=2, sigma_pix=1.0, kernel_sz=5, dtype=torch.float64):
 def test_constant_map_preserved_under_normalized_mode_no_mask():
     decomp, kp = _make()
     pconv = HealPixPyramidConv(decomp, kp, mode="normalized")
-    npix = 12 * 4 ** decomp.level
+    npix = 12 * 4**decomp.level
     c = 4.2
     x = np.full(npix, c)
     y = pconv(x)
@@ -33,7 +33,7 @@ def test_constant_map_preserved_under_normalized_mode_no_mask():
 def test_constant_map_preserved_with_mask():
     decomp, kp = _make()
     pconv = HealPixPyramidConv(decomp, kp, mode="normalized")
-    npix = 12 * 4 ** decomp.level
+    npix = 12 * 4**decomp.level
     rng = np.random.default_rng(0)
     c = -1.7
     x = np.full(npix, c)
@@ -50,7 +50,7 @@ def test_constant_map_preserved_with_mask():
 def test_fully_masked_region_is_nan():
     decomp, kp = _make(level=4, jmax=0)  # small kernel support, single band
     pconv = HealPixPyramidConv(decomp, kp, mode="normalized")
-    npix = 12 * 4 ** decomp.level
+    npix = 12 * 4**decomp.level
     x = np.random.default_rng(1).standard_normal(npix)
     # mask out a region much larger than the kernel support
     x[: npix // 4] = np.nan
@@ -63,7 +63,7 @@ def test_fully_masked_region_is_nan():
 def test_random_holes_do_not_crash_and_stay_finite_where_supported():
     decomp, kp = _make(level=4, jmax=2)
     pconv = HealPixPyramidConv(decomp, kp, mode="normalized")
-    npix = 12 * 4 ** decomp.level
+    npix = 12 * 4**decomp.level
     rng = np.random.default_rng(2)
     x = rng.standard_normal(npix)
     holes = rng.random(npix) > 0.85
@@ -79,7 +79,7 @@ def test_random_holes_do_not_crash_and_stay_finite_where_supported():
 def test_explicit_weights_scale_contribution():
     decomp, kp = _make(level=4, jmax=1)
     pconv = HealPixPyramidConv(decomp, kp, mode="normalized")
-    npix = 12 * 4 ** decomp.level
+    npix = 12 * 4**decomp.level
     rng = np.random.default_rng(3)
     x = rng.standard_normal(npix)
     weights = rng.random(npix)
@@ -103,7 +103,7 @@ def test_signed_kernel_can_produce_negative_output_in_signed_mode():
     conv0.set_kernel(signed_w[None, None, :].astype(np.float32), requires_grad=False)
 
     pconv = HealPixPyramidConv(decomp, kp, mode="signed")
-    npix = 12 * 4 ** decomp.level
+    npix = 12 * 4**decomp.level
     x = np.ones(npix)  # constant input: a signed kernel need not preserve it
     y = pconv(x)
     assert np.isfinite(y).all()
@@ -117,7 +117,7 @@ def test_signed_kernel_can_produce_negative_output_in_signed_mode():
 def test_gradient_flows_through_pyramid_conv():
     decomp, kp = _make(level=4, jmax=1)
     pconv = HealPixPyramidConv(decomp, kp, mode="normalized")
-    npix = 12 * 4 ** decomp.level
+    npix = 12 * 4**decomp.level
     rng = np.random.default_rng(4)
 
     mask_np = rng.random(npix) > 0.2
@@ -136,7 +136,7 @@ def test_gradient_flows_through_pyramid_conv():
 def test_apply_pyramid_matches_manual_invert():
     decomp, kp = _make(level=4, jmax=1)
     pconv = HealPixPyramidConv(decomp, kp, mode="normalized")
-    npix = 12 * 4 ** decomp.level
+    npix = 12 * 4**decomp.level
     rng = np.random.default_rng(5)
     x = rng.standard_normal(npix)
 
@@ -159,10 +159,14 @@ def test_multichannel_rgb_shape_and_independent_masking():
     must be filled independently without cross-channel leakage.
     """
     level = 4
-    npix = 12 * 4 ** level
+    npix = 12 * 4**level
     decomp = HealPixDecomp(level=level, ellipsoid="sphere", dtype=torch.float64, Jmax=2)
     kp = HealPixKernelPyramid.from_kernel(
-        decomp, kernel_gaussian(1.2), compact_kernel_sz=5, channels=3, dtype=torch.float64,
+        decomp,
+        kernel_gaussian(1.2),
+        compact_kernel_sz=5,
+        channels=3,
+        dtype=torch.float64,
     )
     pconv = HealPixPyramidConv(decomp, kp, mode="normalized")
 
@@ -186,13 +190,21 @@ def test_multichannel_rgb_shape_and_independent_masking():
 
 def test_multichannel_matches_running_channels_separately():
     level = 4
-    npix = 12 * 4 ** level
+    npix = 12 * 4**level
     decomp = HealPixDecomp(level=level, ellipsoid="sphere", dtype=torch.float64, Jmax=1)
     kp_multi = HealPixKernelPyramid.from_kernel(
-        decomp, kernel_gaussian(1.0), compact_kernel_sz=5, channels=3, dtype=torch.float64,
+        decomp,
+        kernel_gaussian(1.0),
+        compact_kernel_sz=5,
+        channels=3,
+        dtype=torch.float64,
     )
     kp_single = HealPixKernelPyramid.from_kernel(
-        decomp, kernel_gaussian(1.0), compact_kernel_sz=5, channels=1, dtype=torch.float64,
+        decomp,
+        kernel_gaussian(1.0),
+        compact_kernel_sz=5,
+        channels=1,
+        dtype=torch.float64,
     )
     pconv_multi = HealPixPyramidConv(decomp, kp_multi, mode="normalized")
     pconv_single = HealPixPyramidConv(decomp, kp_single, mode="normalized")
@@ -203,9 +215,7 @@ def test_multichannel_matches_running_channels_separately():
 
     x = torch.as_tensor(rgb.T)
     y_multi = pconv_multi(x).detach().cpu().numpy()
-    y_ref = np.stack([
-        np.asarray(pconv_single(rgb[:, c])) for c in range(3)
-    ], axis=0)
+    y_ref = np.stack([np.asarray(pconv_single(rgb[:, c])) for c in range(3)], axis=0)
     np.testing.assert_allclose(y_multi, y_ref, atol=1e-10, equal_nan=True)
 
 
@@ -231,7 +241,10 @@ def test_forward_with_no_mask_matches_independent_oracle():
     kernel = kernel_gaussian(sigma_pix=1.2)
     decomp = HealPixDecomp(level=level, ellipsoid="sphere", dtype=torch.float64, Jmax=0)
     kp = HealPixKernelPyramid.from_kernel(
-        decomp, kernel, compact_kernel_sz=5, dtype=torch.float64,
+        decomp,
+        kernel,
+        compact_kernel_sz=5,
+        dtype=torch.float64,
     )
     pconv = HealPixPyramidConv(decomp, kp, mode="normalized")
 
@@ -242,10 +255,16 @@ def test_forward_with_no_mask_matches_independent_oracle():
     assert np.isfinite(y).all(), "with no mask anywhere, the output must be fully finite"
 
     y_ref = direct_spherical_convolution(
-        x, decomp.cell_ids_per_scale[0], decomp.levels[0], kernel,
-        kernel_sz=5, ellipsoid="sphere", restore_mask=False, normalize=True,
+        x,
+        decomp.cell_ids_per_scale[0],
+        decomp.levels[0],
+        kernel,
+        kernel_sz=5,
+        ellipsoid="sphere",
+        restore_mask=False,
+        normalize=True,
     )
-    rel_rms = np.sqrt(np.mean((y - y_ref) ** 2)) / np.sqrt(np.mean(y_ref ** 2))
+    rel_rms = np.sqrt(np.mean((y - y_ref) ** 2)) / np.sqrt(np.mean(y_ref**2))
     assert rel_rms < 0.15, f"rel RMS error {rel_rms:.4f} vs. independent oracle too large"
 
 
@@ -262,7 +281,10 @@ def test_forward_with_no_mask_through_full_pyramid_stays_finite_and_smooths():
     level = 5
     decomp = HealPixDecomp(level=level, ellipsoid="sphere", dtype=torch.float64, Jmax=3)
     kp = HealPixKernelPyramid.from_kernel(
-        decomp, kernel_gaussian(sigma_pix=1.2), compact_kernel_sz=5, dtype=torch.float64,
+        decomp,
+        kernel_gaussian(sigma_pix=1.2),
+        compact_kernel_sz=5,
+        dtype=torch.float64,
     )
     pconv = HealPixPyramidConv(decomp, kp, mode="normalized")
 
@@ -273,4 +295,6 @@ def test_forward_with_no_mask_through_full_pyramid_stays_finite_and_smooths():
 
     y = pconv(x)
     assert np.isfinite(y).all(), "with no mask anywhere, the output must be fully finite"
-    assert np.var(y) < np.var(x), "a smoothing kernel pyramid should reduce variance, not pass x through"
+    assert np.var(y) < np.var(
+        x
+    ), "a smoothing kernel pyramid should reduce variance, not pass x through"

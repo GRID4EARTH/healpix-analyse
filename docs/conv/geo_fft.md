@@ -26,12 +26,12 @@ spread function), clouds as NaN.
 import numpy as np
 from healpix_analyse import HealPixGeoFFT
 
-conv = HealPixGeoFFT(level=20, cell_ids=cells, kernel="exponential", scale=100.0)   # metres
-y = conv(x)              # x: [N] values on `cells`, NaN where missing -> normalized convolution
+conv = HealPixGeoFFT(level=20, cell_ids=cells, kernel="exponential", scale=100.0)  # metres
+y = conv(x)  # x: [N] values on `cells`, NaN where missing -> normalized convolution
 
-print(conv)              # kernel, radius, window, lattice angle and steps, angular extent
-conv.kernel_image        # the (2n+1, 2n+1) image actually applied
-conv.support(x=x)        # K*w, the support map
+print(conv)  # kernel, radius, window, lattice angle and steps, angular extent
+conv.kernel_image  # the (2n+1, 2n+1) image actually applied
+conv.support(x=x)  # K*w, the support map
 ```
 
 `x` may be a NumPy array or a torch tensor, of shape `[N]`, `[B, N]` or
@@ -42,6 +42,7 @@ One-shot form:
 
 ```python
 from healpix_analyse import geo_fft_convolve
+
 y = geo_fft_convolve(x, cells, level=20, kernel="gaussian", scale=50.0)
 ```
 
@@ -97,7 +98,8 @@ New families can be registered:
 
 ```python
 from healpix_analyse.geo_fft import register_kernel
-register_kernel("my_kernel", lambda scale, p=1.0: (lambda rho, phi: np.exp(-(rho / scale) ** p)))
+
+register_kernel("my_kernel", lambda scale, p=1.0: (lambda rho, phi: np.exp(-((rho / scale) ** p))))
 ```
 
 ### Any equation
@@ -111,8 +113,10 @@ output at `p` is `sum_q k(rho(p → q), phi(p → q)) x_q`, as in
 orientation. Anisotropic kernels in the geographic frame come for free:
 
 ```python
-aniso = lambda rho, phi: np.exp(-(rho * np.cos(phi) / 300.0) ** 2 - (rho * np.sin(phi) / 100.0) ** 2)
-conv = HealPixGeoFFT(20, cells, aniso, radius=1000.0)      # 300 m north-south, 100 m east-west
+aniso = lambda rho, phi: np.exp(
+    -((rho * np.cos(phi) / 300.0) ** 2) - (rho * np.sin(phi) / 100.0) ** 2
+)
+conv = HealPixGeoFFT(20, cells, aniso, radius=1000.0)  # 300 m north-south, 100 m east-west
 ```
 
 The functions `kernel_gaussian`, `kernel_exponential`, … of

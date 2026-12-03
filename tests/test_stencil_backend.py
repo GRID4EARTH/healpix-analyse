@@ -51,11 +51,17 @@ def reducers():
         "full": HealPixNeighbourReducer(full, level, radius_m=1.6 * _spacing(level)),
         "full_wide": HealPixNeighbourReducer(full, level, radius_m=2.6 * _spacing(level)),
         "regional_domain": HealPixNeighbourReducer(
-            regional, level, radius_m=1.6 * _spacing(level), domain=domain,
+            regional,
+            level,
+            radius_m=1.6 * _spacing(level),
+            domain=domain,
         ),
         "no_self_cone": HealPixNeighbourReducer(
-            regional, level, radius_m=1.2 * _spacing(level),
-            include_self=False, neighbourhood="cone_coverage",
+            regional,
+            level,
+            radius_m=1.2 * _spacing(level),
+            include_self=False,
+            neighbourhood="cone_coverage",
         ),
     }
     return out
@@ -69,7 +75,7 @@ def _field(shape, dtype, rng, special=True):
         flat[rng.integers(0, n, 3)] = float("nan")
         flat[rng.integers(0, n, 3)] = float("inf")
         flat[rng.integers(0, n, 3)] = float("-inf")
-        flat[rng.integers(0, n, 6)] = 0.25          # ties
+        flat[rng.integers(0, n, 6)] = 0.25  # ties
         flat[rng.integers(0, n, 2)] = -0.0
         flat[rng.integers(0, n, 2)] = 0.0
     return x
@@ -107,8 +113,11 @@ def _main_positions(reducer):
         geo = [np.asarray([c], dtype=np.uint64) for c in reducer.domain]
     else:
         geo = build_neighbourhoods(
-            reducer.domain, reducer.radius_m, reducer.refinement_level,
-            neighbourhood=reducer.neighbourhood, ellipsoid=reducer.ellipsoid,
+            reducer.domain,
+            reducer.radius_m,
+            reducer.refinement_level,
+            neighbourhood=reducer.neighbourhood,
+            ellipsoid=reducer.ellipsoid,
         )
     out = []
     for target, neighbours in zip(reducer.domain, geo, strict=True):
@@ -163,7 +172,8 @@ def test_integer_reductions_match_reference(reducers, reduction, dtype):
     rng = np.random.default_rng(3)
     x = torch.as_tensor(rng.integers(0, 4, size=(2, r.cell_ids.size))).to(dtype)
     expected = r._reference_reduce(
-        x if reduction not in ("mean", "median") else x.to(torch.float64), reduction,
+        x if reduction not in ("mean", "median") else x.to(torch.float64),
+        reduction,
     )
     actual = r(x, reduction=reduction)
     _assert_same(actual, expected, reduction, dtype)
@@ -223,8 +233,8 @@ def test_std_gradient_matches_reference(reducers, name):
     r = reducers[name]
     rng = np.random.default_rng(9)
     x = torch.as_tensor(rng.normal(size=(3, r.cell_ids.size)))
-    x[1] = 2.5                                   # constant row: zero variance everywhere
-    x[2, : r.cell_ids.size // 2] = -1.0          # constant patches
+    x[1] = 2.5  # constant row: zero variance everywhere
+    x[2, : r.cell_ids.size // 2] = -1.0  # constant patches
     x[0, rng.integers(0, r.cell_ids.size, 3)] = float("nan")
     gy = torch.as_tensor(rng.normal(size=(3, r.domain.size)))
     y_ref, g_ref = _grads(lambda t: r._reference_reduce(t, "std"), x, gy)
@@ -281,14 +291,19 @@ def gradient_ops():
     return {
         "full": HealPixGradient(full, level),
         "regional_domain": HealPixGradient(
-            regional, level, domain=rng.permutation(regional[: regional.size // 2]),
+            regional,
+            level,
+            domain=rng.permutation(regional[: regional.size // 2]),
         ),
     }
 
 
 def _reference_gradient(op, x):
     return _torch_gradient_from_geometry(
-        x, op._geometry, op._neighbour_positions, op._center_positions,
+        x,
+        op._geometry,
+        op._neighbour_positions,
+        op._center_positions,
     )
 
 
@@ -377,7 +392,7 @@ def test_triton_reduction_matches_reference(reducers, name, dtype, reduction):
     _, g_ref = _grads(lambda t: r._reference_reduce(t, reduction), xd.double(), gy.double())
     _, g1 = _grads(lambda t: r(t, reduction=reduction, backend="triton"), xd.cuda(), gy.cuda())
     _, g2 = _grads(lambda t: r(t, reduction=reduction, backend="triton"), xd.cuda(), gy.cuda())
-    assert torch.equal(g1, g2)                        # deterministic
+    assert torch.equal(g1, g2)  # deterministic
     tol = {torch.float64: 1e-12, torch.float32: 1e-5}.get(dtype, 1.6e-2)
     torch.testing.assert_close(g1.cpu().double(), g_ref, rtol=tol, atol=tol)
 
@@ -459,8 +474,10 @@ def _divcurl_main(m, velocity):
 @pytest.mark.parametrize("gauge_reduce", ["mean", "none"])
 def test_divcurl_matches_main_cpu(gauge_reduce):
     from healpix_analyse import HealPixDivCurl
-    m = HealPixDivCurl(3, n_gauges=2, gauge_reduce=gauge_reduce, dtype=torch.float64,
-                       device="cpu", cache_dir=None)
+
+    m = HealPixDivCurl(
+        3, n_gauges=2, gauge_reduce=gauge_reduce, dtype=torch.float64, device="cpu", cache_dir=None
+    )
     vel = torch.randn(2, 2, 12 * 4**3, dtype=torch.float64)
     torch.testing.assert_close(m(vel), _divcurl_main(m, vel), rtol=1e-12, atol=1e-15)
 
@@ -470,9 +487,11 @@ def test_divcurl_matches_main_cpu(gauge_reduce):
 @pytest.mark.parametrize("dtype", [torch.float64, torch.float32])
 def test_triton_divcurl_matches_main(gauge_reduce, dtype):
     from healpix_analyse import HealPixDivCurl
+
     ids = _regional_ids(4, np.random.default_rng(31), 0.2)
-    m = HealPixDivCurl(4, ids, n_gauges=2, gauge_reduce=gauge_reduce, dtype=dtype,
-                       device="cuda", cache_dir=None)
+    m = HealPixDivCurl(
+        4, ids, n_gauges=2, gauge_reduce=gauge_reduce, dtype=dtype, device="cuda", cache_dir=None
+    )
     vel = torch.randn(3, 2, ids.size, dtype=dtype, device="cuda")
 
     def run(fn):

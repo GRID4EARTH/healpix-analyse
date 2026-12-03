@@ -26,8 +26,15 @@ def permuted():
 def test_conv_output_follows_cell_ids_order(permuted):
     ids, perm, x = permuted
     kwargs = dict(
-        level=LEVEL, in_channels=1, out_channels=2, kernel_sz=3, n_gauges=2,
-        nest=True, device="cpu", dtype=torch.float64, cache_dir=None,
+        level=LEVEL,
+        in_channels=1,
+        out_channels=2,
+        kernel_sz=3,
+        n_gauges=2,
+        nest=True,
+        device="cpu",
+        dtype=torch.float64,
+        cache_dir=None,
     )
     weights = np.random.default_rng(2).standard_normal((1, 2, 9))
     sorted_conv = HealPixConv(cell_ids=ids, **kwargs)

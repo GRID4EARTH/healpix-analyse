@@ -42,16 +42,16 @@ Measured on 2026-08-16 with:
 - 3 warmups and 9 shuffled timing repetitions;
 - at least 10 calls and 1,000,000 processed cells per timing sample.
 
-| cells | connectivity | previous (ms) | new (ms) | speedup | backend auto (ms) | backend 1 thread (ms) |
-| ---: | --- | ---: | ---: | ---: | ---: | ---: |
-| 1,000 | edge | 0.024 | 0.019 | 1.24x | 0.016 | 0.016 |
-| 1,000 | edge_or_vertex | 0.024 | 0.021 | 1.12x | 0.019 | 0.018 |
-| 10,000 | edge | 0.218 | 0.123 | 1.77x | 0.117 | 0.116 |
-| 10,000 | edge_or_vertex | 0.212 | 0.137 | 1.55x | 0.131 | 0.132 |
-| 100,000 | edge | 3.179 | 0.894 | 3.55x | 0.818 | 1.491 |
-| 100,000 | edge_or_vertex | 3.969 | 1.461 | 2.72x | 1.263 | 2.149 |
-| 1,000,000 | edge | 31.787 | 5.827 | 5.46x | 5.683 | 17.217 |
-| 1,000,000 | edge_or_vertex | 38.350 | 7.951 | 4.82x | 7.983 | 20.835 |
+|     cells | connectivity   | previous (ms) | new (ms) | speedup | backend auto (ms) | backend 1 thread (ms) |
+| --------: | -------------- | ------------: | -------: | ------: | ----------------: | --------------------: |
+|     1,000 | edge           |         0.024 |    0.019 |   1.24x |             0.016 |                 0.016 |
+|     1,000 | edge_or_vertex |         0.024 |    0.021 |   1.12x |             0.019 |                 0.018 |
+|    10,000 | edge           |         0.218 |    0.123 |   1.77x |             0.117 |                 0.116 |
+|    10,000 | edge_or_vertex |         0.212 |    0.137 |   1.55x |             0.131 |                 0.132 |
+|   100,000 | edge           |         3.179 |    0.894 |   3.55x |             0.818 |                 1.491 |
+|   100,000 | edge_or_vertex |         3.969 |    1.461 |   2.72x |             1.263 |                 2.149 |
+| 1,000,000 | edge           |        31.787 |    5.827 |   5.46x |             5.683 |                17.217 |
+| 1,000,000 | edge_or_vertex |        38.350 |    7.951 |   4.82x |             7.983 |                20.835 |
 
 Timings are machine-dependent. They are reference measurements rather than a
 performance guarantee. In particular, `num_threads=0` allows `healpix-geo` to
@@ -84,12 +84,12 @@ circular fixture contains 133,002 cells).
 On an Apple Silicon development machine, commit `b7234ec` and the optimized
 working tree produced these cold timings for the default fixture:
 
-| implementation | cold time |
-| --- | ---: |
-| `main` (`b7234ec`) | 2.50 s |
-| vectorized, serial geodesy | 0.32 s |
-| vectorized, up to 8 geodesy threads | 0.16 s |
-| cached repeat | 0.0055 s |
+| implementation                      | cold time |
+| ----------------------------------- | --------: |
+| `main` (`b7234ec`)                  |    2.50 s |
+| vectorized, serial geodesy          |    0.32 s |
+| vectorized, up to 8 geodesy threads |    0.16 s |
+| cached repeat                       |  0.0055 s |
 
 The observed 3,600 m fixture (133,002 cells) measured 109.56 s on the same
 `main` commit and 11.20 s after optimization: a 9.8x cold-start speedup.
@@ -204,13 +204,13 @@ domain boundaries by two additional grid spacings.
 For the requested Level-20 parameters, a new run used 6,821 common interior
 points and measured:
 
-| result metric | value |
-| --- | ---: |
-| mean absolute error | 0.000141410 |
+| result metric          |       value |
+| ---------------------- | ----------: |
+| mean absolute error    | 0.000141410 |
 | root mean square error | 0.000247732 |
-| maximum absolute error | 0.00189367 |
-| normalized RMSE | 0.000350969 |
-| correlation | 0.999999158 |
+| maximum absolute error |  0.00189367 |
+| normalized RMSE        | 0.000350969 |
+| correlation            | 0.999999158 |
 
 The same run measured 1.724 s HEALPix cold, 0.0541 s cached-repeat median,
 and 0.000203 s SciPy apply median. Timing variation is expected at this scale.

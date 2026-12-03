@@ -37,8 +37,14 @@ def ids():
 def _layer(ids, sigma, projection, kernel_sz=None):
     kernel_sz = kernel_sz or 2 * math.ceil(5 * sigma) + 1
     layer = HealPixFFTConv(
-        LEVEL, 1, 1, kernel_sz, cell_ids=ids, dtype=torch.float64,
-        device="cpu", projection=projection,
+        LEVEL,
+        1,
+        1,
+        kernel_sz,
+        cell_ids=ids,
+        dtype=torch.float64,
+        device="cpu",
+        projection=projection,
     ).eval()
     layer.set_gaussian(sigma, on_below="ignore")
     return layer
@@ -62,8 +68,8 @@ def _distance_to_outside(tr):
     out_sq = (outside**2).sum(axis=1)
     d2 = np.empty(len(cells), dtype=np.int64)
     for start in range(0, len(cells), 1024):  # bounded memory: 1024 x M at a time
-        block = cells[start:start + 1024]
-        d2[start:start + 1024] = (
+        block = cells[start : start + 1024]
+        d2[start : start + 1024] = (
             (block**2).sum(axis=1)[:, None] + out_sq[None, :] - 2 * block @ outside.T
         ).min(axis=1)
     return np.sqrt(d2)
@@ -139,7 +145,13 @@ def test_default_is_bit_identical_to_the_previous_behaviour(ids):
     # and the default layer equals an explicit "average" layer
     a = HealPixFFTConv(LEVEL, 1, 1, 9, cell_ids=ids, dtype=torch.float64, device="cpu")
     b = HealPixFFTConv(
-        LEVEL, 1, 1, 9, cell_ids=ids, dtype=torch.float64, device="cpu",
+        LEVEL,
+        1,
+        1,
+        9,
+        cell_ids=ids,
+        dtype=torch.float64,
+        device="cpu",
         projection="average",
     )
     b.load_state_dict(a.state_dict())
@@ -192,7 +204,13 @@ def test_blur_floor_matches_the_measured_response(ids):
 
 def test_warning_below_the_floor(ids):
     layer = HealPixFFTConv(
-        LEVEL, 1, 1, 9, cell_ids=ids, dtype=torch.float64, device="cpu",
+        LEVEL,
+        1,
+        1,
+        9,
+        cell_ids=ids,
+        dtype=torch.float64,
+        device="cpu",
         projection="conservative",
     )
     with pytest.warns(UserWarning, match="below the blur floor"):
@@ -254,9 +272,7 @@ def test_blur_floor_is_the_same_for_both_and_not_isotropic(ids):
     np.testing.assert_array_equal(floors[0][0], floors[1][0])
     per_axis = floors[0][1]
     assert per_axis.shape == (ids.size, 2)
-    np.testing.assert_allclose(
-        floors[0][0], np.sqrt(0.5 * (per_axis**2).sum(axis=1)), rtol=1e-12
-    )
+    np.testing.assert_allclose(floors[0][0], np.sqrt(0.5 * (per_axis**2).sum(axis=1)), rtol=1e-12)
     assert abs(np.median(per_axis[:, 0]) - np.median(per_axis[:, 1])) > 1e-3
 
 
@@ -272,9 +288,7 @@ def test_default_path_matches_reference_made_with_main(ids):
     profile = np.exp(-0.5 * (axis / 1.5) ** 2)
     kernel = np.outer(profile, profile)
     kernel /= kernel.sum()
-    layer = HealPixFFTConv(
-        LEVEL, 1, 1, 9, cell_ids=ids, dtype=torch.float64, device="cpu"
-    ).eval()
+    layer = HealPixFFTConv(LEVEL, 1, 1, 9, cell_ids=ids, dtype=torch.float64, device="cpu").eval()
     layer.set_kernel(kernel[None, None])
     tr = LocalFFT(ids, LEVEL, dtype=torch.float64, device="cpu")
     # identical on the machine that made the file; the tolerance (1e-10) is for
@@ -288,7 +302,13 @@ def test_default_path_matches_reference_made_with_main(ids):
 @pytest.mark.parametrize("projection", BOTH)
 def test_float32(ids, projection):
     layer = HealPixFFTConv(
-        LEVEL, 1, 1, 11, cell_ids=ids, dtype=torch.float32, device="cpu",
+        LEVEL,
+        1,
+        1,
+        11,
+        cell_ids=ids,
+        dtype=torch.float32,
+        device="cpu",
         projection=projection,
     ).eval()
     layer.set_gaussian(1.0)
@@ -323,9 +343,7 @@ def test_gradients_reach_input_and_weight(ids, projection):
 
 @pytest.mark.parametrize("sigma,size", [(1.0, 11), (2.0, 5), (10.0, 5)])
 def test_kernel_sums_to_one_after_truncation(ids, sigma, size):
-    layer = HealPixFFTConv(
-        LEVEL, 2, 2, size, cell_ids=ids, dtype=torch.float64, device="cpu"
-    )
+    layer = HealPixFFTConv(LEVEL, 2, 2, size, cell_ids=ids, dtype=torch.float64, device="cpu")
     layer.set_gaussian(sigma, on_below="ignore", on_truncated="ignore")
     w = layer.weight.detach()
     assert float(w[0, 0].sum()) == pytest.approx(1.0, abs=1e-14)
@@ -337,7 +355,13 @@ def test_kernel_sums_to_one_after_truncation(ids, sigma, size):
 def test_wide_kernel_never_wraps_around_the_domain(ids, projection):
     """Kernel 33 pixels wide: no response sum above 1 anywhere (no wrap)."""
     layer = HealPixFFTConv(
-        LEVEL, 1, 1, 33, cell_ids=ids, dtype=torch.float64, device="cpu",
+        LEVEL,
+        1,
+        1,
+        33,
+        cell_ids=ids,
+        dtype=torch.float64,
+        device="cpu",
         projection=projection,
     ).eval()
     layer.set_gaussian(5.0)
@@ -351,9 +375,7 @@ def test_wide_kernel_never_wraps_around_the_domain(ids, projection):
 
 
 def test_truncated_kernel_warning(ids):
-    layer = HealPixFFTConv(
-        LEVEL, 1, 1, 5, cell_ids=ids, dtype=torch.float64, device="cpu"
-    )
+    layer = HealPixFFTConv(LEVEL, 1, 1, 5, cell_ids=ids, dtype=torch.float64, device="cpu")
     with pytest.warns(UserWarning, match="truncated"):
         layer.set_gaussian(10.0)
     with pytest.raises(ValueError, match="truncated"):
@@ -367,9 +389,7 @@ def test_truncated_kernel_warning(ids):
 
 
 def test_warnings_point_at_the_caller(ids):
-    layer = HealPixFFTConv(
-        LEVEL, 1, 1, 9, cell_ids=ids, dtype=torch.float64, device="cpu"
-    )
+    layer = HealPixFFTConv(LEVEL, 1, 1, 9, cell_ids=ids, dtype=torch.float64, device="cpu")
     for call in (
         lambda: layer.set_gaussian(0.3),
         lambda: layer.transform.check_width(0.3),

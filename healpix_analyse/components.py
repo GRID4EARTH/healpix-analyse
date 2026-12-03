@@ -48,11 +48,8 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 from pyproj import Geod
 
-from ._topology import (
-    Connectivity,
-    nested_neighbours,
-)
 from healpix_analyse._ellipsoid import canonicalize_ellipsoid
+from healpix_analyse._topology import Connectivity, nested_neighbours
 
 try:
     import torch
@@ -70,12 +67,9 @@ def _is_torch_tensor(
 ) -> bool:
     """Return True when ``value`` is a PyTorch tensor."""
 
-    return (
-        torch is not None
-        and isinstance(
-            value,
-            torch.Tensor,
-        )
+    return torch is not None and isinstance(
+        value,
+        torch.Tensor,
     )
 
 
@@ -85,16 +79,9 @@ def _to_numpy(
     """Convert NumPy/Torch input to a CPU NumPy array."""
 
     if _is_torch_tensor(value):
-        return (
-            value
-            .detach()
-            .cpu()
-            .numpy()
-        )
+        return value.detach().cpu().numpy()
 
-    return np.asarray(
-        value
-    )
+    return np.asarray(value)
 
 
 def _restore_labels_backend(
@@ -138,11 +125,7 @@ def _restore_numeric_backend(
     """Return numeric statistics using the backend of ``reference``."""
 
     if _is_torch_tensor(reference):
-        dtype = (
-            torch.int64
-            if integer
-            else torch.float64
-        )
+        dtype = torch.int64 if integer else torch.float64
 
         return torch.as_tensor(
             values,
@@ -167,18 +150,12 @@ def _validate_refinement_level(
         refinement_level,
         (int, np.integer),
     ):
-        raise TypeError(
-            "refinement_level must be an integer"
-        )
+        raise TypeError("refinement_level must be an integer")
 
-    refinement_level = int(
-        refinement_level
-    )
+    refinement_level = int(refinement_level)
 
     if not 0 <= refinement_level <= 29:
-        raise ValueError(
-            "refinement_level must be in [0, 29]"
-        )
+        raise ValueError("refinement_level must be in [0, 29]")
 
     return refinement_level
 
@@ -190,33 +167,25 @@ def _to_numpy_cell_ids(
 ) -> NDArray[np.uint64]:
     """Validate and normalize HEALPix cell identifiers."""
 
-    cells = _to_numpy(
-        cell_ids
-    )
+    cells = _to_numpy(cell_ids)
 
     if cells.ndim == 0:
         cells = cells.reshape(1)
 
     if cells.ndim != 1:
-        raise ValueError(
-            f"{name} must be a one-dimensional array"
-        )
+        raise ValueError(f"{name} must be a one-dimensional array")
 
     if not np.issubdtype(
         cells.dtype,
         np.integer,
     ):
-        raise TypeError(
-            f"{name} must contain integers"
-        )
+        raise TypeError(f"{name} must contain integers")
 
     if np.issubdtype(
         cells.dtype,
         np.signedinteger,
     ) and np.any(cells < 0):
-        raise ValueError(
-            f"{name} must contain non-negative cell ids"
-        )
+        raise ValueError(f"{name} must contain non-negative cell ids")
 
     cells = cells.astype(
         np.uint64,
@@ -224,9 +193,7 @@ def _to_numpy_cell_ids(
     )
 
     if np.unique(cells).size != cells.size:
-        raise ValueError(
-            f"{name} must not contain duplicate cell ids"
-        )
+        raise ValueError(f"{name} must not contain duplicate cell ids")
 
     return cells
 
@@ -236,25 +203,19 @@ def _to_numpy_mask(
 ) -> NDArray[np.bool_]:
     """Validate and normalize a binary foreground mask."""
 
-    values = _to_numpy(
-        mask
-    )
+    values = _to_numpy(mask)
 
     if values.ndim == 0:
         values = values.reshape(1)
 
     if values.ndim != 1:
-        raise ValueError(
-            "mask must be a one-dimensional array"
-        )
+        raise ValueError("mask must be a one-dimensional array")
 
     if not np.issubdtype(
         values.dtype,
         np.bool_,
     ):
-        raise TypeError(
-            "mask must contain boolean values"
-        )
+        raise TypeError("mask must contain boolean values")
 
     return values.astype(
         np.bool_,
@@ -267,25 +228,19 @@ def _to_numpy_labels(
 ) -> NDArray[np.int64]:
     """Validate and normalize connected-component labels."""
 
-    values = _to_numpy(
-        labels
-    )
+    values = _to_numpy(labels)
 
     if values.ndim == 0:
         values = values.reshape(1)
 
     if values.ndim != 1:
-        raise ValueError(
-            "labels must be a one-dimensional array"
-        )
+        raise ValueError("labels must be a one-dimensional array")
 
     if not np.issubdtype(
         values.dtype,
         np.integer,
     ):
-        raise TypeError(
-            "labels must contain integers"
-        )
+        raise TypeError("labels must contain integers")
 
     values = values.astype(
         np.int64,
@@ -293,9 +248,7 @@ def _to_numpy_labels(
     )
 
     if np.any(values < 0):
-        raise ValueError(
-            "labels must be non-negative"
-        )
+        raise ValueError("labels must be non-negative")
 
     return values
 
@@ -349,13 +302,8 @@ def _prepare_domain(
         )
     )
 
-    if any(
-        int(cell) not in supplied
-        for cell in domain_cells
-    ):
-        raise ValueError(
-            "domain must be a subset of cell_ids"
-        )
+    if any(int(cell) not in supplied for cell in domain_cells):
+        raise ValueError("domain must be a subset of cell_ids")
 
     return domain_cells
 
@@ -391,13 +339,9 @@ class _UnionFind:
         parent = self.parent
 
         while parent[item] != item:
-            parent[item] = parent[
-                parent[item]
-            ]
+            parent[item] = parent[parent[item]]
 
-            item = int(
-                parent[item]
-            )
+            item = int(parent[item])
 
         return item
 
@@ -408,39 +352,25 @@ class _UnionFind:
     ) -> None:
         """Join two sets using union-by-rank."""
 
-        root_first = self.find(
-            first
-        )
+        root_first = self.find(first)
 
-        root_second = self.find(
-            second
-        )
+        root_second = self.find(second)
 
         if root_first == root_second:
             return
 
-        rank_first = self.rank[
-            root_first
-        ]
+        rank_first = self.rank[root_first]
 
-        rank_second = self.rank[
-            root_second
-        ]
+        rank_second = self.rank[root_second]
 
         if rank_first < rank_second:
-            self.parent[root_first] = (
-                root_second
-            )
+            self.parent[root_first] = root_second
 
         elif rank_first > rank_second:
-            self.parent[root_second] = (
-                root_first
-            )
+            self.parent[root_second] = root_first
 
         else:
-            self.parent[root_second] = (
-                root_first
-            )
+            self.parent[root_second] = root_first
 
             self.rank[root_first] += 1
 
@@ -514,24 +444,14 @@ def connected_components(
     on the original device.
     """
 
-    refinement_level = (
-        _validate_refinement_level(
-            refinement_level
-        )
-    )
+    refinement_level = _validate_refinement_level(refinement_level)
 
-    values = _to_numpy_mask(
-        mask
-    )
+    values = _to_numpy_mask(mask)
 
-    cells = _to_numpy_cell_ids(
-        cell_ids
-    )
+    cells = _to_numpy_cell_ids(cell_ids)
 
     if values.size != cells.size:
-        raise ValueError(
-            "mask and cell_ids must have the same length"
-        )
+        raise ValueError("mask and cell_ids must have the same length")
 
     _validate_cell_range(
         cells,
@@ -554,9 +474,7 @@ def connected_components(
         "edge",
         "edge_or_vertex",
     ):
-        raise ValueError(
-            "connectivity must be 'edge' or 'edge_or_vertex'"
-        )
+        raise ValueError("connectivity must be 'edge' or 'edge_or_vertex'")
 
     # ------------------------------------------------------------------
     # Empty domain
@@ -590,18 +508,11 @@ def connected_components(
     }
 
     domain_active = np.asarray(
-        [
-            value_by_cell[
-                int(cell)
-            ]
-            for cell in domain_cells
-        ],
+        [value_by_cell[int(cell)] for cell in domain_cells],
         dtype=np.bool_,
     )
 
-    active_positions = np.flatnonzero(
-        domain_active
-    )
+    active_positions = np.flatnonzero(domain_active)
 
     # ------------------------------------------------------------------
     # No foreground cells
@@ -621,17 +532,10 @@ def connected_components(
             0,
         )
 
-    active_cells = domain_cells[
-        active_positions
-    ]
+    active_cells = domain_cells[active_positions]
 
     # Map HEALPix cell id -> active-list index.
-    active_index = {
-        int(cell): index
-        for index, cell in enumerate(
-            active_cells
-        )
-    }
+    active_index = {int(cell): index for index, cell in enumerate(active_cells)}
 
     # ------------------------------------------------------------------
     # Build the active-cell connectivity graph
@@ -643,26 +547,18 @@ def connected_components(
         connectivity=connectivity,
     )
 
-    union_find = _UnionFind(
-        active_cells.size
-    )
+    union_find = _UnionFind(active_cells.size)
 
-    for index, row in enumerate(
-        neighbours
-    ):
+    for index, row in enumerate(neighbours):
         for neighbour in row:
-            neighbour_id = int(
-                neighbour
-            )
+            neighbour_id = int(neighbour)
 
             # -1 represents a missing topological position.
             if neighbour_id < 0:
                 continue
 
             # Only active cells inside the current domain participate.
-            other = active_index.get(
-                neighbour_id
-            )
+            other = active_index.get(neighbour_id)
 
             if other is None:
                 continue
@@ -691,40 +587,22 @@ def connected_components(
     # Traverse in domain order. This intentionally avoids basing public
     # labels on HEALPix id sorting or Union-Find root identities.
     for domain_position in active_positions:
-        cell = int(
-            domain_cells[
-                domain_position
-            ]
-        )
+        cell = int(domain_cells[domain_position])
 
-        active_position = (
-            active_index[
-                cell
-            ]
-        )
+        active_position = active_index[cell]
 
-        root = union_find.find(
-            active_position
-        )
+        root = union_find.find(active_position)
 
-        label = root_to_label.get(
-            root
-        )
+        label = root_to_label.get(root)
 
         if label is None:
             label = next_label
-            root_to_label[root] = (
-                label
-            )
+            root_to_label[root] = label
             next_label += 1
 
-        labels[
-            domain_position
-        ] = label
+        labels[domain_position] = label
 
-    n_components = (
-        next_label - 1
-    )
+    n_components = next_label - 1
 
     return (
         _restore_labels_backend(
@@ -760,9 +638,7 @@ def component_size(
         [0, 2, 3]
     """
 
-    values = _to_numpy_labels(
-        labels
-    )
+    values = _to_numpy_labels(labels)
 
     if values.size == 0:
         result = np.zeros(
@@ -776,9 +652,7 @@ def component_size(
             integer=True,
         )
 
-    max_label = int(
-        values.max()
-    )
+    max_label = int(values.max())
 
     result = np.bincount(
         values,
@@ -822,62 +696,27 @@ def _ellipsoid_surface_area_m2(
         ellipsoid,
         str,
     ):
-        raise TypeError(
-            "ellipsoid must be a string"
-        )
+        raise TypeError("ellipsoid must be a string")
 
     try:
-        geod = Geod(
-            ellps=ellipsoid
-        )
+        geod = Geod(ellps=ellipsoid)
     except Exception as exc:
-        raise ValueError(
-            f"unknown ellipsoid: {ellipsoid!r}"
-        ) from exc
+        raise ValueError(f"unknown ellipsoid: {ellipsoid!r}") from exc
 
-    semi_major = float(
-        geod.a
-    )
+    semi_major = float(geod.a)
 
-    flattening = float(
-        geod.f
-    )
+    flattening = float(geod.f)
 
-    if (
-        not math.isfinite(
-            semi_major
-        )
-        or semi_major <= 0
-    ):
-        raise ValueError(
-            "invalid ellipsoid semi-major axis"
-        )
+    if not math.isfinite(semi_major) or semi_major <= 0:
+        raise ValueError("invalid ellipsoid semi-major axis")
 
     # Spherical special case.
     if flattening == 0:
-        return (
-            4.0
-            * math.pi
-            * semi_major
-            * semi_major
-        )
+        return 4.0 * math.pi * semi_major * semi_major
 
-    semi_minor = (
-        semi_major
-        * (1.0 - flattening)
-    )
+    semi_minor = semi_major * (1.0 - flattening)
 
-    eccentricity_squared = (
-        1.0
-        - (
-            semi_minor
-            * semi_minor
-        )
-        / (
-            semi_major
-            * semi_major
-        )
-    )
+    eccentricity_squared = 1.0 - (semi_minor * semi_minor) / (semi_major * semi_major)
 
     eccentricity = math.sqrt(
         max(
@@ -887,31 +726,14 @@ def _ellipsoid_surface_area_m2(
     )
 
     if eccentricity == 0:
-        return (
-            4.0
-            * math.pi
-            * semi_major
-            * semi_major
-        )
+        return 4.0 * math.pi * semi_major * semi_major
 
     return (
         2.0
         * math.pi
         * semi_major
         * semi_major
-        * (
-            1.0
-            + (
-                (
-                    1.0
-                    - eccentricity_squared
-                )
-                / eccentricity
-            )
-            * math.atanh(
-                eccentricity
-            )
-        )
+        * (1.0 + ((1.0 - eccentricity_squared) / eccentricity) * math.atanh(eccentricity))
     )
 
 
@@ -937,32 +759,15 @@ def healpix_cell_area(
     """
     ellipsoid = canonicalize_ellipsoid(ellipsoid)
 
-    refinement_level = (
-        _validate_refinement_level(
-            refinement_level
-        )
-    )
+    refinement_level = _validate_refinement_level(refinement_level)
 
-    total_area = (
-        _ellipsoid_surface_area_m2(
-            ellipsoid
-        )
-    )
+    total_area = _ellipsoid_surface_area_m2(ellipsoid)
 
-    nside = (
-        1 << refinement_level
-    )
+    nside = 1 << refinement_level
 
-    npix = (
-        12
-        * nside
-        * nside
-    )
+    npix = 12 * nside * nside
 
-    return (
-        total_area
-        / npix
-    )
+    return total_area / npix
 
 
 def component_area(
@@ -985,16 +790,11 @@ def component_area(
     """
     ellipsoid = canonicalize_ellipsoid(ellipsoid)
 
-    sizes = component_size(
-        labels
-    )
+    sizes = component_size(labels)
 
-    if _is_torch_tensor(
-        sizes
-    ):
+    if _is_torch_tensor(sizes):
         sizes_numpy = (
-            sizes
-            .detach()
+            sizes.detach()
             .cpu()
             .numpy()
             .astype(
@@ -1014,10 +814,7 @@ def component_area(
         ellipsoid=ellipsoid,
     )
 
-    areas = (
-        sizes_numpy
-        * cell_area
-    )
+    areas = sizes_numpy * cell_area
 
     areas[0] = 0.0
 
@@ -1092,16 +889,10 @@ def remove_small_components(
     ellipsoid = canonicalize_ellipsoid(ellipsoid)
 
     # Exactly one threshold definition must be provided.
-    if (
-        min_cells is None
-        and min_area_m2 is None
-    ) or (
-        min_cells is not None
-        and min_area_m2 is not None
+    if (min_cells is None and min_area_m2 is None) or (
+        min_cells is not None and min_area_m2 is not None
     ):
-        raise ValueError(
-            "exactly one of min_cells or min_area_m2 must be provided"
-        )
+        raise ValueError("exactly one of min_cells or min_area_m2 must be provided")
 
     if min_cells is not None:
         if isinstance(
@@ -1111,14 +902,10 @@ def remove_small_components(
             min_cells,
             (int, np.integer),
         ):
-            raise TypeError(
-                "min_cells must be an integer"
-            )
+            raise TypeError("min_cells must be an integer")
 
         if min_cells < 0:
-            raise ValueError(
-                "min_cells must be non-negative"
-            )
+            raise ValueError("min_cells must be non-negative")
 
     if min_area_m2 is not None:
         if isinstance(
@@ -1128,23 +915,12 @@ def remove_small_components(
             min_area_m2,
             (int, float, np.number),
         ):
-            raise TypeError(
-                "min_area_m2 must be a number"
-            )
+            raise TypeError("min_area_m2 must be a number")
 
-        min_area_m2 = float(
-            min_area_m2
-        )
+        min_area_m2 = float(min_area_m2)
 
-        if (
-            not math.isfinite(
-                min_area_m2
-            )
-            or min_area_m2 < 0
-        ):
-            raise ValueError(
-                "min_area_m2 must be a finite non-negative number"
-            )
+        if not math.isfinite(min_area_m2) or min_area_m2 < 0:
+            raise ValueError("min_area_m2 must be a finite non-negative number")
 
     labels, _ = connected_components(
         mask,
@@ -1154,21 +930,12 @@ def remove_small_components(
         domain=domain,
     )
 
-    labels_numpy = (
-        _to_numpy_labels(
-            labels
-        )
-    )
+    labels_numpy = _to_numpy_labels(labels)
 
     if min_cells is not None:
-        sizes = component_size(
-            labels_numpy
-        )
+        sizes = component_size(labels_numpy)
 
-        keep_component = (
-            sizes
-            >= int(min_cells)
-        )
+        keep_component = sizes >= int(min_cells)
 
     else:
         areas = component_area(
@@ -1177,10 +944,7 @@ def remove_small_components(
             ellipsoid=ellipsoid,
         )
 
-        keep_component = (
-            areas
-            >= min_area_m2
-        )
+        keep_component = areas >= min_area_m2
 
     keep_component = np.asarray(
         keep_component,
@@ -1190,9 +954,7 @@ def remove_small_components(
     # Label zero is background, even when the numerical threshold is zero.
     keep_component[0] = False
 
-    cleaned = keep_component[
-        labels_numpy
-    ]
+    cleaned = keep_component[labels_numpy]
 
     return _restore_bool_backend(
         cleaned,

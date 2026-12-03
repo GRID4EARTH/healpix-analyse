@@ -46,18 +46,17 @@ import numpy as np
 import torch
 
 from healpix_analyse import _neighbourhood
+from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 from healpix_analyse._neighbourhood import (
     NeighbourhoodMethod,
     build_neighbourhoods,
 )
-from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 from healpix_analyse._stencil_backend import (
     BACKENDS,
     FAST_REDUCTIONS,
     Stencil,
     stencil_reduce,
 )
-
 
 ArrayLike = np.ndarray | torch.Tensor
 
@@ -103,22 +102,16 @@ def _normalise_ids(
     raw = np.asarray(ids)
 
     if raw.ndim != 1:
-        raise ValueError(
-            f"'{name}' must be a one-dimensional array."
-        )
+        raise ValueError(f"'{name}' must be a one-dimensional array.")
 
     if raw.dtype == np.bool_ or not np.issubdtype(
         raw.dtype,
         np.integer,
     ):
-        raise TypeError(
-            f"'{name}' must contain integer HEALPix cell IDs."
-        )
+        raise TypeError(f"'{name}' must contain integer HEALPix cell IDs.")
 
     if np.any(raw < 0):
-        raise ValueError(
-            f"'{name}' must contain non-negative HEALPix cell IDs."
-        )
+        raise ValueError(f"'{name}' must contain non-negative HEALPix cell IDs.")
 
     ids_array = raw.astype(
         np.uint64,
@@ -126,16 +119,13 @@ def _normalise_ids(
     )
 
     if np.unique(ids_array).size != ids_array.size:
-        raise ValueError(
-            f"'{name}' must contain unique HEALPix cell IDs."
-        )
+        raise ValueError(f"'{name}' must contain unique HEALPix cell IDs.")
 
     number_of_pixels = 12 * 4**refinement_level
 
     if np.any(ids_array >= number_of_pixels):
         raise ValueError(
-            f"'{name}' contains HEALPix cell IDs outside "
-            f"refinement_level={refinement_level}."
+            f"'{name}' contains HEALPix cell IDs outside " f"refinement_level={refinement_level}."
         )
 
     return ids_array
@@ -150,24 +140,18 @@ def _validate_refinement_level(
         refinement_level,
         (bool, np.bool_),
     ):
-        raise ValueError(
-            "'refinement_level' must be an integer between 0 and 29."
-        )
+        raise ValueError("'refinement_level' must be an integer between 0 and 29.")
 
     if not isinstance(
         refinement_level,
         (int, np.integer),
     ):
-        raise ValueError(
-            "'refinement_level' must be an integer between 0 and 29."
-        )
+        raise ValueError("'refinement_level' must be an integer between 0 and 29.")
 
     refinement_level = int(refinement_level)
 
     if not 0 <= refinement_level <= 29:
-        raise ValueError(
-            "'refinement_level' must be between 0 and 29."
-        )
+        raise ValueError("'refinement_level' must be between 0 and 29.")
 
     return refinement_level
 
@@ -180,19 +164,13 @@ def _validate_radius(
     try:
         radius_m = float(radius_m)
     except (TypeError, ValueError) as error:
-        raise TypeError(
-            "'radius_m' must be a finite numerical value."
-        ) from error
+        raise TypeError("'radius_m' must be a finite numerical value.") from error
 
     if not np.isfinite(radius_m):
-        raise ValueError(
-            "'radius_m' must be finite."
-        )
+        raise ValueError("'radius_m' must be finite.")
 
     if radius_m < 0:
-        raise ValueError(
-            "'radius_m' must be greater than or equal to zero."
-        )
+        raise ValueError("'radius_m' must be greater than or equal to zero.")
 
     return radius_m
 
@@ -206,10 +184,7 @@ def _validate_neighbourhood_method(
         "cell_center",
         "cone_coverage",
     }:
-        raise ValueError(
-            "'neighbourhood' must be either "
-            "'cell_center' or 'cone_coverage'."
-        )
+        raise ValueError("'neighbourhood' must be either " "'cell_center' or 'cone_coverage'.")
 
 
 def _validate_reduction(
@@ -218,21 +193,14 @@ def _validate_reduction(
     """Validate and normalise a reduction name."""
 
     if not isinstance(reduction, str):
-        raise TypeError(
-            "'reduction' must be a string."
-        )
+        raise TypeError("'reduction' must be a string.")
 
     reduction = reduction.strip().lower()
 
     if reduction not in _VALID_REDUCTIONS:
-        allowed = ", ".join(
-            sorted(_VALID_REDUCTIONS)
-        )
+        allowed = ", ".join(sorted(_VALID_REDUCTIONS))
 
-        raise ValueError(
-            f"Unknown reduction {reduction!r}. "
-            f"Expected one of: {allowed}."
-        )
+        raise ValueError(f"Unknown reduction {reduction!r}. " f"Expected one of: {allowed}.")
 
     return reduction
 
@@ -315,9 +283,7 @@ def _numerical_median(
         result = (left + right) / 2
 
     if sorted_values.dtype.is_floating_point:
-        has_nan = torch.isnan(
-            sorted_values
-        ).any(dim=-1)
+        has_nan = torch.isnan(sorted_values).any(dim=-1)
 
         if torch.any(has_nan):
             result = torch.where(
@@ -353,13 +319,9 @@ def _categorical_mode(
 
         maximum_count = torch.max(counts)
 
-        tied_categories = categories[
-            counts == maximum_count
-        ]
+        tied_categories = categories[counts == maximum_count]
 
-        results.append(
-            tied_categories[0]
-        )
+        results.append(tied_categories[0])
 
     return torch.stack(results)
 
@@ -442,44 +404,30 @@ def _reduce_selected(
 
     if reduction == "sum":
         if not selected.dtype.is_floating_point:
-            selected = selected.to(
-                torch.int64
-            )
+            selected = selected.to(torch.int64)
 
         return selected.sum(
             dim=-1,
         )
 
     if reduction == "min":
-        return selected.min(
-            dim=-1
-        ).values
+        return selected.min(dim=-1).values
 
     if reduction == "max":
-        return selected.max(
-            dim=-1
-        ).values
+        return selected.max(dim=-1).values
 
     if reduction == "mode":
-        return _categorical_mode(
-            selected
-        )
+        return _categorical_mode(selected)
 
     # mean, median and std are numerical floating-point reductions.
     if not selected.dtype.is_floating_point:
-        selected = selected.to(
-            torch.float64
-        )
+        selected = selected.to(torch.float64)
 
     if reduction == "mean":
-        return selected.mean(
-            dim=-1
-        )
+        return selected.mean(dim=-1)
 
     if reduction == "median":
-        return _numerical_median(
-            selected
-        )
+        return _numerical_median(selected)
 
     if reduction == "std":
         # Population standard deviation, matching numpy.std default.
@@ -489,9 +437,7 @@ def _reduce_selected(
             correction=0,
         )
 
-    raise AssertionError(
-        f"Unhandled reduction: {reduction}"
-    )
+    raise AssertionError(f"Unhandled reduction: {reduction}")
 
 
 def _generic_reduce(
@@ -678,24 +624,16 @@ class HealPixNeighbourReducer:
         ellipsoid: str = "WGS84",
     ) -> None:
         ellipsoid = canonicalize_ellipsoid(ellipsoid)
-        refinement_level = _validate_refinement_level(
-            refinement_level
-        )
+        refinement_level = _validate_refinement_level(refinement_level)
 
-        radius_m = _validate_radius(
-            radius_m
-        )
+        radius_m = _validate_radius(radius_m)
 
-        _validate_neighbourhood_method(
-            neighbourhood
-        )
+        _validate_neighbourhood_method(neighbourhood)
 
         self.refinement_level = refinement_level
         self.radius_m = radius_m
         self.neighbourhood = neighbourhood
-        self.include_self = bool(
-            include_self
-        )
+        self.include_self = bool(include_self)
         self.ellipsoid = ellipsoid
 
         self.cell_ids = _normalise_ids(
@@ -720,10 +658,7 @@ class HealPixNeighbourReducer:
                     self.cell_ids,
                 )
             ):
-                raise ValueError(
-                    "Every cell in 'domain' must occur in "
-                    "'cell_ids'."
-                )
+                raise ValueError("Every cell in 'domain' must occur in " "'cell_ids'.")
 
         offsets, positions = self._build_csr()
         self._stencil = Stencil(
@@ -779,9 +714,7 @@ class HealPixNeighbourReducer:
         offsets = np.zeros(counts.size + 1, dtype=np.int64)
         np.cumsum(counts, out=offsets[1:])
         flat = (
-            np.concatenate(
-                [np.asarray(row, dtype=np.uint64) for row in rows]
-            )
+            np.concatenate([np.asarray(row, dtype=np.uint64) for row in rows])
             if counts.sum()
             else np.empty(0, dtype=np.uint64)
         )
@@ -831,20 +764,14 @@ class HealPixNeighbourReducer:
         # Map cell IDs to positions in ``cell_ids`` (domain is a subset).
         source_order = np.argsort(self.cell_ids, kind="stable")
         sorted_sources = self.cell_ids[source_order]
-        positions = source_order[
-            np.searchsorted(sorted_sources, flat)
-        ].astype(np.int64)
+        positions = source_order[np.searchsorted(sorted_sources, flat)].astype(np.int64)
 
         if self.include_self:
-            target_positions = source_order[
-                np.searchsorted(sorted_sources, self.domain)
-            ].astype(np.int64)
-            rows = np.concatenate(
-                [rows, np.arange(n_domain, dtype=np.int64)]
+            target_positions = source_order[np.searchsorted(sorted_sources, self.domain)].astype(
+                np.int64
             )
-            positions = np.concatenate(
-                [positions, target_positions]
-            )
+            rows = np.concatenate([rows, np.arange(n_domain, dtype=np.int64)])
+            positions = np.concatenate([positions, target_positions])
 
         # Reductions are order-independent. Sorting by source-array
         # position makes the internal representation deterministic.
@@ -854,9 +781,7 @@ class HealPixNeighbourReducer:
 
         if positions.size:
             keep = np.ones(positions.size, dtype=bool)
-            keep[1:] = (rows[1:] != rows[:-1]) | (
-                positions[1:] != positions[:-1]
-            )
+            keep[1:] = (rows[1:] != rows[:-1]) | (positions[1:] != positions[:-1])
             rows = rows[keep]
             positions = positions[keep]
 
@@ -877,8 +802,7 @@ class HealPixNeighbourReducer:
         stencil = self._stencil
 
         return tuple(
-            stencil.idx[row, : stencil.cnt[row]].astype(np.int64)
-            for row in range(stencil.n_out)
+            stencil.idx[row, : stencil.cnt[row]].astype(np.int64) for row in range(stencil.n_out)
         )
 
     @property
@@ -967,23 +891,21 @@ class HealPixNeighbourReducer:
         if reduction == "count":
             counts = stencil.on(device).cnt
 
-            return counts.to(torch.int64).expand(
-                flattened.shape[0],
-                -1,
-            ).clone()
+            return (
+                counts.to(torch.int64)
+                .expand(
+                    flattened.shape[0],
+                    -1,
+                )
+                .clone()
+            )
 
         work = flattened
 
-        if (
-            reduction in {"mean", "median"}
-            and not work.dtype.is_floating_point
-        ):
+        if reduction in {"mean", "median"} and not work.dtype.is_floating_point:
             work = work.to(torch.float64)
 
-        if (
-            reduction in FAST_REDUCTIONS
-            and work.dtype.is_floating_point
-        ):
+        if reduction in FAST_REDUCTIONS and work.dtype.is_floating_point:
             return stencil_reduce(
                 work,
                 stencil,
@@ -1071,81 +993,47 @@ class HealPixNeighbourReducer:
         NaN.
         """
 
-        reduction = _validate_reduction(
-            reduction
-        )
+        reduction = _validate_reduction(reduction)
 
         if backend not in BACKENDS:
-            raise ValueError(
-                f"'backend' must be one of {BACKENDS}, got {backend!r}."
-            )
+            raise ValueError(f"'backend' must be one of {BACKENDS}, got {backend!r}.")
 
         is_numpy = isinstance(
             values,
             np.ndarray,
         )
 
-        if not is_numpy and not torch.is_tensor(
-            values
-        ):
-            raise TypeError(
-                "'values' must be a numpy.ndarray "
-                "or torch.Tensor."
-            )
+        if not is_numpy and not torch.is_tensor(values):
+            raise TypeError("'values' must be a numpy.ndarray " "or torch.Tensor.")
 
         if is_numpy:
             try:
-                tensor = torch.as_tensor(
-                    values
-                )
+                tensor = torch.as_tensor(values)
             except Exception as error:
                 raise TypeError(
-                    "The NumPy dtype of 'values' cannot be "
-                    "converted to a PyTorch tensor."
+                    "The NumPy dtype of 'values' cannot be " "converted to a PyTorch tensor."
                 ) from error
         else:
             tensor = values
 
-        if torch.is_complex(
-            tensor
-        ):
-            raise TypeError(
-                "Complex-valued fields are not supported."
-            )
+        if torch.is_complex(tensor):
+            raise TypeError("Complex-valued fields are not supported.")
 
         if tensor.ndim < 1:
+            raise ValueError("'values' must have at least one dimension.")
+
+        if tensor.shape[-1] != self.cell_ids.size:
             raise ValueError(
-                "'values' must have at least one dimension."
+                "The last dimension of 'values' must match " "the number of 'cell_ids'."
             )
 
-        if (
-            tensor.shape[-1]
-            != self.cell_ids.size
-        ):
-            raise ValueError(
-                "The last dimension of 'values' must match "
-                "the number of 'cell_ids'."
-            )
+        if reduction in {"any", "all"} and tensor.dtype != torch.bool:
+            raise TypeError(f"reduction={reduction!r} requires boolean input.")
 
-        if (
-            reduction in {"any", "all"}
-            and tensor.dtype != torch.bool
-        ):
-            raise TypeError(
-                f"reduction={reduction!r} requires boolean input."
-            )
+        if reduction == "mode" and tensor.dtype.is_floating_point:
+            raise TypeError("reduction='mode' requires integer or boolean input.")
 
-        if (
-            reduction == "mode"
-            and tensor.dtype.is_floating_point
-        ):
-            raise TypeError(
-                "reduction='mode' requires integer or boolean input."
-            )
-
-        leading_shape = tuple(
-            tensor.shape[:-1]
-        )
+        leading_shape = tuple(tensor.shape[:-1])
 
         flattened = tensor.reshape(
             -1,
@@ -1180,12 +1068,7 @@ class HealPixNeighbourReducer:
             )
 
         if is_numpy:
-            return (
-                output
-                .detach()
-                .cpu()
-                .numpy()
-            )
+            return output.detach().cpu().numpy()
 
         return output
 
@@ -1342,7 +1225,11 @@ def mean_filter(
     include_self: bool = True,
     ellipsoid: str = "WGS84",
 ) -> ArrayLike:
-    """Apply a mean over HEALPix neighbourhoods."""
+    """Apply a mean over HEALPix neighbourhoods.
+
+    The neighbourhood mean preserves constants, not the mean: the weights of each output cell sum to one, but the weights given away by each input cell do not, so the mean of a non-constant field drifts slightly (about 0.02 K for a radius of 3
+    cells on a temperature field at level 4, #65).
+    """
     ellipsoid = canonicalize_ellipsoid(ellipsoid)
 
     return neighbour_reduce(

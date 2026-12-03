@@ -37,7 +37,7 @@ Two HEALPix connectivity definitions are supported.
 ### Edge connectivity
 
 ```python
-connectivity="edge"
+connectivity = "edge"
 ```
 
 Cells are connected only when they share a HEALPix cell edge.
@@ -62,7 +62,7 @@ SW, NW, NE, SE
 ### Edge-or-vertex connectivity
 
 ```python
-connectivity="edge_or_vertex"
+connectivity = "edge_or_vertex"
 ```
 
 Cells are connected when they share either a HEALPix edge or a HEALPix

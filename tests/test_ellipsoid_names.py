@@ -4,6 +4,7 @@
 way; the package re-cases user input with
 :func:`healpix_analyse._ellipsoid.canonicalize_ellipsoid` (issue #96, item 1).
 """
+
 import numpy as np
 import pytest
 
@@ -40,8 +41,8 @@ DEPTH = 6
 
 
 @pytest.mark.parametrize(
-    "variant, reference", [("wgs84", "WGS84"), ("Wgs84", "WGS84"),
-                           ("Sphere", "sphere"), ("SPHERE", "sphere")]
+    "variant, reference",
+    [("wgs84", "WGS84"), ("Wgs84", "WGS84"), ("Sphere", "sphere"), ("SPHERE", "sphere")],
 )
 def test_interp_weights_accept_any_casing(variant, reference):
     pix_v, w_v = get_interp_weights(LON, LAT, DEPTH, ellipsoid=variant)

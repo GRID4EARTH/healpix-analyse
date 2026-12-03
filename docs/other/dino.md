@@ -73,8 +73,13 @@ The reshape is public:
 from healpix_analyse import nested_to_tiles, tiles_to_nested
 
 tiles, parent_ids, valid, coverage = nested_to_tiles(
-    data, cell_id, level, parent_level, fill="mean", duplicates="mean",
-)   # tiles [M, C, S, S] float32, valid [M, S, S], coverage [M]
+    data,
+    cell_id,
+    level,
+    parent_level,
+    fill="mean",
+    duplicates="mean",
+)  # tiles [M, C, S, S] float32, valid [M, S, S], coverage [M]
 data2, cell_id2 = tiles_to_nested(tiles, parent_ids, parent_level, level)
 ```
 
@@ -116,12 +121,13 @@ the tokens of all the images that read it. No token index is computed by
 hand, so no cell is shifted, duplicated or left empty.
 
 ```python
-res = GetDINOV3SAT(rgb, src.cell_id, level=19, parent_level=14, model=model,
-                   ellipsoid="wgs84")          # GRID4EARTH Sentinel-2 stores
-res.embedding      # [K, 1024]  one vector per cell of level 15 (= level - 4)
-res.cell_id        # [K]        those cells; res.cell_level == 15
-res.coverage       # [K]        fraction of the bilinear weight inside the data
-res.image_embedding, res.image_cell_id    # one vector per image (`pooling`), level 14
+res = GetDINOV3SAT(
+    rgb, src.cell_id, level=19, parent_level=14, model=model, ellipsoid="wgs84"
+)  # GRID4EARTH Sentinel-2 stores
+res.embedding  # [K, 1024]  one vector per cell of level 15 (= level - 4)
+res.cell_id  # [K]        those cells; res.cell_level == 15
+res.coverage  # [K]        fraction of the bilinear weight inside the data
+res.image_embedding, res.image_cell_id  # one vector per image (`pooling`), level 14
 ```
 
 - `ellipsoid`: the reference ellipsoid of the store (`"wgs84"` for the
@@ -154,7 +160,7 @@ against 0.31 with `"tangent"`); `tests/test_dino_gauge.py` checks it.
 
 ## Signature
 
-```python
+```text
 GetDINOV3SAT(
     data,                     # [N, C] any units (input_range maps to [0, 1]), NaN = missing
     cell_id,                  # [N] NESTED ids at `level`
@@ -291,12 +297,20 @@ the same projection, resolution and size: a block of `G x G` cells gives
 `(2G - 1)**2` images inside it, e.g. 31 x 31 for 16 x 16.
 
 ```python
-res = GetDINOV3SAT(rgb, cell_id, level=20, parent_level=15, projection="tangent",
-                   tile_px=64, stride=0.5, model=model)
-res.embedding        # [4 M, Ndino]  four images per parent cell
-res.cell_id          # [4 M]  cells of res.cell_level = parent_level + 1
-res.centre_lon, res.centre_lat   # image centres
-res.on_parent_grid   # True for the images that stride=1 gives
+res = GetDINOV3SAT(
+    rgb,
+    cell_id,
+    level=20,
+    parent_level=15,
+    projection="tangent",
+    tile_px=64,
+    stride=0.5,
+    model=model,
+)
+res.embedding  # [4 M, Ndino]  four images per parent cell
+res.cell_id  # [4 M]  cells of res.cell_level = parent_level + 1
+res.centre_lon, res.centre_lat  # image centres
+res.on_parent_grid  # True for the images that stride=1 gives
 ```
 
 The centres are exact HEALPix points, defined across face boundaries: the
@@ -373,15 +387,22 @@ in [0, 1], NaN where missing, with retries and an optional on-disk cache.
 from g4e_source import ProductSeries, G4E_PRODUCTS
 from healpix_analyse.dino import GetDINOV3SAT, load_dinov3_sat
 
-src = ProductSeries(G4E_PRODUCTS, level=20)   # measurements/reflectance/20
-rgb = src.rgb(0)                              # [N, 3] float32, R,G,B = b04,b03,b02
+src = ProductSeries(G4E_PRODUCTS, level=20)  # measurements/reflectance/20
+rgb = src.rgb(0)  # [N, 3] float32, R,G,B = b04,b03,b02
 
 model = load_dinov3_sat("dinov3_vitl16", weights="dinov3_vitl16_pretrain_sat493m-eadcf0ff.pth")
-res = GetDINOV3SAT(rgb, src.cell_id, level=src.level, parent_level=12,
-                   projection="percell", model=model, min_coverage=1.0)
+res = GetDINOV3SAT(
+    rgb,
+    src.cell_id,
+    level=src.level,
+    parent_level=12,
+    projection="percell",
+    model=model,
+    min_coverage=1.0,
+)
 
-res.embedding.shape        # (M, 1024)   exactly one per level-12 cell, no hole
-res.cell_id.shape          # (M,)        the level-12 NESTED ids
+res.embedding.shape  # (M, 1024)   exactly one per level-12 cell, no hole
+res.cell_id.shape  # (M,)        the level-12 NESTED ids
 ```
 
 `Notebooks/dino_umap_sentinel2.py` runs this over the products, projects the

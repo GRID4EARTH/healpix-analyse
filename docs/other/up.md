@@ -39,17 +39,17 @@ tuple `(y, cell_ids_out)`. NaN is not handled and spreads through `Mᵀ`.
 ```python
 HealPixUp(
     level,
-    radius_deg  = None,
-    sigma_deg   = None,
-    weight_norm = "l1",
-    up_norm     = "col_l1",
-    eps         = 1e-12,
-    ellipsoid   = "WGS84",
-    cell_ids    = None,
-    device      = None,
-    dtype       = torch.float32,
-    paired_down = None,
-    backend     = "auto",
+    radius_deg=None,
+    sigma_deg=None,
+    weight_norm="l1",
+    up_norm="col_l1",
+    eps=1e-12,
+    ellipsoid="WGS84",
+    cell_ids=None,
+    device=None,
+    dtype=torch.float32,
+    paired_down=None,
+    backend="auto",
 )
 ```
 
@@ -183,18 +183,18 @@ import numpy as np
 from healpix_analyse.up import HealPixUp
 
 level = 5
-nside = 2**level   # coarse resolution
-up    = HealPixUp(level=level)                # col_l1 normalisation
+nside = 2**level  # coarse resolution
+up = HealPixUp(level=level)  # col_l1 normalisation
 
 # Single map
-x = np.random.randn(12 * nside**2)          # [N_coarse]
+x = np.random.randn(12 * nside**2)  # [N_coarse]
 y, ids_fine = up(x)
-print(y.shape)       # (49152,) = 12 * 64²
+print(y.shape)  # (49152,) = 12 * 64²
 
 # Batch
-x_batch = np.random.randn(8, 12 * nside**2) # [B, N_coarse]
+x_batch = np.random.randn(8, 12 * nside**2)  # [B, N_coarse]
 y_batch, _ = up(x_batch)
-print(y_batch.shape) # (8, 49152)
+print(y_batch.shape)  # (8, 49152)
 ```
 
 ### Regional domain
@@ -204,7 +204,7 @@ import numpy as np
 from healpix_geo import nested
 from healpix_analyse.up import HealPixUp
 
-level_coarse = 5                # nside = 2**5
+level_coarse = 5  # nside = 2**5
 # with one centre, cone_coverage returns (cell_ids, depths, fully_covered)
 patch_coarse, _, _ = nested.cone_coverage((0.0, 0.0), 20.0, level_coarse)
 
@@ -213,7 +213,7 @@ up = HealPixUp(level=level_coarse, cell_ids=patch_coarse)
 x_coarse = np.random.randn(len(patch_coarse))
 y_fine, fine_ids = up(x_coarse)
 print(f"Coarse pixels: {len(patch_coarse)}")
-print(f"Fine   pixels: {len(fine_ids)}")    # ≈ 4 * len(patch_coarse)
+print(f"Fine   pixels: {len(fine_ids)}")  # ≈ 4 * len(patch_coarse)
 ```
 
 ### Torch tensor, GPU
@@ -226,9 +226,9 @@ level = 5
 nside = 2**level
 up = HealPixUp(level=level, device="cuda", dtype=torch.float32)
 
-x = torch.randn(4, 12 * nside**2, device="cuda")   # [B, N_coarse]
+x = torch.randn(4, 12 * nside**2, device="cuda")  # [B, N_coarse]
 y, _ = up(x)
-print(y.shape, y.device)   # (4, 49152) cuda:0
+print(y.shape, y.device)  # (4, 49152) cuda:0
 ```
 
 ### Different normalisation modes
@@ -239,14 +239,14 @@ import numpy as np
 
 nside = 32
 level = 5
-x     = np.random.randn(12 * nside**2).astype(np.float32)
+x = np.random.randn(12 * nside**2).astype(np.float32)
 
 # Adjoint only (no amplitude correction)
-up_adj  = HealPixUp(level=level, up_norm="adjoint")
+up_adj = HealPixUp(level=level, up_norm="adjoint")
 y_adj, _ = up_adj(x)
 
 # Least-squares diagonal preconditioner
-up_l2   = HealPixUp(level=level, weight_norm="l2", up_norm="diag_l2")
+up_l2 = HealPixUp(level=level, weight_norm="l2", up_norm="diag_l2")
 y_l2, _ = up_l2(x)
 ```
 
@@ -256,24 +256,24 @@ y_l2, _ = up_l2(x)
 
 ```python
 from healpix_analyse.convol import HealPixConv
-from healpix_analyse.up     import HealPixUp
+from healpix_analyse.up import HealPixUp
 import torch
 
 level = 6
 nside = 2**level
 
 # These match the encoder (down.py example)
-up1  = HealPixUp(level - 1, up_norm="col_l1")
+up1 = HealPixUp(level - 1, up_norm="col_l1")
 dec1 = HealPixConv(level, 64 + 32, 32, kernel_sz=3, use_norm=True)
 
-up2  = HealPixUp(level - 2, up_norm="col_l1")
+up2 = HealPixUp(level - 2, up_norm="col_l1")
 dec2 = HealPixConv(level - 1, 128 + 64, 64, kernel_sz=3, use_norm=True)
 
 # bottleneck: [B, 128, N/16] from the encoder; s1, s2: skip connections
-xu2, _ = up2(bottleneck)                           # [B, 128, N/4]
-xd2 = dec2(torch.cat([xu2, s2], dim=1))            # [B,  64, N/4]
-xu1, _ = up1(xd2)                                  # [B,  64, N]
-xd1 = dec1(torch.cat([xu1, s1], dim=1))            # [B,  32, N]
+xu2, _ = up2(bottleneck)  # [B, 128, N/4]
+xd2 = dec2(torch.cat([xu2, s2], dim=1))  # [B,  64, N/4]
+xu1, _ = up1(xd2)  # [B,  64, N]
+xd1 = dec1(torch.cat([xu1, s1], dim=1))  # [B,  32, N]
 ```
 
 ---
@@ -302,18 +302,18 @@ normalisation mode.  To evaluate the round-trip quality:
 
 ```python
 from healpix_analyse.down import HealPixDown
-from healpix_analyse.up   import HealPixUp
+from healpix_analyse.up import HealPixUp
 import numpy as np
 
 level = 6
 nside = 2**level
 down = HealPixDown(level=level, weight_norm="l1")
-up   = HealPixUp(level=level - 1, weight_norm="l1", up_norm="col_l1")
+up = HealPixUp(level=level - 1, weight_norm="l1", up_norm="col_l1")
 
 x = np.random.randn(12 * nside**2).astype(np.float32)
 
-y,    _ = down(x)       # coarse
-x_rec, _ = up(y)        # back to fine
+y, _ = down(x)  # coarse
+x_rec, _ = up(y)  # back to fine
 
 residual = x_rec - x
 print(f"Max |residual|: {np.abs(residual).max():.3f}")

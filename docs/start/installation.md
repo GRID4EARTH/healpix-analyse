@@ -76,7 +76,7 @@ from healpix_geo import nested
 from healpix_analyse.down import HealPixDown
 
 depth = 4
-ids = np.arange(12 * 4 ** depth, dtype=np.int64)
+ids = np.arange(12 * 4**depth, dtype=np.int64)
 print(len(ids), "cells at level", depth)
 print(nested.healpix_to_lonlat(ids.astype(np.uint64), depth)[0][:3], "…")
 ```

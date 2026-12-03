@@ -50,11 +50,10 @@ are gathered and passed to `torch.nn.functional.scaled_dot_product_attention`.
 import torch
 from healpix_analyse import HealPixWindowAttention
 
-layers = torch.nn.Sequential(*[
-    HealPixWindowAttention(level=8, embed_dim=128, num_heads=4, window_level=3)
-    for i in range(4)
-])
-y = layers(torch.randn(2, 128, 12 * 4**8))      # [2, 128, N]
+layers = torch.nn.Sequential(
+    *[HealPixWindowAttention(level=8, embed_dim=128, num_heads=4, window_level=3) for i in range(4)]
+)
+y = layers(torch.randn(2, 128, 12 * 4**8))  # [2, 128, N]
 ```
 
 ### Replacing Swin's shifted windows
@@ -118,7 +117,7 @@ uses the renormalised weights of those cells.
 from healpix_analyse import HealPixNeighbourhoodAttention
 
 na = HealPixNeighbourhoodAttention(level=8, embed_dim=128, num_heads=4, kernel_sz=3)
-y = na(torch.randn(2, 128, 12 * 4**8))          # [2, 128, N]
+y = na(torch.randn(2, 128, 12 * 4**8))  # [2, 128, N]
 ```
 
 ### Backends

@@ -33,3 +33,26 @@ All contributors should respect the
 
 The project is licensed under the [Apache License 2.0](LICENSE). By contributing, you agree that
 your contributions will be licensed under the same terms.
+
+## Formatting and linting
+
+The repository uses [pre-commit](https://pre-commit.com) (configuration in
+`.pre-commit-config.yaml`): ruff, black, blackdoc, prettier, taplo, typos,
+nbstripout, action-validator and zizmor. The same hooks run in CI on every
+pull request.
+
+```bash
+pip install pre-commit
+pre-commit install          # run the hooks at every commit
+pre-commit run --all-files  # run them once on the whole repository
+```
+
+The commit that applied black to the whole repository is listed in
+`.git-blame-ignore-revs`; to skip it in `git blame`:
+
+```bash
+git config blame.ignoreRevsFile .git-blame-ignore-revs
+```
+
+The notebooks of `Notebooks/` keep their outputs (nbstripout does not run
+there), and the MyST pages of `docs/` are not reformatted by prettier.

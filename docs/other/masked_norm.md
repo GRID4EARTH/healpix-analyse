@@ -66,14 +66,14 @@ outputs `fill` everywhere and never NaN.
 import torch
 from healpix_analyse import HealPixGroupNorm, HealPixLayerNorm, HealPixBatchNorm
 
-x = torch.randn(8, 64, 12 * 4**7)          # full sphere, level 7
-valid = torch.rand(8, 12 * 4**7) > 0.3     # e.g. cloud-free cells, per sample
+x = torch.randn(8, 64, 12 * 4**7)  # full sphere, level 7
+valid = torch.rand(8, 12 * 4**7) > 0.3  # e.g. cloud-free cells, per sample
 
-gn = HealPixGroupNorm(32, 64)              # as torch.nn.GroupNorm(32, 64)
+gn = HealPixGroupNorm(32, 64)  # as torch.nn.GroupNorm(32, 64)
 y = gn(x, valid)
 
-ln = HealPixLayerNorm(64)                  # over the channels of each cell
-bn = HealPixBatchNorm(64)                  # running statistics, as BatchNorm1d
+ln = HealPixLayerNorm(64)  # over the channels of each cell
+bn = HealPixBatchNorm(64)  # running statistics, as BatchNorm1d
 ```
 
 `HealPixGroupNorm`
@@ -148,13 +148,13 @@ passes as well.
 ```python
 from healpix_analyse import global_pool, region_pool, HealPixRegionPool
 
-feat = global_pool(x, valid)                       # [B, C], area-weighted mean
-peak = global_pool(x, valid, mode="max")           # max over the valid cells
-y, n = global_pool(x, valid, return_weight=True)   # n = covered cells per (b, c)
+feat = global_pool(x, valid)  # [B, C], area-weighted mean
+peak = global_pool(x, valid, mode="max")  # max over the valid cells
+y, n = global_pool(x, valid, return_weight=True)  # n = covered cells per (b, c)
 
 # regions = parent cells two levels up (any NESTED domain, sorted or not)
 pool = HealPixRegionPool.from_cell_ids(cell_ids, level=7, region_level=5)
-z = pool(x, valid)                                 # [B, C, R]; pool.region_ids: parent ids
+z = pool(x, valid)  # [B, C, R]; pool.region_ids: parent ids
 ```
 
 `mode` is `"mean"` (`Σ w x / Σ w`), `"sum"` (`Σ w x`) or `"max"` (over the

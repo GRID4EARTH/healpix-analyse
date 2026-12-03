@@ -234,7 +234,7 @@ This is the natural form for smoothing and weighted averaging.
 With:
 
 ```python
-normalize=False
+normalize = False
 ```
 
 `radial_filter` returns the raw weighted sum:
@@ -351,8 +351,7 @@ cells:
 A user-defined kernel receives a one-dimensional NumPy array containing the distances of valid target-neighbour pairs:
 
 ```python
-def kernel(distance_m):
-    ...
+def kernel(distance_m): ...
 ```
 
 The kernel may return:
@@ -394,7 +393,7 @@ Non-finite weights returned by a custom kernel at valid neighbour positions are 
 `radial_filter` accepts:
 
 ```python
-radius_m=0.0
+radius_m = 0.0
 ```
 
 A zero physical radius contains only the target cell centre, so a normalized finite self-weight acts as an identity operation.

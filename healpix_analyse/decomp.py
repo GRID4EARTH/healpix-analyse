@@ -9,19 +9,18 @@ algebraically exact up to floating-point round-off, including on masked maps.
 
 from __future__ import annotations
 
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
-from typing import Iterator, Optional, Sequence, Union
 
 import numpy as np
 import torch
 import torch.nn as nn
 
+from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 from healpix_analyse.down import HealPixDown
 from healpix_analyse.up import HealPixUp
-from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 
-
-ArrayLike = Union[np.ndarray, torch.Tensor]
+ArrayLike = np.ndarray | torch.Tensor
 
 
 @dataclass(frozen=True)
@@ -174,12 +173,12 @@ class HealPixDecomp(nn.Module):
         Jmax: int = -1,
         *,
         ellipsoid: str = "WGS84",
-        radius_deg: Optional[float] = None,
-        sigma_deg: Optional[float] = None,
+        radius_deg: float | None = None,
+        sigma_deg: float | None = None,
         weight_norm: str = "l1",
         up_norm: str = "col_l1",
         dtype: torch.dtype = torch.float32,
-        device: Optional[Union[str, torch.device]] = None,
+        device: str | torch.device | None = None,
         down_mode: str = "smooth",
     ) -> None:
         super().__init__()
@@ -191,12 +190,8 @@ class HealPixDecomp(nn.Module):
         if dtype not in (torch.float32, torch.float64):
             raise ValueError("dtype must be torch.float32 or torch.float64")
         self.down_mode = str(down_mode).lower().strip()
-        if self.down_mode not in (
-            "smooth", "smooth_conservative", "mean"
-        ):
-            raise ValueError(
-                "down_mode must be 'smooth', 'smooth_conservative' or 'mean'"
-            )
+        if self.down_mode not in ("smooth", "smooth_conservative", "mean"):
+            raise ValueError("down_mode must be 'smooth', 'smooth_conservative' or 'mean'")
 
         self.level = int(level)
         requested_jmax = int(Jmax)
@@ -387,9 +382,7 @@ class HealPixDecomp(nn.Module):
         bands = self._analyze(current)
 
         restored_bands = tuple(
-            self._restore_band(
-                band, leading_shape=leading_shape, is_numpy=is_numpy
-            )
+            self._restore_band(band, leading_shape=leading_shape, is_numpy=is_numpy)
             for band in bands
         )
         return HealPixPyramid(
@@ -399,7 +392,7 @@ class HealPixDecomp(nn.Module):
         )
 
     def compute_weighted(
-        self, data: ArrayLike, weights: Optional[ArrayLike] = None
+        self, data: ArrayLike, weights: ArrayLike | None = None
     ) -> HealPixWeightedPyramid:
         """Decompose a map that may contain NaN/missing values.
 
@@ -467,20 +460,16 @@ class HealPixDecomp(nn.Module):
 
     def _validate_pyramid_metadata(self, pyramid: HealPixPyramid) -> None:
         if tuple(pyramid.levels) != self.levels:
-            raise ValueError(
-                f"Pyramid levels {tuple(pyramid.levels)} do not match {self.levels}"
-            )
+            raise ValueError(f"Pyramid levels {tuple(pyramid.levels)} do not match {self.levels}")
         if len(pyramid.cell_ids) != self.n_bands:
             raise ValueError("Pyramid contains an invalid number of cell-id arrays")
-        for j, (actual, expected) in enumerate(
-            zip(pyramid.cell_ids, self.cell_ids_per_scale)
-        ):
+        for j, (actual, expected) in enumerate(zip(pyramid.cell_ids, self.cell_ids_per_scale)):
             if not np.array_equal(np.asarray(actual), expected):
                 raise ValueError(f"Pyramid cell_ids do not match at band {j}")
 
     def _prepare_decomposition(
         self,
-        decomposition: Union[HealPixPyramid, Sequence[ArrayLike]],
+        decomposition: HealPixPyramid | Sequence[ArrayLike],
     ) -> tuple[list[torch.Tensor], tuple[int, ...], bool]:
         if isinstance(decomposition, HealPixPyramid):
             self._validate_pyramid_metadata(decomposition)
@@ -488,17 +477,13 @@ class HealPixDecomp(nn.Module):
         else:
             bands = tuple(decomposition)
         if len(bands) != self.n_bands:
-            raise ValueError(
-                f"Expected {self.n_bands} bands, got {len(bands)}"
-            )
+            raise ValueError(f"Expected {self.n_bands} bands, got {len(bands)}")
 
         prepared: list[torch.Tensor] = []
-        leading_shape: Optional[tuple[int, ...]] = None
+        leading_shape: tuple[int, ...] | None = None
         all_numpy = True
         for j, (band, size) in enumerate(zip(bands, self.sizes)):
-            tensor, shape, is_numpy = self._prepare_map(
-                band, expected_size=size, name=f"band[{j}]"
-            )
+            tensor, shape, is_numpy = self._prepare_map(band, expected_size=size, name=f"band[{j}]")
             if leading_shape is None:
                 leading_shape = shape
             elif shape != leading_shape:
@@ -514,7 +499,7 @@ class HealPixDecomp(nn.Module):
 
     def invert(
         self,
-        decomposition: Union[HealPixPyramid, HealPixWeightedPyramid, Sequence[ArrayLike]],
+        decomposition: HealPixPyramid | HealPixWeightedPyramid | Sequence[ArrayLike],
         *,
         restore_mask: bool = True,
         eps: float = 1e-8,
@@ -535,14 +520,10 @@ class HealPixDecomp(nn.Module):
         if isinstance(decomposition, HealPixWeightedPyramid):
             return self._invert_weighted(decomposition, restore_mask=restore_mask, eps=eps)
 
-        prepared, leading_shape, all_numpy = self._prepare_decomposition(
-            decomposition
-        )
+        prepared, leading_shape, all_numpy = self._prepare_decomposition(decomposition)
         current = self._synthesize(prepared)
         current = current.index_select(-1, self._input_unsort)
-        return self._restore_band(
-            current, leading_shape=leading_shape, is_numpy=all_numpy
-        )
+        return self._restore_band(current, leading_shape=leading_shape, is_numpy=all_numpy)
 
     def _invert_weighted(
         self,
@@ -573,7 +554,7 @@ class HealPixDecomp(nn.Module):
 
     def expand(
         self,
-        decomposition: Union[HealPixPyramid, Sequence[ArrayLike]],
+        decomposition: HealPixPyramid | Sequence[ArrayLike],
     ) -> tuple[ArrayLike, ...]:
         """Lift every band to the fine grid so their direct sum reconstructs.
 
@@ -583,20 +564,14 @@ class HealPixDecomp(nn.Module):
         ``n_bands`` fine-resolution components.  Their elementwise sum equals
         :meth:`invert` up to floating-point round-off.
         """
-        prepared, leading_shape, all_numpy = self._prepare_decomposition(
-            decomposition
-        )
+        prepared, leading_shape, all_numpy = self._prepare_decomposition(decomposition)
         components: list[ArrayLike] = []
         for band_index, band in enumerate(prepared):
             current = band
             for scale in range(band_index - 1, -1, -1):
                 current, fine_ids = self.up_layers[scale](current)
-                if not np.array_equal(
-                    fine_ids, self.cell_ids_per_scale[scale]
-                ):
-                    raise RuntimeError(
-                        f"Up returned inconsistent cell_ids at scale {scale}"
-                    )
+                if not np.array_equal(fine_ids, self.cell_ids_per_scale[scale]):
+                    raise RuntimeError(f"Up returned inconsistent cell_ids at scale {scale}")
             current = current.index_select(-1, self._input_unsort)
             components.append(
                 self._restore_band(
@@ -615,9 +590,11 @@ class HealPixDecomp(nn.Module):
             + (
                 "filter='symmetric Gaussian'"
                 if self.down_mode == "smooth"
-                else "filter='symmetric Gaussian + mean offset'"
-                if self.down_mode == "smooth_conservative"
-                else "filter='mean of 4 NESTED children'"
+                else (
+                    "filter='symmetric Gaussian + mean offset'"
+                    if self.down_mode == "smooth_conservative"
+                    else "filter='mean of 4 NESTED children'"
+                )
             )
             + f", up_norm={self.up_norm!r}"
         )

@@ -20,9 +20,7 @@ from healpix_analyse.nufft import (  # noqa: E402
 
 def regular_grid(nx, ny, dx=1.0, dy=1.0, x0=0.0, y0=0.0):
     """Coordinates of a regular nx x ny grid, flattened like a C-ordered (ny, nx) array."""
-    yy, xx = np.meshgrid(
-        y0 + dy * np.arange(ny), x0 + dx * np.arange(nx), indexing="ij"
-    )
+    yy, xx = np.meshgrid(y0 + dy * np.arange(ny), x0 + dx * np.arange(nx), indexing="ij")
     return xx.ravel(), yy.ravel()
 
 
@@ -179,17 +177,13 @@ def test_batched_equals_unbatched():
     for k in range(3):
         _, _, single = nufft(x, y, data[k], n_frequencies=(16, 10), rtol=1e-12)
         assert single.shape == (10, 16)
-        np.testing.assert_allclose(
-            batched[k], single, rtol=0, atol=1e-12 * np.abs(single).max()
-        )
+        np.testing.assert_allclose(batched[k], single, rtol=0, atol=1e-12 * np.abs(single).max())
 
 
 def test_cosine_peaks_at_its_frequency():
     """3 cycles over 16 samples: all the power at fx = +-3/16, fy = 0."""
     x, y = regular_grid(16, 8)
-    fx, fy, f = nufft(
-        x, y, np.cos(2 * np.pi * 3 / 16 * x), n_frequencies=(16, 8), rtol=1e-12
-    )
+    fx, fy, f = nufft(x, y, np.cos(2 * np.pi * 3 / 16 * x), n_frequencies=(16, 8), rtol=1e-12)
     power = np.abs(f) ** 2
     iy, ix = np.nonzero(power > 1e-6 * power.max())
     np.testing.assert_allclose(sorted(fx[ix]), [-3 / 16, 3 / 16])
@@ -199,9 +193,7 @@ def test_cosine_peaks_at_its_frequency():
 def test_sign_convention_matches_numpy():
     """exp(+2i pi f0 x) peaks at +f0, as with numpy.fft."""
     x, y = regular_grid(16, 8)
-    fx, fy, f = nufft(
-        x, y, np.exp(2j * np.pi * 3 / 16 * x), n_frequencies=(16, 8), rtol=1e-12
-    )
+    fx, fy, f = nufft(x, y, np.exp(2j * np.pi * 3 / 16 * x), n_frequencies=(16, 8), rtol=1e-12)
     iy, ix = np.unravel_index(np.argmax(np.abs(f)), f.shape)
     assert fx[ix] == pytest.approx(3 / 16)
     assert fy[iy] == 0
@@ -282,18 +274,14 @@ def test_polygon_taper_profile():
     w = windowing_weights_polygon(
         d, np.full_like(d, 2.0), [[0, 0], [4, 0], [4, 4], [0, 4]], length=0.5
     )
-    expected = np.where(
-        d <= 0, 0.0, np.where(d < 0.5, 0.5 * (1 - np.cos(np.pi * d / 0.5)), 1.0)
-    )
+    expected = np.where(d <= 0, 0.0, np.where(d < 0.5, 0.5 * (1 - np.cos(np.pi * d / 0.5)), 1.0))
     np.testing.assert_allclose(w, expected, atol=1e-12)
 
 
 def test_closed_ring_and_integer_coordinates():
     x = np.array([0, 1, 2, 3, 4])
     y = np.array([2, 2, 2, 2, 2])
-    w = windowing_weights_polygon(
-        x, y, [[0, 0], [4, 0], [4, 4], [0, 4], [0, 0]], length=1
-    )
+    w = windowing_weights_polygon(x, y, [[0, 0], [4, 0], [4, 4], [0, 4], [0, 0]], length=1)
     np.testing.assert_allclose(w, [0, 1, 1, 1, 0])
     assert w.dtype == np.float64
 
@@ -304,9 +292,7 @@ def test_bbox_keeps_shape():
     assert w.shape == x.shape
     assert w[(x < 0) | (x > 2) | (y < 0) | (y > 1)].max() == 0
     assert windowing_weights_bbox([1.0], [0.5], [0, 0, 2, 1], length=0.2)[0] == 1
-    assert windowing_weights_bbox([0.1], [0.5], [0, 0, 2, 1], length=0.2)[
-        0
-    ] == pytest.approx(0.5)
+    assert windowing_weights_bbox([0.1], [0.5], [0, 0, 2, 1], length=0.2)[0] == pytest.approx(0.5)
 
 
 def test_rectangle_equivalent_tukey():

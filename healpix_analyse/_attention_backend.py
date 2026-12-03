@@ -67,14 +67,14 @@ from __future__ import annotations
 import contextlib
 import math
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable, Optional
 
 import torch
 
 from healpix_analyse._conv_backend import (
-    BACKENDS,
     _HAS_TRITON,
+    BACKENDS,
     build_transposed_map,
     triton_available,
 )
@@ -101,6 +101,7 @@ _TRITON_DTYPES = (torch.float32, torch.float16, torch.bfloat16)
 # ===========================================================================
 # Reference: the gathered keys and values materialised (autograd)
 # ===========================================================================
+
 
 def _gathered(t, idx, w):
     """t [B, H, N, D] -> [B, H, G, N, P, D]: the bilinear taps, materialised."""
@@ -139,6 +140,7 @@ def neighbourhood_attention_naive(q, k, v, bias, idx, w, valid=None):
 # PyTorch backend: loop over the taps, hand-written backward
 # ===========================================================================
 
+
 def _cells_first(t):
     """[B, H, N, D] -> [N, B*H, D] (contiguous): the gathers read whole rows."""
     B, H, N, D = t.shape
@@ -175,7 +177,7 @@ def _torch_scores(qt, kt, bias, idx, w, valid, scale, B):
     cols = [(qt * _gather_tap(kt, idx[p], w[p])).sum(-1) for p in range(idx.shape[0])]
     s = torch.stack(cols, dim=-1) * scale
     if bias is not None:
-        s = s + bias.to(s.dtype).repeat(B, 1)                     # [BH, P]
+        s = s + bias.to(s.dtype).repeat(B, 1)  # [BH, P]
     if valid is not None:
         s = s.masked_fill(~valid.bool().permute(1, 2, 0)[:, :, None, :], float("-inf"))
     return s
@@ -208,7 +210,7 @@ def _torch_backward(q, k, v, bias, idx, w, valid, scale, out, a, gout, needs):
         a = torch.softmax(_torch_scores(qt, kt, bias, idx, w, valid, scale, B), dim=-1)
     go = gout.to(q.dtype).permute(1, 3, 0, 2, 4).reshape(G, N, B * H, D)
     o = out.permute(1, 3, 0, 2, 4).reshape(G, N, B * H, D)
-    delta = (go * o).sum(-1)                                    # [G, N, BH]
+    delta = (go * o).sum(-1)  # [G, N, BH]
     dq = torch.zeros_like(qt) if need_q else None
     dk = torch.zeros_like(kt) if need_k else None
     dv = torch.zeros_like(vt) if need_v else None
@@ -247,12 +249,13 @@ def _torch_backward(q, k, v, bias, idx, w, valid, scale, out, a, gout, needs):
 # the stencil indices and weights are read once, and each gathered row is the
 # H*D values of a cell (wider memory transactions than one head).
 
+
 def _pow2(n, lo=1):
     return max(lo, 1 << max(0, int(n) - 1).bit_length())
 
 
 def _block_d(D):
-    return _pow2(D, 16)       # tl.dot needs >= 16
+    return _pow2(D, 16)  # tl.dot needs >= 16
 
 
 def _precision(dtype):
@@ -266,7 +269,7 @@ if _HAS_TRITON:
     _INTERPRET = os.environ.get("TRITON_INTERPRET") == "1"
 
     def _configs(spec):
-        if _INTERPRET:                          # the interpreter: one config
+        if _INTERPRET:  # the interpreter: one config
             spec = spec[:1]
         return [triton.Config({"BLOCK_M": bm}, num_warps=nw, num_stages=1) for bm, nw in spec]
 
@@ -276,25 +279,36 @@ if _HAS_TRITON:
     def _win_configs(spec):
         if _INTERPRET:
             spec = spec[:1]
-        return [triton.Config({"BLOCK_Q": bq, "BLOCK_K": bk}, num_warps=nw, num_stages=ns)
-                for bq, bk, nw, ns in spec]
+        return [
+            triton.Config({"BLOCK_Q": bq, "BLOCK_K": bk}, num_warps=nw, num_stages=ns)
+            for bq, bk, nw, ns in spec
+        ]
 
     _WIN_CONFIGS = _win_configs(((64, 64, 4, 2), (64, 32, 4, 2), (128, 64, 8, 2)))
     # dk / dv: four fp32 [BLOCK_K, BLOCK_Q] tiles live in the loop over the
     # query blocks; with fp32 data and gathered rows the 2-stage pipeline
     # measured 60x slower on an A100 (occupancy), so 1-stage and smaller tiles
     # are in the space too
-    _WIN_KV_CONFIGS = _win_configs(((64, 64, 4, 2), (64, 64, 4, 1), (32, 64, 4, 1),
-                                    (64, 32, 4, 1)))
+    _WIN_KV_CONFIGS = _win_configs(((64, 64, 4, 2), (64, 64, 4, 1), (32, 64, 4, 1), (64, 32, 4, 1)))
 
     # -----------------------------------------------------------------------
     # delta[row, h] = sum_d go[row, h, d] * o[row, h, d]  (fp32, both layouts)
     # -----------------------------------------------------------------------
 
     @triton.jit
-    def _delta_kernel(go_ptr, o_ptr, delta_ptr, R, NC, H, D,
-                      HN_LAYOUT: tl.constexpr, BLOCK_M: tl.constexpr,
-                      BLOCK_H: tl.constexpr, BLOCK_D: tl.constexpr):
+    def _delta_kernel(
+        go_ptr,
+        o_ptr,
+        delta_ptr,
+        R,
+        NC,
+        H,
+        D,
+        HN_LAYOUT: tl.constexpr,
+        BLOCK_M: tl.constexpr,
+        BLOCK_H: tl.constexpr,
+        BLOCK_D: tl.constexpr,
+    ):
         """Rows ``r`` of ``[R, H, D]``; HN_LAYOUT: row r = bg*NC + n -> delta[(bg*H + h)*NC + n],
         else delta[r*H + h]."""
         r = tl.program_id(0) * BLOCK_M + tl.arange(0, BLOCK_M)
@@ -306,7 +320,7 @@ if _HAS_TRITON:
         off = r.to(tl.int64)[:, None, None] * (H * D) + hd[None, :, :]
         x = tl.load(go_ptr + off, mask=m3, other=0.0).to(tl.float32)
         y = tl.load(o_ptr + off, mask=m3, other=0.0).to(tl.float32)
-        s = tl.sum(x * y, axis=2)                                         # [BM, BH]
+        s = tl.sum(x * y, axis=2)  # [BM, BH]
         r64 = r.to(tl.int64)[:, None]
         if HN_LAYOUT:
             dst = ((r64 // NC) * H + h[None, :]) * NC + (r64 % NC)
@@ -319,8 +333,24 @@ if _HAS_TRITON:
     # -----------------------------------------------------------------------
 
     @triton.jit
-    def _na_tap_kv(k_base, v_base, idx_ptr, w_ptr, p, g, n, n_ok, hd, m3, G, N, SN,
-                   BLOCK_M: tl.constexpr, BLOCK_H: tl.constexpr, BLOCK_D: tl.constexpr):
+    def _na_tap_kv(
+        k_base,
+        v_base,
+        idx_ptr,
+        w_ptr,
+        p,
+        g,
+        n,
+        n_ok,
+        hd,
+        m3,
+        G,
+        N,
+        SN,
+        BLOCK_M: tl.constexpr,
+        BLOCK_H: tl.constexpr,
+        BLOCK_D: tl.constexpr,
+    ):
         """Bilinear key and value of tap p for the cells n, all heads: [BM, BH, BD] fp32."""
         kt = tl.zeros((BLOCK_M, BLOCK_H, BLOCK_D), dtype=tl.float32)
         vt = tl.zeros((BLOCK_M, BLOCK_H, BLOCK_D), dtype=tl.float32)
@@ -334,9 +364,25 @@ if _HAS_TRITON:
         return kt, vt
 
     @triton.jit
-    def _na_tap_score(qv, kt, bias_ptr, valid_ptr, h, h_ok, p, g, n, n_ok, G, N, P, scale,
-                      HAS_BIAS: tl.constexpr, HAS_VALID: tl.constexpr):
-        s = tl.sum(qv * kt, axis=2) * scale                                # [BM, BH]
+    def _na_tap_score(
+        qv,
+        kt,
+        bias_ptr,
+        valid_ptr,
+        h,
+        h_ok,
+        p,
+        g,
+        n,
+        n_ok,
+        G,
+        N,
+        P,
+        scale,
+        HAS_BIAS: tl.constexpr,
+        HAS_VALID: tl.constexpr,
+    ):
+        s = tl.sum(qv * kt, axis=2) * scale  # [BM, BH]
         if HAS_BIAS:
             s += tl.load(bias_ptr + h * P + p, mask=h_ok, other=0.0).to(tl.float32)[None, :]
         if HAS_VALID:
@@ -346,14 +392,34 @@ if _HAS_TRITON:
 
     @triton.autotune(configs=_NA_CONFIGS, key=["H", "D", "P", "G", "SIZE", "HAS_VALID"])
     @triton.jit
-    def _na_fwd_kernel(qkv_ptr, SB, SN, idx_ptr, w_ptr, bias_ptr, valid_ptr, o_ptr, lse_ptr,
-                       B, H, G, N, D, scale, SIZE, P: tl.constexpr,
-                       HAS_BIAS: tl.constexpr, HAS_VALID: tl.constexpr,
-                       BLOCK_M: tl.constexpr, BLOCK_H: tl.constexpr, BLOCK_D: tl.constexpr):
+    def _na_fwd_kernel(
+        qkv_ptr,
+        SB,
+        SN,
+        idx_ptr,
+        w_ptr,
+        bias_ptr,
+        valid_ptr,
+        o_ptr,
+        lse_ptr,
+        B,
+        H,
+        G,
+        N,
+        D,
+        scale,
+        SIZE,
+        P: tl.constexpr,
+        HAS_BIAS: tl.constexpr,
+        HAS_VALID: tl.constexpr,
+        BLOCK_M: tl.constexpr,
+        BLOCK_H: tl.constexpr,
+        BLOCK_D: tl.constexpr,
+    ):
         """o[b, g, n] = sum_p softmax_p(s) v_p; lse[b, g, h, n] = logsumexp_p(s)."""
         pid_n = tl.program_id(0)
-        pid = tl.program_id(1)           # batch fastest: the same idx / w tiles
-        b = pid % B                      # are reused from L2
+        pid = tl.program_id(1)  # batch fastest: the same idx / w tiles
+        b = pid % B  # are reused from L2
         g = pid // B
         C = H * D
         n = pid_n * BLOCK_M + tl.arange(0, BLOCK_M)
@@ -364,16 +430,49 @@ if _HAS_TRITON:
         hd = h[:, None] * D + d[None, :]
         m3 = n_ok[:, None, None] & (h_ok[:, None] & (d < D)[None, :])[None, :, :]
         q_base = qkv_ptr + b.to(tl.int64) * SB
-        qv = tl.load(q_base + n.to(tl.int64)[:, None, None] * SN + hd[None, :, :], mask=m3,
-                     other=0.0).to(tl.float32)
-        m_i = tl.full((BLOCK_M, BLOCK_H), -1.0e30, dtype=tl.float32)   # finite: no inf - inf
+        qv = tl.load(
+            q_base + n.to(tl.int64)[:, None, None] * SN + hd[None, :, :], mask=m3, other=0.0
+        ).to(tl.float32)
+        m_i = tl.full((BLOCK_M, BLOCK_H), -1.0e30, dtype=tl.float32)  # finite: no inf - inf
         l_i = tl.zeros((BLOCK_M, BLOCK_H), dtype=tl.float32)
         acc = tl.zeros((BLOCK_M, BLOCK_H, BLOCK_D), dtype=tl.float32)
         for p in tl.static_range(P):
-            kt, vt = _na_tap_kv(q_base + C, q_base + 2 * C, idx_ptr, w_ptr, p, g, n, n_ok, hd,
-                                m3, G, N, SN, BLOCK_M, BLOCK_H, BLOCK_D)
-            s = _na_tap_score(qv, kt, bias_ptr, valid_ptr, h, h_ok, p, g, n, n_ok, G, N, P,
-                              scale, HAS_BIAS, HAS_VALID)
+            kt, vt = _na_tap_kv(
+                q_base + C,
+                q_base + 2 * C,
+                idx_ptr,
+                w_ptr,
+                p,
+                g,
+                n,
+                n_ok,
+                hd,
+                m3,
+                G,
+                N,
+                SN,
+                BLOCK_M,
+                BLOCK_H,
+                BLOCK_D,
+            )
+            s = _na_tap_score(
+                qv,
+                kt,
+                bias_ptr,
+                valid_ptr,
+                h,
+                h_ok,
+                p,
+                g,
+                n,
+                n_ok,
+                G,
+                N,
+                P,
+                scale,
+                HAS_BIAS,
+                HAS_VALID,
+            )
             m_new = tl.maximum(m_i, s)
             alpha = tl.exp(m_i - m_new)
             e = tl.exp(s - m_new)
@@ -389,11 +488,34 @@ if _HAS_TRITON:
 
     @triton.autotune(configs=_NA_CONFIGS, key=["H", "D", "P", "G", "SIZE", "HAS_VALID"])
     @triton.jit
-    def _na_bwd_q_kernel(qkv_ptr, SB, SN, idx_ptr, w_ptr, bias_ptr, valid_ptr,
-                         go_ptr, lse_ptr, delta_ptr, dqkv_ptr, a_ptr, ds_ptr,
-                         B, H, G, N, D, scale, SIZE, P: tl.constexpr,
-                         HAS_BIAS: tl.constexpr, HAS_VALID: tl.constexpr,
-                         BLOCK_M: tl.constexpr, BLOCK_H: tl.constexpr, BLOCK_D: tl.constexpr):
+    def _na_bwd_q_kernel(
+        qkv_ptr,
+        SB,
+        SN,
+        idx_ptr,
+        w_ptr,
+        bias_ptr,
+        valid_ptr,
+        go_ptr,
+        lse_ptr,
+        delta_ptr,
+        dqkv_ptr,
+        a_ptr,
+        ds_ptr,
+        B,
+        H,
+        G,
+        N,
+        D,
+        scale,
+        SIZE,
+        P: tl.constexpr,
+        HAS_BIAS: tl.constexpr,
+        HAS_VALID: tl.constexpr,
+        BLOCK_M: tl.constexpr,
+        BLOCK_H: tl.constexpr,
+        BLOCK_D: tl.constexpr,
+    ):
         """dq (summed over the gauges in registers), a and ds [B, G, H, P, N]."""
         pid_n = tl.program_id(0)
         b = tl.program_id(1)
@@ -412,30 +534,87 @@ if _HAS_TRITON:
         dq = tl.zeros((BLOCK_M, BLOCK_H, BLOCK_D), dtype=tl.float32)
         for g in range(0, G):
             bg = (b * G + g).to(tl.int64)
-            go = tl.load(go_ptr + (bg * N + n)[:, None, None] * C + hd[None, :, :], mask=m3,
-                         other=0.0).to(tl.float32)
+            go = tl.load(
+                go_ptr + (bg * N + n)[:, None, None] * C + hd[None, :, :], mask=m3, other=0.0
+            ).to(tl.float32)
             lrow = (bg * H + h[None, :]) * N + n[:, None]
             lse = tl.load(lse_ptr + lrow, mask=mh, other=0.0)
             delta = tl.load(delta_ptr + lrow, mask=mh, other=0.0)
             for p in tl.static_range(P):
-                kt, vt = _na_tap_kv(q_base + C, q_base + 2 * C, idx_ptr, w_ptr, p, g, n, n_ok,
-                                    hd, m3, G, N, SN, BLOCK_M, BLOCK_H, BLOCK_D)
-                s = _na_tap_score(qv, kt, bias_ptr, valid_ptr, h, h_ok, p, g, n, n_ok, G, N, P,
-                                  scale, HAS_BIAS, HAS_VALID)
+                kt, vt = _na_tap_kv(
+                    q_base + C,
+                    q_base + 2 * C,
+                    idx_ptr,
+                    w_ptr,
+                    p,
+                    g,
+                    n,
+                    n_ok,
+                    hd,
+                    m3,
+                    G,
+                    N,
+                    SN,
+                    BLOCK_M,
+                    BLOCK_H,
+                    BLOCK_D,
+                )
+                s = _na_tap_score(
+                    qv,
+                    kt,
+                    bias_ptr,
+                    valid_ptr,
+                    h,
+                    h_ok,
+                    p,
+                    g,
+                    n,
+                    n_ok,
+                    G,
+                    N,
+                    P,
+                    scale,
+                    HAS_BIAS,
+                    HAS_VALID,
+                )
                 a = tl.exp(s - lse)
                 ds = a * (tl.sum(go * vt, axis=2) - delta)
                 dq += ds[:, :, None] * kt
                 row = ((bg * H + h[None, :]) * P + p) * N + n[:, None]
                 tl.store(a_ptr + row, a, mask=mh)
                 tl.store(ds_ptr + row, ds, mask=mh)
-        tl.store(dqkv_ptr + b.to(tl.int64) * SB + nrow,
-                 (dq * scale).to(dqkv_ptr.dtype.element_ty), mask=m3)
+        tl.store(
+            dqkv_ptr + b.to(tl.int64) * SB + nrow,
+            (dq * scale).to(dqkv_ptr.dtype.element_ty),
+            mask=m3,
+        )
 
     @triton.autotune(configs=_NA_CONFIGS, key=["H", "D", "P", "G", "SIZE"])
     @triton.jit
-    def _na_bwd_kv_kernel(qkv_ptr, SB, SN, go_ptr, a_ptr, ds_ptr, tptr_ptr, tbase_ptr, tk_ptr,
-                          tw_ptr, dqkv_ptr, B, H, G, N, D, scale, SIZE, P: tl.constexpr,
-                          BLOCK_M: tl.constexpr, BLOCK_H: tl.constexpr, BLOCK_D: tl.constexpr):
+    def _na_bwd_kv_kernel(
+        qkv_ptr,
+        SB,
+        SN,
+        go_ptr,
+        a_ptr,
+        ds_ptr,
+        tptr_ptr,
+        tbase_ptr,
+        tk_ptr,
+        tw_ptr,
+        dqkv_ptr,
+        B,
+        H,
+        G,
+        N,
+        D,
+        scale,
+        SIZE,
+        P: tl.constexpr,
+        BLOCK_M: tl.constexpr,
+        BLOCK_H: tl.constexpr,
+        BLOCK_D: tl.constexpr,
+    ):
         """dk[s] = scale sum tw ds q[t], dv[s] = sum tw a go[t] over the entries of s.
 
         One program per (block of source cells, batch); the entries of each
@@ -453,7 +632,7 @@ if _HAS_TRITON:
         hd = h[:, None] * D + d[None, :]
         hd_ok = h_ok[:, None] & (d < D)[None, :]
         q_base = qkv_ptr + b.to(tl.int64) * SB
-        GN1 = (G * N + 1).to(tl.int64)       # row stride of ptr [P, G*N + 1]
+        GN1 = (G * N + 1).to(tl.int64)  # row stride of ptr [P, G*N + 1]
         dk = tl.zeros((BLOCK_M, BLOCK_H, BLOCK_D), dtype=tl.float32)
         dv = tl.zeros((BLOCK_M, BLOCK_H, BLOCK_D), dtype=tl.float32)
         for g in range(0, G):
@@ -475,10 +654,12 @@ if _HAS_TRITON:
                     av = tl.load(a_ptr + pr, mask=mh, other=0.0)
                     dsv = tl.load(ds_ptr + pr, mask=mh, other=0.0)
                     m3 = m[:, None, None] & hd_ok[None, :, :]
-                    qv = tl.load(q_base + t[:, None, None] * SN + hd[None, :, :], mask=m3,
-                                 other=0.0)
-                    gov = tl.load(go_base + t[:, None, None] * C + hd[None, :, :], mask=m3,
-                                  other=0.0)
+                    qv = tl.load(
+                        q_base + t[:, None, None] * SN + hd[None, :, :], mask=m3, other=0.0
+                    )
+                    gov = tl.load(
+                        go_base + t[:, None, None] * C + hd[None, :, :], mask=m3, other=0.0
+                    )
                     dk += (ww[:, None] * dsv)[:, :, None] * qv.to(tl.float32)
                     dv += (ww[:, None] * av)[:, :, None] * gov.to(tl.float32)
         m3 = s_ok[:, None, None] & hd_ok[None, :, :]
@@ -507,13 +688,33 @@ if _HAS_TRITON:
             return tl.load(kvlen_ptr + wi)
         return TK
 
-    @triton.autotune(configs=_WIN_CONFIGS, key=["TQ", "TK", "D", "Q_CONTIG", "KV_CONTIG", "HAS_LEN"])
+    @triton.autotune(
+        configs=_WIN_CONFIGS, key=["TQ", "TK", "D", "Q_CONTIG", "KV_CONTIG", "HAS_LEN"]
+    )
     @triton.jit
-    def _win_fwd_kernel(qkv_ptr, SB, SN, qidx_ptr, kvidx_ptr, kvlen_ptr, o_ptr, lse_ptr,
-                        H, N, D, TQ, TK, scale,
-                        Q_CONTIG: tl.constexpr, KV_CONTIG: tl.constexpr, HAS_LEN: tl.constexpr,
-                        PRECISION: tl.constexpr,
-                        BLOCK_Q: tl.constexpr, BLOCK_K: tl.constexpr, BLOCK_D: tl.constexpr):
+    def _win_fwd_kernel(
+        qkv_ptr,
+        SB,
+        SN,
+        qidx_ptr,
+        kvidx_ptr,
+        kvlen_ptr,
+        o_ptr,
+        lse_ptr,
+        H,
+        N,
+        D,
+        TQ,
+        TK,
+        scale,
+        Q_CONTIG: tl.constexpr,
+        KV_CONTIG: tl.constexpr,
+        HAS_LEN: tl.constexpr,
+        PRECISION: tl.constexpr,
+        BLOCK_Q: tl.constexpr,
+        BLOCK_K: tl.constexpr,
+        BLOCK_D: tl.constexpr,
+    ):
         """o[b, n, h] = softmax(q k^T * scale) v over the keys of the window of n."""
         n_qb = tl.cdiv(TQ, BLOCK_Q)
         pid0 = tl.program_id(0)
@@ -526,17 +727,18 @@ if _HAS_TRITON:
         d = tl.arange(0, BLOCK_D)
         d_ok = d < D
         base = qkv_ptr + b.to(tl.int64) * SB + h * D
-        qpos, q_ok = _win_rows(qidx_ptr, wi, qb * BLOCK_Q + tl.arange(0, BLOCK_Q), TQ, TQ, N,
-                               Q_CONTIG)
-        q = tl.load(base + qpos[:, None] * SN + d[None, :], mask=q_ok[:, None] & d_ok[None, :],
-                    other=0.0)
+        qpos, q_ok = _win_rows(
+            qidx_ptr, wi, qb * BLOCK_Q + tl.arange(0, BLOCK_Q), TQ, TQ, N, Q_CONTIG
+        )
+        q = tl.load(
+            base + qpos[:, None] * SN + d[None, :], mask=q_ok[:, None] & d_ok[None, :], other=0.0
+        )
         n_k = _win_nkeys(kvlen_ptr, wi, TK, HAS_LEN)
         m_i = tl.full((BLOCK_Q,), -1.0e30, dtype=tl.float32)
         l_i = tl.zeros((BLOCK_Q,), dtype=tl.float32)
         acc = tl.zeros((BLOCK_Q, BLOCK_D), dtype=tl.float32)
         for k0 in range(0, n_k, BLOCK_K):
-            kpos, k_ok = _win_rows(kvidx_ptr, wi, k0 + tl.arange(0, BLOCK_K), TK, n_k, N,
-                                   KV_CONTIG)
+            kpos, k_ok = _win_rows(kvidx_ptr, wi, k0 + tl.arange(0, BLOCK_K), TK, n_k, N, KV_CONTIG)
             mk = k_ok[:, None] & d_ok[None, :]
             k = tl.load(base + C + kpos[:, None] * SN + d[None, :], mask=mk, other=0.0)
             v = tl.load(base + 2 * C + kpos[:, None] * SN + d[None, :], mask=mk, other=0.0)
@@ -549,18 +751,43 @@ if _HAS_TRITON:
             acc = acc * alpha[:, None] + tl.dot(p.to(v.dtype), v, input_precision=PRECISION)
             m_i = m_new
         acc = acc / l_i[:, None]
-        rows = (b.to(tl.int64) * N + qpos)
-        tl.store(o_ptr + rows[:, None] * C + h * D + d[None, :], acc.to(o_ptr.dtype.element_ty),
-                 mask=q_ok[:, None] & d_ok[None, :])
+        rows = b.to(tl.int64) * N + qpos
+        tl.store(
+            o_ptr + rows[:, None] * C + h * D + d[None, :],
+            acc.to(o_ptr.dtype.element_ty),
+            mask=q_ok[:, None] & d_ok[None, :],
+        )
         tl.store(lse_ptr + rows * H + h, m_i + tl.log(l_i), mask=q_ok)
 
-    @triton.autotune(configs=_WIN_CONFIGS, key=["TQ", "TK", "D", "Q_CONTIG", "KV_CONTIG", "HAS_LEN"])
+    @triton.autotune(
+        configs=_WIN_CONFIGS, key=["TQ", "TK", "D", "Q_CONTIG", "KV_CONTIG", "HAS_LEN"]
+    )
     @triton.jit
-    def _win_bwd_q_kernel(qkv_ptr, SB, SN, qidx_ptr, kvidx_ptr, kvlen_ptr, go_ptr, lse_ptr,
-                          delta_ptr, dqkv_ptr, H, N, D, TQ, TK, scale,
-                          Q_CONTIG: tl.constexpr, KV_CONTIG: tl.constexpr,
-                          HAS_LEN: tl.constexpr, PRECISION: tl.constexpr,
-                          BLOCK_Q: tl.constexpr, BLOCK_K: tl.constexpr, BLOCK_D: tl.constexpr):
+    def _win_bwd_q_kernel(
+        qkv_ptr,
+        SB,
+        SN,
+        qidx_ptr,
+        kvidx_ptr,
+        kvlen_ptr,
+        go_ptr,
+        lse_ptr,
+        delta_ptr,
+        dqkv_ptr,
+        H,
+        N,
+        D,
+        TQ,
+        TK,
+        scale,
+        Q_CONTIG: tl.constexpr,
+        KV_CONTIG: tl.constexpr,
+        HAS_LEN: tl.constexpr,
+        PRECISION: tl.constexpr,
+        BLOCK_Q: tl.constexpr,
+        BLOCK_K: tl.constexpr,
+        BLOCK_D: tl.constexpr,
+    ):
         """dq of the queries of one block of the window, written into dqkv."""
         n_qb = tl.cdiv(TQ, BLOCK_Q)
         pid0 = tl.program_id(0)
@@ -573,8 +800,9 @@ if _HAS_TRITON:
         d = tl.arange(0, BLOCK_D)
         d_ok = d < D
         base = qkv_ptr + b.to(tl.int64) * SB + h * D
-        qpos, q_ok = _win_rows(qidx_ptr, wi, qb * BLOCK_Q + tl.arange(0, BLOCK_Q), TQ, TQ, N,
-                               Q_CONTIG)
+        qpos, q_ok = _win_rows(
+            qidx_ptr, wi, qb * BLOCK_Q + tl.arange(0, BLOCK_Q), TQ, TQ, N, Q_CONTIG
+        )
         mq = q_ok[:, None] & d_ok[None, :]
         q = tl.load(base + qpos[:, None] * SN + d[None, :], mask=mq, other=0.0)
         rows = b.to(tl.int64) * N + qpos
@@ -584,8 +812,7 @@ if _HAS_TRITON:
         n_k = _win_nkeys(kvlen_ptr, wi, TK, HAS_LEN)
         dq = tl.zeros((BLOCK_Q, BLOCK_D), dtype=tl.float32)
         for k0 in range(0, n_k, BLOCK_K):
-            kpos, k_ok = _win_rows(kvidx_ptr, wi, k0 + tl.arange(0, BLOCK_K), TK, n_k, N,
-                                   KV_CONTIG)
+            kpos, k_ok = _win_rows(kvidx_ptr, wi, k0 + tl.arange(0, BLOCK_K), TK, n_k, N, KV_CONTIG)
             mk = k_ok[:, None] & d_ok[None, :]
             k = tl.load(base + C + kpos[:, None] * SN + d[None, :], mask=mk, other=0.0)
             v = tl.load(base + 2 * C + kpos[:, None] * SN + d[None, :], mask=mk, other=0.0)
@@ -594,19 +821,45 @@ if _HAS_TRITON:
             dp = tl.dot(go, tl.trans(v), input_precision=PRECISION)
             ds = p * (dp - delta[:, None])
             dq = tl.dot(ds.to(k.dtype), k, dq, input_precision=PRECISION)
-        tl.store(dqkv_ptr + b.to(tl.int64) * SB + h * D + qpos[:, None] * SN + d[None, :],
-                 (dq * scale).to(dqkv_ptr.dtype.element_ty), mask=mq)
+        tl.store(
+            dqkv_ptr + b.to(tl.int64) * SB + h * D + qpos[:, None] * SN + d[None, :],
+            (dq * scale).to(dqkv_ptr.dtype.element_ty),
+            mask=mq,
+        )
 
-    @triton.autotune(configs=_WIN_KV_CONFIGS,
-                     key=["TQ", "TK", "D", "Q_CONTIG", "KV_CONTIG", "HAS_LEN"])
+    @triton.autotune(
+        configs=_WIN_KV_CONFIGS, key=["TQ", "TK", "D", "Q_CONTIG", "KV_CONTIG", "HAS_LEN"]
+    )
     @triton.jit
-    def _win_bwd_kv_kernel(qkv_ptr, SB, SN, qidx_ptr, kvidx_ptr, kvlen_ptr, wlist_ptr,
-                           go_ptr, lse_ptr, delta_ptr, acc_ptr, ASB, ASN, H, N, D, TQ, TK,
-                           scale,
-                           Q_CONTIG: tl.constexpr, KV_CONTIG: tl.constexpr,
-                           HAS_LEN: tl.constexpr, ACCUMULATE: tl.constexpr,
-                           PRECISION: tl.constexpr,
-                           BLOCK_Q: tl.constexpr, BLOCK_K: tl.constexpr, BLOCK_D: tl.constexpr):
+    def _win_bwd_kv_kernel(
+        qkv_ptr,
+        SB,
+        SN,
+        qidx_ptr,
+        kvidx_ptr,
+        kvlen_ptr,
+        wlist_ptr,
+        go_ptr,
+        lse_ptr,
+        delta_ptr,
+        acc_ptr,
+        ASB,
+        ASN,
+        H,
+        N,
+        D,
+        TQ,
+        TK,
+        scale,
+        Q_CONTIG: tl.constexpr,
+        KV_CONTIG: tl.constexpr,
+        HAS_LEN: tl.constexpr,
+        ACCUMULATE: tl.constexpr,
+        PRECISION: tl.constexpr,
+        BLOCK_Q: tl.constexpr,
+        BLOCK_K: tl.constexpr,
+        BLOCK_D: tl.constexpr,
+    ):
         """dk, dv of one block of keys of one window.
 
         Written to ``acc`` (k at offset 0, v at offset C of each row, strides
@@ -640,15 +893,16 @@ if _HAS_TRITON:
             dk = tl.zeros((BLOCK_K, BLOCK_D), dtype=tl.float32)
             dv = tl.zeros((BLOCK_K, BLOCK_D), dtype=tl.float32)
             for q0 in range(0, TQ, BLOCK_Q):
-                qpos, q_ok = _win_rows(qidx_ptr, wi, q0 + tl.arange(0, BLOCK_Q), TQ, TQ, N,
-                                       Q_CONTIG)
+                qpos, q_ok = _win_rows(
+                    qidx_ptr, wi, q0 + tl.arange(0, BLOCK_Q), TQ, TQ, N, Q_CONTIG
+                )
                 mq = q_ok[:, None] & d_ok[None, :]
                 q = tl.load(base + qpos[:, None] * SN + d[None, :], mask=mq, other=0.0)
                 rows = b.to(tl.int64) * N + qpos
                 go = tl.load(go_ptr + rows[:, None] * C + h * D + d[None, :], mask=mq, other=0.0)
                 lse = tl.load(lse_ptr + rows * H + h, mask=q_ok, other=0.0)
                 delta = tl.load(delta_ptr + rows * H + h, mask=q_ok, other=0.0)
-                sT = tl.dot(k, tl.trans(q), input_precision=PRECISION) * scale     # [BK, BQ]
+                sT = tl.dot(k, tl.trans(q), input_precision=PRECISION) * scale  # [BK, BQ]
                 pT = tl.where(k_ok[:, None] & q_ok[None, :], tl.exp(sT - lse[None, :]), 0.0)
                 dv = tl.dot(pT.to(go.dtype), go, dv, input_precision=PRECISION)
                 dpT = tl.dot(v, tl.trans(go), input_precision=PRECISION)
@@ -684,23 +938,25 @@ def _delta(gout, out, nc, hn_layout):
     """sum_d gout * out in fp32, without fp32 copies of the two tensors."""
     H, D = out.shape[-2], out.shape[-1]
     R = out.numel() // (H * D)
-    if hn_layout:      # neighbourhood: rows (b, g, n) -> [B, G, H, N]
-        delta = torch.empty(out.shape[0], out.shape[1], H, nc, device=out.device,
-                            dtype=torch.float32)
-    else:              # window: rows (b, n) -> [B, N, H]
+    if hn_layout:  # neighbourhood: rows (b, g, n) -> [B, G, H, N]
+        delta = torch.empty(
+            out.shape[0], out.shape[1], H, nc, device=out.device, dtype=torch.float32
+        )
+    else:  # window: rows (b, n) -> [B, N, H]
         delta = torch.empty(out.shape[:-1], device=out.device, dtype=torch.float32)
     BH, BD = _pow2(H), _pow2(D)
     BM = max(1, min(64, 4096 // (BH * BD)))
     with _device_ctx(out.device):
-        _delta_kernel[(triton.cdiv(R, BM),)](gout, out, delta, R, nc, H, D,
-                                             HN_LAYOUT=hn_layout, BLOCK_M=BM,
-                                             BLOCK_H=BH, BLOCK_D=BD)
+        _delta_kernel[(triton.cdiv(R, BM),)](
+            gout, out, delta, R, nc, H, D, HN_LAYOUT=hn_layout, BLOCK_M=BM, BLOCK_H=BH, BLOCK_D=BD
+        )
     return delta
 
 
 # ---------------------------------------------------------------------------
 # Neighbourhood attention: launchers
 # ---------------------------------------------------------------------------
+
 
 def _na_triton_forward(qkv, bias, idx, w, valid, scale):
     B, N, _, H, D = qkv.shape
@@ -714,11 +970,27 @@ def _na_triton_forward(qkv, bias, idx, w, valid, scale):
 
     with _device_ctx(qkv.device):
         _na_fwd_kernel[grid](
-            qkv, SB, SN, idx, w, bias if bias is not None else w,
-            valid if valid is not None else idx, out, lse,
-            B, H, G, N, D, scale, _size_class(B * N), P=P,
-            HAS_BIAS=bias is not None, HAS_VALID=valid is not None,
-            BLOCK_H=_pow2(H), BLOCK_D=_pow2(D),
+            qkv,
+            SB,
+            SN,
+            idx,
+            w,
+            bias if bias is not None else w,
+            valid if valid is not None else idx,
+            out,
+            lse,
+            B,
+            H,
+            G,
+            N,
+            D,
+            scale,
+            _size_class(B * N),
+            P=P,
+            HAS_BIAS=bias is not None,
+            HAS_VALID=valid is not None,
+            BLOCK_H=_pow2(H),
+            BLOCK_D=_pow2(D),
         )
     return out, lse
 
@@ -727,13 +999,14 @@ def _na_triton_backward(qkv, bias, idx, w, valid, scale, out, lse, gout, transpo
     B, N, _, H, D = qkv.shape
     P, _, G, _ = idx.shape
     SB, SN = _qkv_strides(qkv)
-    gout = gout.to(qkv.dtype).contiguous()                              # [B, G, N, H, D]
-    delta = _delta(gout, out, N, True)                                  # [B, G, H, N]
+    gout = gout.to(qkv.dtype).contiguous()  # [B, G, N, H, D]
+    delta = _delta(gout, out, N, True)  # [B, G, H, N]
     dqkv = torch.empty(B, N, 3, H, D, device=qkv.device, dtype=qkv.dtype)
     a = torch.empty(B, G, H, P, N, device=qkv.device, dtype=torch.float32)
     ds = torch.empty_like(a)
-    tptr, tbase, tk, tw = transposed() if transposed is not None \
-        else build_transposed_map(idx, w, N)
+    tptr, tbase, tk, tw = (
+        transposed() if transposed is not None else build_transposed_map(idx, w, N)
+    )
     size = _size_class(B * N)
 
     def grid(meta):
@@ -741,17 +1014,56 @@ def _na_triton_backward(qkv, bias, idx, w, valid, scale, out, lse, gout, transpo
 
     with _device_ctx(qkv.device):
         _na_bwd_q_kernel[grid](
-            qkv, SB, SN, idx, w, bias if bias is not None else w,
+            qkv,
+            SB,
+            SN,
+            idx,
+            w,
+            bias if bias is not None else w,
             valid if valid is not None else idx,
-            gout, lse, delta, dqkv, a, ds, B, H, G, N, D, scale, size, P=P,
-            HAS_BIAS=bias is not None, HAS_VALID=valid is not None,
-            BLOCK_H=_pow2(H), BLOCK_D=_pow2(D),
+            gout,
+            lse,
+            delta,
+            dqkv,
+            a,
+            ds,
+            B,
+            H,
+            G,
+            N,
+            D,
+            scale,
+            size,
+            P=P,
+            HAS_BIAS=bias is not None,
+            HAS_VALID=valid is not None,
+            BLOCK_H=_pow2(H),
+            BLOCK_D=_pow2(D),
         )
         _na_bwd_kv_kernel[grid](
-            qkv, SB, SN, gout, a, ds, tptr, tbase, tk, tw, dqkv,
-            B, H, G, N, D, scale, size, P=P, BLOCK_H=_pow2(H), BLOCK_D=_pow2(D),
+            qkv,
+            SB,
+            SN,
+            gout,
+            a,
+            ds,
+            tptr,
+            tbase,
+            tk,
+            tw,
+            dqkv,
+            B,
+            H,
+            G,
+            N,
+            D,
+            scale,
+            size,
+            P=P,
+            BLOCK_H=_pow2(H),
+            BLOCK_D=_pow2(D),
         )
-    db = ds.sum(dim=(0, 1, 4)).to(bias.dtype) if bias is not None else None   # [H, P]
+    db = ds.sum(dim=(0, 1, 4)).to(bias.dtype) if bias is not None else None  # [H, P]
     return dqkv, db
 
 
@@ -759,17 +1071,21 @@ def _na_triton_backward(qkv, bias, idx, w, valid, scale, out, lse, gout, transpo
 # Neighbourhood attention: one autograd Function, two backends
 # ===========================================================================
 
+
 @dataclass(frozen=True)
 class _Options:
     use_triton: bool
     scale: float
-    transposed: Optional[Callable[[], tuple]]
+    transposed: Callable[[], tuple] | None
 
 
 def _split(qkv):
     """qkv [B, N, 3, H, D] -> q, k, v views [B, H, N, D]."""
-    return (qkv[:, :, 0].transpose(1, 2), qkv[:, :, 1].transpose(1, 2),
-            qkv[:, :, 2].transpose(1, 2))
+    return (
+        qkv[:, :, 0].transpose(1, 2),
+        qkv[:, :, 1].transpose(1, 2),
+        qkv[:, :, 2].transpose(1, 2),
+    )
 
 
 class NeighbourhoodAttentionFunction(torch.autograd.Function):
@@ -781,7 +1097,7 @@ class NeighbourhoodAttentionFunction(torch.autograd.Function):
             out, stat = _na_triton_forward(qkv, bias, idx, w, valid, opts.scale)
         else:
             out, stat = _torch_forward(*_split(qkv), bias, idx, w, valid, opts.scale)
-            out = out.permute(0, 1, 3, 2, 4).contiguous()                # [B, G, N, H, D]
+            out = out.permute(0, 1, 3, 2, 4).contiguous()  # [B, G, N, H, D]
         ctx.opts = opts
         ctx.save_for_backward(qkv, bias, idx, w, valid, out, stat)
         return out
@@ -792,8 +1108,9 @@ class NeighbourhoodAttentionFunction(torch.autograd.Function):
         opts = ctx.opts
         need_qkv, need_b = ctx.needs_input_grad[:2]
         if opts.use_triton and not torch.is_grad_enabled():
-            dqkv, db = _na_triton_backward(qkv, bias, idx, w, valid, opts.scale,
-                                           out, stat, gout, opts.transposed)
+            dqkv, db = _na_triton_backward(
+                qkv, bias, idx, w, valid, opts.scale, out, stat, gout, opts.transposed
+            )
         else:
             # Grad mode is on in a backward only with create_graph=True (double
             # backward): the probabilities and the output are recomputed with
@@ -806,10 +1123,22 @@ class NeighbourhoodAttentionFunction(torch.autograd.Function):
                 o5 = out.permute(0, 1, 3, 2, 4)
                 a = stat if not opts.use_triton else None
             dq, dk, dv, db = _torch_backward(
-                q, k, v, bias, idx, w, valid, opts.scale, o5, a,
-                gout.permute(0, 1, 3, 2, 4), (need_qkv, need_qkv, need_qkv, need_b))
-            dqkv = torch.stack([t.transpose(1, 2) for t in (dq, dk, dv)], dim=2) \
-                if need_qkv else None
+                q,
+                k,
+                v,
+                bias,
+                idx,
+                w,
+                valid,
+                opts.scale,
+                o5,
+                a,
+                gout.permute(0, 1, 3, 2, 4),
+                (need_qkv, need_qkv, need_qkv, need_b),
+            )
+            dqkv = (
+                torch.stack([t.transpose(1, 2) for t in (dq, dk, dv)], dim=2) if need_qkv else None
+            )
         return (dqkv if need_qkv else None, db if need_b else None, None, None, None, None)
 
 
@@ -841,8 +1170,9 @@ def _use_triton(x, backend):
 _INTERPRET_CPU = _HAS_TRITON and os.environ.get("TRITON_INTERPRET") == "1"
 
 
-def neighbourhood_attention_qkv(qkv, bias, idx, w, valid=None, *, backend="auto",
-                                scale=None, transposed=None):
+def neighbourhood_attention_qkv(
+    qkv, bias, idx, w, valid=None, *, backend="auto", scale=None, transposed=None
+):
     """Neighbourhood attention on the packed projection ``qkv [B, N, 3, H, D]``.
 
     Returns ``[B, G, N, H, D]``.  The Triton kernels read ``qkv`` in place and
@@ -855,10 +1185,13 @@ def neighbourhood_attention_qkv(qkv, bias, idx, w, valid=None, *, backend="auto"
     dt = _autocast_dtype() if qkv.is_cuda else None
     if dt is not None and qkv.dtype == torch.float32:
         qkv = qkv.to(dt)
-    use_triton = _use_triton(qkv, backend) if backend != "auto" else \
-        (_HAS_TRITON and qkv.is_cuda and qkv.dtype in _TRITON_DTYPES)
+    use_triton = (
+        _use_triton(qkv, backend)
+        if backend != "auto"
+        else (_HAS_TRITON and qkv.is_cuda and qkv.dtype in _TRITON_DTYPES)
+    )
     if use_triton:
-        qkv = qkv.contiguous()      # the gradient is written with the strides of qkv
+        qkv = qkv.contiguous()  # the gradient is written with the strides of qkv
         if valid is not None:
             valid = valid.to(torch.int8).contiguous()
         if bias is not None:
@@ -872,8 +1205,9 @@ def neighbourhood_attention_qkv(qkv, bias, idx, w, valid=None, *, backend="auto"
     return NeighbourhoodAttentionFunction.apply(qkv, bias, idx, w, valid, opts)
 
 
-def neighbourhood_attention(q, k, v, bias, idx, w, valid=None, *, backend="auto",
-                            scale=None, transposed=None):
+def neighbourhood_attention(
+    q, k, v, bias, idx, w, valid=None, *, backend="auto", scale=None, transposed=None
+):
     """Neighbourhood attention on precomputed tap geometry.
 
     Parameters
@@ -897,17 +1231,19 @@ def neighbourhood_attention(q, k, v, bias, idx, w, valid=None, *, backend="auto"
     -------
     Tensor [B, G, H, N, D]
     """
-    qkv = torch.stack([q, k, v], dim=1).permute(0, 3, 1, 2, 4)        # [B, N, 3, H, D] view
+    qkv = torch.stack([q, k, v], dim=1).permute(0, 3, 1, 2, 4)  # [B, N, 3, H, D] view
     if q.dtype != torch.float64 and (q.is_cuda or _INTERPRET_CPU) and backend != "torch":
         qkv = qkv.contiguous()
-    out = neighbourhood_attention_qkv(qkv, bias, idx, w, valid, backend=backend, scale=scale,
-                                      transposed=transposed)
+    out = neighbourhood_attention_qkv(
+        qkv, bias, idx, w, valid, backend=backend, scale=scale, transposed=transposed
+    )
     return out.permute(0, 1, 3, 2, 4)
 
 
 # ===========================================================================
 # Window attention
 # ===========================================================================
+
 
 @dataclass(frozen=True)
 class WindowPlan:
@@ -922,16 +1258,17 @@ class WindowPlan:
     ``colour_bounds`` (the start of each colour in it): set when windows
     overlap; no two windows of a colour share a key cell.
     """
+
     N: int
     NW: int
     TQ: int
     TK: int
-    q_index: Optional[torch.Tensor] = None
-    kv_index: Optional[torch.Tensor] = None
-    kv_len: Optional[torch.Tensor] = None
-    q_inv: Optional[torch.Tensor] = None
-    kv_mask: Optional[torch.Tensor] = None
-    colours: Optional[torch.Tensor] = None
+    q_index: torch.Tensor | None = None
+    kv_index: torch.Tensor | None = None
+    kv_len: torch.Tensor | None = None
+    q_inv: torch.Tensor | None = None
+    kv_mask: torch.Tensor | None = None
+    colours: torch.Tensor | None = None
     colour_bounds: tuple = ()
 
 
@@ -949,10 +1286,25 @@ def _win_triton_forward(qkv, plan, scale):
 
     with _device_ctx(qkv.device):
         _win_fwd_kernel[grid](
-            qkv, SB, SN, qi, ki, kl, out, lse, H, N, D, plan.TQ, plan.TK, scale,
-            Q_CONTIG=plan.q_index is None, KV_CONTIG=plan.kv_index is None,
+            qkv,
+            SB,
+            SN,
+            qi,
+            ki,
+            kl,
+            out,
+            lse,
+            H,
+            N,
+            D,
+            plan.TQ,
+            plan.TK,
+            scale,
+            Q_CONTIG=plan.q_index is None,
+            KV_CONTIG=plan.kv_index is None,
             HAS_LEN=plan.kv_len is not None,
-            PRECISION=_precision(qkv.dtype), BLOCK_D=_block_d(D),
+            PRECISION=_precision(qkv.dtype),
+            BLOCK_D=_block_d(D),
         )
     return out, lse
 
@@ -965,26 +1317,66 @@ _ACC_CONFIG = (64, 64)
 def _win_triton_backward(qkv, plan, scale, out, lse, gout):
     B, N, _, H, D = qkv.shape
     SB, SN = _qkv_strides(qkv)
-    gout = gout.to(qkv.dtype).contiguous()                               # [B, N, H, D]
-    delta = _delta(gout, out, N, False)                                  # [B, N, H]
+    gout = gout.to(qkv.dtype).contiguous()  # [B, N, H, D]
+    delta = _delta(gout, out, N, False)  # [B, N, H]
     dqkv = torch.empty(B, N, 3, H, D, device=qkv.device, dtype=qkv.dtype)
     qi = plan.q_index if plan.q_index is not None else qkv
     ki = plan.kv_index if plan.kv_index is not None else qkv
     kl = plan.kv_len if plan.kv_len is not None else qkv
-    flags = dict(Q_CONTIG=plan.q_index is None, KV_CONTIG=plan.kv_index is None,
-                 HAS_LEN=plan.kv_len is not None, PRECISION=_precision(qkv.dtype),
-                 BLOCK_D=_block_d(D))
+    flags = dict(
+        Q_CONTIG=plan.q_index is None,
+        KV_CONTIG=plan.kv_index is None,
+        HAS_LEN=plan.kv_len is not None,
+        PRECISION=_precision(qkv.dtype),
+        BLOCK_D=_block_d(D),
+    )
     overlap = plan.colours is not None
     with _device_ctx(qkv.device):
         _win_bwd_q_kernel[lambda m: (plan.NW * triton.cdiv(plan.TQ, m["BLOCK_Q"]), B * H)](
-            qkv, SB, SN, qi, ki, kl, gout, lse, delta, dqkv, H, N, D, plan.TQ, plan.TK,
-            scale, **flags)
+            qkv,
+            SB,
+            SN,
+            qi,
+            ki,
+            kl,
+            gout,
+            lse,
+            delta,
+            dqkv,
+            H,
+            N,
+            D,
+            plan.TQ,
+            plan.TK,
+            scale,
+            **flags,
+        )
         dkv = dqkv[:, :, 1:]
         if not overlap:
             # each cell is the key of one window slot: written in place
             _win_bwd_kv_kernel[lambda m: (plan.NW * triton.cdiv(plan.TK, m["BLOCK_K"]), B * H)](
-                qkv, SB, SN, qi, ki, kl, qkv, gout, lse, delta, dkv, SB, SN, H, N, D,
-                plan.TQ, plan.TK, scale, ACCUMULATE=False, **flags)
+                qkv,
+                SB,
+                SN,
+                qi,
+                ki,
+                kl,
+                qkv,
+                gout,
+                lse,
+                delta,
+                dkv,
+                SB,
+                SN,
+                H,
+                N,
+                D,
+                plan.TQ,
+                plan.TK,
+                scale,
+                ACCUMULATE=False,
+                **flags,
+            )
         else:
             # overlapping windows: accumulate colour by colour (fp32)
             if qkv.dtype == torch.float32:
@@ -1001,9 +1393,32 @@ def _win_triton_backward(qkv, plan, scale, out, lse, gout):
                 lo, hi = bounds[c], bounds[c + 1]
                 wl = plan.colours[lo:hi]
                 _win_bwd_kv_kernel.fn[((hi - lo) * triton.cdiv(plan.TK, BK), B * H)](
-                    qkv, SB, SN, qi, ki, kl, wl, gout, lse, delta, acc, ASB, ASN, H, N, D,
-                    plan.TQ, plan.TK, scale, ACCUMULATE=True, BLOCK_Q=BQ, BLOCK_K=BK,
-                    num_warps=4, num_stages=1 if qkv.dtype == torch.float32 else 2, **flags)
+                    qkv,
+                    SB,
+                    SN,
+                    qi,
+                    ki,
+                    kl,
+                    wl,
+                    gout,
+                    lse,
+                    delta,
+                    acc,
+                    ASB,
+                    ASN,
+                    H,
+                    N,
+                    D,
+                    plan.TQ,
+                    plan.TK,
+                    scale,
+                    ACCUMULATE=True,
+                    BLOCK_Q=BQ,
+                    BLOCK_K=BK,
+                    num_warps=4,
+                    num_stages=1 if qkv.dtype == torch.float32 else 2,
+                    **flags,
+                )
             if acc is not dkv:
                 dkv.copy_(acc)
     return dqkv
@@ -1038,8 +1453,9 @@ def window_attention_torch(qkv, plan, scale, dropout_p=0.0):
     if plan.kv_mask is not None:
         mask = plan.kv_mask.view(1, NW, 1, 1, Tk).expand(B, NW, 1, 1, Tk)
         mask = mask.reshape(B * NW, 1, 1, Tk)
-    o = torch.nn.functional.scaled_dot_product_attention(q, k, v, attn_mask=mask,
-                                                         dropout_p=dropout_p, scale=scale)
+    o = torch.nn.functional.scaled_dot_product_attention(
+        q, k, v, attn_mask=mask, dropout_p=dropout_p, scale=scale
+    )
     o = o.view(B, NW, H, Tq, D).permute(0, 1, 3, 2, 4).reshape(B, NW * Tq, H, D)
     return o if plan.q_inv is None else o[:, plan.q_inv]
 
@@ -1048,10 +1464,12 @@ def _sdpa_math():
     """Context: SDPA on its math kernel (the fused ones have no double backward)."""
     try:
         from torch.nn.attention import SDPBackend, sdpa_kernel
+
         return sdpa_kernel(SDPBackend.MATH)
     except ImportError:  # pragma: no cover - torch < 2.3
-        return torch.backends.cuda.sdp_kernel(enable_flash=False, enable_mem_efficient=False,
-                                              enable_math=True)
+        return torch.backends.cuda.sdp_kernel(
+            enable_flash=False, enable_mem_efficient=False, enable_math=True
+        )
 
 
 class WindowAttentionFunction(torch.autograd.Function):
@@ -1092,12 +1510,17 @@ def window_attention(qkv, plan, *, scale=None, backend="auto", dropout_p=0.0):
         qkv = qkv.to(dt)
     if backend not in BACKENDS:
         raise ValueError(f"backend must be one of {BACKENDS}, got {backend!r}.")
-    ok = (_HAS_TRITON and (qkv.is_cuda or _INTERPRET_CPU) and qkv.dtype in _TRITON_DTYPES
-          and dropout_p == 0.0)
+    ok = (
+        _HAS_TRITON
+        and (qkv.is_cuda or _INTERPRET_CPU)
+        and qkv.dtype in _TRITON_DTYPES
+        and dropout_p == 0.0
+    )
     if backend == "triton" and not ok:
-        raise RuntimeError("backend='triton' needs Triton, CUDA, float32/16-bit data and "
-                           "no attention dropout.")
+        raise RuntimeError(
+            "backend='triton' needs Triton, CUDA, float32/16-bit data and " "no attention dropout."
+        )
     if backend == "torch" or not ok or (backend == "auto" and not qkv.is_cuda):
         return window_attention_torch(qkv, plan, scale, dropout_p)
-    qkv = qkv.contiguous()          # the gradient is written with the strides of qkv
+    qkv = qkv.contiguous()  # the gradient is written with the strides of qkv
     return WindowAttentionFunction.apply(qkv, plan, float(scale))
