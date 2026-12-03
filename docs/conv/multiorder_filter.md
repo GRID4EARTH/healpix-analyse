@@ -272,6 +272,107 @@ area = leaf_area(levels)                    # m2 per leaf
   (`healpix_cell_area`), so the areas of a full set add up to the ellipsoid
   area.
 
+## Building a leaf set
+
+Three builders make a set of leaves for a region; they use no geometry, so the
+caller's `cost` or `split` function is where positions (with the ellipsoid of
+the grid, `"WGS84"`) and metres come in.
+
+```python
+from healpix_analyse import force_cells, optimal_leaves, refine_leaves
+
+# the tree that minimises sum(cost) + penalty * number_of_leaves
+levels, cell_ids = optimal_leaves(
+    cost,                      # cost(levels, cell_ids) -> array >= 0, EXTENSIVE (sums over area):
+                               # SSE = variance * number of sub-cells, not the variance itself
+    region=cells_at_level_8, min_level=8, max_level=15, penalty=15.0,
+    can_split=None,            # optional: False stops the descent in a cell
+)
+
+# a rule: split(levels, cell_ids) -> bool array, applied until nothing splits
+levels, cell_ids = refine_leaves(levels, cell_ids, split=near_coast, max_level=15)
+
+# keep the leaves that overlap known-water cells (level 12) at level 12 or finer
+levels, cell_ids = force_cells(levels, cell_ids, cells=water12, cell_level=12, level=12)
+```
+
+- `cost` must be extensive: it adds up over area, like a sum of squared errors
+  (the variance of a field in a cell times the number of its sub-cells). With
+  the variance itself the children rarely cost less than the parent and the tree
+  splits far too little (on the test field, not at all for the same penalty). Values within `1e-9 * max|cost|` below zero (rounding of
+  variance formulas) are taken as 0.
+- `optimal_leaves`: a cell with `cost <= 3 * penalty` cannot be split with
+  profit (a split has at least four leaves of `penalty` each), so it is a leaf
+  and its descendants are not evaluated (exact, up to the rounding of
+  `3 * penalty`): `cost` is called once for every cell of the *candidate
+  tree*, not for the `n_region * (4**(L + 1) - 1) / 3` cells of the full tree
+  (`L = max_level - min_level`). Memory is about 35 bytes per candidate cell.
+  On a region of 119 level-8 cells (3 degrees by 2.5) with `max_level=15` and a
+  synthetic depth field, 3.7 thousand to 31 thousand of 2.6 million cells were
+  evaluated for `penalty` from 1500 to 15. The full tree (a cost that never
+  prunes, 247 level-8 cells down to level 15, 5.4 million cells) took 0.2 s
+  for the dynamic programme and about 200 MB. With `balance=True` the
+  balancing dominates time and memory beyond about 1e5 leaves (a noise cost on
+  247 level-8 cells down to level 15: 0.4 s for the DP, 11 s for the whole call);
+  speeding it up is a follow-up.
+  The number of leaves does not increase with `penalty`; a tie keeps the
+  coarser cell. Balancing then splits some leaves, so the balanced set is not
+  the optimum any more (`balance=False` returns the optimum).
+- `refine_leaves` evaluates the rule once for each leaf created, in one call
+  per level (as `cost` and `can_split`), so a rule written for one level at a
+  time works on a mixed-level start set; it must depend on the cell only. The
+  start leaves are checked with `validate_leaves(..., balanced=False)`.
+- `region` is given as NESTED ids of level `min_level` or as `region_zuniq`; the
+  start leaves of `refine_leaves` and `force_cells` as `(levels, cell_ids)` or
+  `zuniq=`. The output has the form of the input, sorted by ZUNIQ code.
+
+## Values onto leaves
+
+Generic helpers (`healpix_analyse.leaf_values`) that put gridded values on a
+leaf set, for example the bathymetry of a level-14 map per leaf, or an ocean
+model at level 10 read at each leaf:
+
+```python
+from healpix_analyse import (
+    aggregate_to_leaves, field_to_leaves, raster_to_leaves, source_ids_for_leaves,
+)
+
+stats = aggregate_to_leaves(depth, 14, depth_ids, levels, cell_ids,
+                            thresholds={"deeper_20": 20.0}, valid=is_water)
+# stats["mean"], ["min"], ["max"], ["std"], ["count"], ["deeper_20"], ["valid_fraction"]
+stats = raster_to_leaves(raster, lon, lat, levels, cell_ids, valid=is_water,
+                         fallback="nearest")
+# parent cell, else the nearest cell centre that is valid at that time
+res = field_to_leaves(temperature, 10, field_ids, levels, cell_ids,
+                      fallback="nearest", max_distance_m=20e3)
+res.values        # (time, n_leaves); res.distance_m, res.source_index: same shape
+needed = source_ids_for_leaves(10, levels, cell_ids)   # subset a lazy field first
+```
+
+Leaves at or above the source level aggregate the source cells inside them;
+finer leaves take the cell that contains them (count 1, std 0). Means are
+unweighted means over cells (equal area) or over raster pixel centres (not
+area means for a raster that is not equal-area).
+
+`raster_to_leaves` tests pixel centres, so a leaf smaller than a pixel may get
+none (`pixels == 0`). `fallback="nearest"` applies only to those leaves, and only
+within `max_distance_m` of a pixel centre (default: one pixel diagonal, so leaves
+outside the raster get nothing; `None` removes the bound): they take the
+pixel whose centre is nearest to the leaf centre *whatever its validity*, then
+`valid` applies, so a land leaf whose pixels are all invalid never gets a value.
+
+`field_to_leaves` decides usable cells per leading index (valid and finite
+there), so a `(time, depth, cells)` model that is NaN below the seabed is
+searched among the cells usable at that depth. `"nearest"` means the nearest
+cell *centre*, not the containing cell; `distance_m` lets the caller refuse far
+matches (`max_distance_m` does it). The nearest search needs SciPy
+(`pip install healpix-analyse[scipy]`).
+
+For a source at several levels, call `aggregate_to_leaves` per group of leaves
+with the coarsest source level not coarser than the leaves; only the mean can
+come from a coarser level (min, max, std, shares and `valid_fraction` are exact
+only from the finest). Timings: see the changelog.
+
 ## Water on leaves
 
 `wet_fraction` and `water_contacts` come from water polygons (`shapely`, in

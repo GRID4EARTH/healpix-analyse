@@ -412,6 +412,48 @@ tools:
       page: conv/multiorder_filter
   optional_deps: none
 
+- id: leaf_refine
+  title: Leaf-set builders (optimal tree, rule-based refinement)
+  family: A
+  page: conv/multiorder_filter#building-a-leaf-set
+  symbols: [optimal_leaves, refine_leaves, force_cells]
+  summary: >-
+    Build a 2:1 balanced set of leaves of different levels for a region: the
+    quad-tree that minimises a caller-supplied cost plus a price per leaf, or
+    the result of splitting the leaves chosen by a caller-supplied rule, with
+    cells that must stay at a minimum level.
+  tasks:
+    - make a depth-adaptive grid from a per-cell error
+    - refine cells near a coast, a river or inside boxes
+    - keep cells known to be water at a minimum level
+  keywords: [adaptive mesh, optimal quadtree, dynamic programming, refinement, multi-order, leaf set, 2:1 balance]
+  domain: a region given as NESTED ids at min_level or as zuniq; the start leaves as (levels, cell_ids) or zuniq
+  ordering: NESTED ids, or ZUNIQ codes; output sorted by ZUNIQ code
+  ellipsoid: no geometry inside; the cost or rule of the caller sets it (use "WGS84")
+  io: NumPy arrays in, NumPy arrays out
+  differentiable: not applicable
+  gpu: no
+  nan: a non-finite or negative cost raises
+  cost: >-
+    optimal_leaves evaluates the cost once per cell of the candidate tree
+    (cells with cost <= 3 * penalty are not split; exact up to rounding), about
+    35 bytes per candidate cell; 119 level-8 cells to level 15: 3.7 to 31
+    thousand of 2.6 million cells; the full tree of 247 level-8 cells to level
+    15 (5.4 million cells) takes 0.2 s for the DP. With balancing, time and
+    memory are dominated by balance_leaves beyond about 1e5 leaves (noise cost,
+    247 level-8 cells to level 15: DP 0.4 s, whole call 11 s; a faster balance
+    is a follow-up).
+  pros:
+    - Exact pruning, no approximation.
+    - Result balanced and validated by validate_leaves.
+  cons:
+    - Balancing splits leaves after the optimum, so the balanced set is not optimal.
+  use_instead:
+    - when: the leaves exist and only need checking
+      use: validate_leaves
+      page: conv/multiorder_filter
+  optional_deps: none
+
 - id: water_leaves
   title: Water on leaves (leaf-set building)
   family: A
@@ -1992,3 +2034,42 @@ tools:
       use: the tools of family A
       page: conv/index
   optional_deps: SciPy
+
+- id: leaf_values
+  title: Values onto leaves (mixed-level cells)
+  family: A
+  page: conv/multiorder_filter#values-onto-leaves
+  symbols: [aggregate_to_leaves, raster_to_leaves, field_to_leaves, source_ids_for_leaves, FieldOnLeaves]
+  summary: >-
+    Put gridded values on a set of leaves of different levels: per-leaf
+    statistics (count, mean, std, min, max, shares beyond a threshold, valid
+    fraction) of a field on HEALPix at one level or of a lat/lon raster, and
+    the value of a single-level field at each leaf (containing cell or
+    nearest valid cell with its distance in metres).
+  tasks:
+    - bathymetry statistics per leaf from a map on HEALPix
+    - ocean-model temperature per leaf, with a time axis
+    - lat/lon raster statistics per leaf
+    - nearest valid cell of a field to each leaf, with the distance in metres
+  keywords: [leaf set, multi-order, aggregation, bathymetry, per-leaf statistics, nearest valid cell, raster, zuniq]
+  domain: leaves given as (levels, cell_ids) or zuniq, not overlapping; source on HEALPix at one NESTED level or a lat/lon raster
+  ordering: NESTED ids; results in the order of the leaves
+  ellipsoid: '"WGS84" by default (raster_to_leaves, field_to_leaves)'
+  io: NumPy arrays in, NumPy arrays (dict, or FieldOnLeaves) out
+  differentiable: not applicable
+  optional_deps: "SciPy for the nearest rule and the fallbacks (k-d tree)"
+  gpu: no
+  nan: NaN values and cells outside valid are not counted; leaves with no counted cell give count 0 and NaN
+  cost: >-
+    Vectorised in blocks (sort, binary search, bincount, reduceat); 10^7 source
+    cells and 20,000 leaves in 0.4 s with sorted source ids and 4.1 s shuffled.
+    The nearest rule and the fallbacks need SciPy (k-d tree).
+  pros:
+    - Generic, no study-specific code; geodesic distances in metres.
+  cons:
+    - raster_to_leaves samples pixel centres; leaves smaller than a pixel may get none (fallback="nearest" fills only those, and by default only within one pixel diagonal of a pixel centre).
+    - min, max, std, shares and valid_fraction are exact only from the finest source level.
+  use_instead:
+    - when: the leaves are to be smoothed
+      use: multiorder_filter_operator
+      page: conv/multiorder_filter

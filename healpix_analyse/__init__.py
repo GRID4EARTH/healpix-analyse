@@ -169,12 +169,20 @@ from healpix_analyse.kernel_pyramid import (
     kernel_lorentzian,
 )
 from healpix_analyse.large_conv import GaussianPlan, LargeConv, down_up_blur, gaussian_plan
+from healpix_analyse.leaf_refine import force_cells, optimal_leaves, refine_leaves
 from healpix_analyse.leaf_set import (
     balance_leaves,
     leaf_area,
     leaf_spacing,
     leaves_containing,
     validate_leaves,
+)
+from healpix_analyse.leaf_values import (
+    FieldOnLeaves,
+    aggregate_to_leaves,
+    field_to_leaves,
+    raster_to_leaves,
+    source_ids_for_leaves,
 )
 
 # ---------------------------------------------------------------------------
@@ -378,6 +386,14 @@ __all__ = [
     "leaves_containing",
     "leaf_spacing",
     "leaf_area",
+    "aggregate_to_leaves",
+    "raster_to_leaves",
+    "field_to_leaves",
+    "source_ids_for_leaves",
+    "FieldOnLeaves",
+    "optimal_leaves",
+    "refine_leaves",
+    "force_cells",
     "interpolate_along_water",
     "renumber_water_contacts",
     "water_component",
