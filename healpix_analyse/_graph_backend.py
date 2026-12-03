@@ -793,7 +793,9 @@ if _HAS_TRITON:
             z = s_src_c + s_dst_j
             if HAS_EB:
                 r = tl.load(rev_ptr + n * 9 + k, mask=mn, other=0).to(tl.int64)
-                z += tl.load(eb_ptr + (j[:, None] * 9 + r[:, None]) * H + h[None, :], mask=m2, other=0.0)
+                z += tl.load(
+                    eb_ptr + (j[:, None] * 9 + r[:, None]) * H + h[None, :], mask=m2, other=0.0
+                )
             e = tl.where(z > 0, z, z * slope)
             a = tl.where(ok, tl.exp(e - lse_j), 0.0)
             dz = a * (tl.sum(g_j * wh_c, axis=2) - delta_j) * tl.where(z > 0, 1.0, slope)

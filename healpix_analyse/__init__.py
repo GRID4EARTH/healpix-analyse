@@ -55,7 +55,6 @@ from healpix_analyse.attention import (
     HealPixNeighbourhoodAttention,
     HealPixWindowAttention,
 )
-from healpix_analyse.graph import HealPixGAT, HealPixGCN
 
 # ---------------------------------------------------------------------------
 # Batched data augmentation (GPU, per-sample random draws)
@@ -155,6 +154,7 @@ from healpix_analyse.gradient import (
     gradient,
     gradient_magnitude,
 )
+from healpix_analyse.graph import HealPixGAT, HealPixGCN
 from healpix_analyse.healpix_interp import get_interp_val, get_interp_weights
 
 # ---------------------------------------------------------------------------

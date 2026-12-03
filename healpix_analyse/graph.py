@@ -350,4 +350,3 @@ class HealPixGAT(_GraphLayer):
             f"level={self.level}, {self.in_channels}->{self.out_channels}, heads={self.heads}, "
             f"cells={self.N}, oriented={self.oriented}, backend={self.backend!r}"
         )
-
