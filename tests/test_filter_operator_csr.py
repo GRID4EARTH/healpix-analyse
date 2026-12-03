@@ -326,6 +326,11 @@ def test_duplicate_columns_are_summed_in_a_wide_dtype(backend):
     got = filter_operator_csr((offsets, cols, w, 1), backend=backend, dtype=np.float64).apply(x)
     assert np.isfinite(got).all()
     np.testing.assert_allclose(got, want, rtol=1e-6)
+    # default dtype with a float64 input: the sum is kept wide, not inf
+    x1 = np.ones(1)
+    got = filter_operator_csr((offsets, cols, w, 1), backend=backend).apply(x1)
+    assert np.isfinite(got).all()
+    np.testing.assert_allclose(got, apply_filter_operator(x1, *op), rtol=1e-6)
     # int64 maximum duplicates must not wrap
     wi = np.full(2, np.iinfo(np.int64).max, dtype=np.int64)
     want = apply_filter_operator(x, offsets, cols, wi, 1)
@@ -342,3 +347,13 @@ def test_torch_empty_batch_keeps_the_graph(op):
     assert tuple(out.shape) == (0, n_rows)
     out.sum().backward()
     assert x.grad is not None and tuple(x.grad.shape) == (0, op.n_columns)
+
+
+def test_inference_mode_apply_does_not_break_later_autograd():
+    cols, offsets = np.array([0, 1]), np.array([0, 1, 2])
+    csr = filter_operator_csr((offsets, cols, np.array([2.0, 3.0]), 2), backend="torch")
+    with torch.inference_mode():
+        csr.apply(torch.ones(2, dtype=torch.float32))
+    x = torch.ones(2, dtype=torch.float32, requires_grad=True)
+    csr.apply(x).sum().backward()
+    np.testing.assert_allclose(x.grad.numpy(), [2.0, 3.0])

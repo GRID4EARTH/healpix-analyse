@@ -1425,7 +1425,10 @@ class FilterOperatorCSR:
         self._empty = np.diff(offsets) == 0
         # The object owns a private copy of the weights (and indices): later
         # changes to the caller's arrays do not reach the matrix.
-        w = np.array(weights, dtype=self.dtype, order="C", copy=True)
+        # Stored in the wide dtype (the summed duplicates stay float64); the
+        # cast to the compute dtype is done per apply, in _matrix_for.
+        store = weights.dtype if weights.dtype in _TORCH_REAL else np.dtype("float64")
+        w = np.array(weights, dtype=store, order="C", copy=True)
         if backend == "scipy":
             import scipy.sparse as sp
 
@@ -1444,7 +1447,8 @@ class FilterOperatorCSR:
                     check_invariants=True,  # rows are sorted and unique here
                 )
         self._matrix = matrix
-        self._cache = {(self.dtype, None): matrix}
+        self._stored = store
+        self._cache = {(store, None): matrix}
 
     def __repr__(self):
         return (
@@ -1467,15 +1471,18 @@ class FilterOperatorCSR:
         key = (dtype, device)
         matrix = self._cache.get(key)
         if matrix is None:
-            base = self._cache.get((dtype, None))
-            if base is None:
-                if self.backend == "scipy":
-                    base = self._matrix.astype(dtype)
-                else:
-                    base = self._matrix.to(_TORCH_REAL[dtype])
-                self._cache[(dtype, None)] = base
-            matrix = base if device is None else base.to(device)
-            self._cache[key] = matrix
+            # Leave inference mode: a tensor made there is an inference tensor
+            # and would break autograd when the cached matrix is used later.
+            with torch.inference_mode(False):
+                base = self._cache.get((dtype, None))
+                if base is None:
+                    if self.backend == "scipy":
+                        base = self._matrix.astype(dtype)
+                    else:
+                        base = self._matrix.to(_TORCH_REAL[dtype])
+                    self._cache[(dtype, None)] = base
+                matrix = base if device is None else base.to(device)
+                self._cache[key] = matrix
         return matrix
 
     def _product(self, rows, dtype):
