@@ -55,6 +55,7 @@ from healpix_analyse.attention import (
     HealPixNeighbourhoodAttention,
     HealPixWindowAttention,
 )
+from healpix_analyse.graph import HealPixGAT, HealPixGCN
 
 # ---------------------------------------------------------------------------
 # Batched data augmentation (GPU, per-sample random draws)
@@ -284,6 +285,8 @@ __all__ = [
     "HealPixPatches",
     "HealPixWindowAttention",
     "HealPixNeighbourhoodAttention",
+    "HealPixGCN",
+    "HealPixGAT",
     "WINDOW_SHIFTS",
     "DEFAULT_WINDOW_SHIFT",
     "binary_dilation",
