@@ -207,15 +207,28 @@ def test_adjacency_matches_the_descendant_reference():
     assert got == _reference_pairs(levels, ids)
 
 
-def test_uint64_cell_ids_do_not_become_float():
-    """uint64 ids (as stored in the real leaf-set files) must not hit a
-    uint64 + int64 -> float64 promotion in the children's neighbour search."""
-    from healpix_analyse.multiorder_filter import _leaf_contacts_validated
+@pytest.mark.parametrize("level", [8, 26])
+def test_water_pairs_accept_uint64_cell_ids(level):
+    """The private contact path (used by the benchmark and the real-data tests)
+    gets raw uint64 ids: they must be cast, not turned into float64 (which
+    raised a TypeError, and loses ids above 2**53, i.e. level 26)."""
+    from healpix_analyse.multiorder_filter import _water_pairs
+    from healpix_analyse.radial_filter import _cell_size_m
 
-    levels, ids = _mixed(8)
-    first, second, edge, _ = _leaf_contacts_validated(levels, ids.astype(np.uint64))
-    got = {(int(a), int(b)): bool(e) for a, b, e in zip(first, second, edge)}
-    assert got == _reference_pairs(levels, ids)
+    centre = np.asarray(
+        nested.lonlat_to_healpix(np.array([10.0]), np.array([45.0]), level, ellipsoid="WGS84"),
+        dtype=np.uint64,
+    )
+    ring = np.asarray(nested.kth_neighbourhood(centre, level, 2))[0]
+    ids = np.sort(ring[ring >= 0].astype(np.int64))
+    levels = np.full(ids.size, level, dtype=np.int64)
+    no_block = np.zeros(ids.size, bool)
+    radius = 2.5 * _cell_size_m(level)
+    want = _water_pairs(levels, ids, radius, "none", no_block, None, "WGS84")
+    got = _water_pairs(levels, ids.astype(np.uint64), radius, "none", no_block, None, "WGS84")
+    assert want[0].size > ids.size  # a real graph, not only the diagonal
+    for a, b in zip(got, want):
+        np.testing.assert_array_equal(a, b)
 
 
 # ------------------------------------------------------------ scenes (land)
