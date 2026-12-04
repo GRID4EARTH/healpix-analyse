@@ -25,7 +25,7 @@ import time
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-NSIDE, K, CIN = 32, 12 * 32 ** 2, 7
+NSIDE, K, CIN = 32, 12 * 32**2, 7
 SETS = {"train": 781, "valid": 120, "test": 120}
 
 GRID = (
@@ -69,9 +69,23 @@ def cmd_configs(a):
         nm = name_of(fam, G, N)
         cfg = dict(
             model=model_cfg(fam, G, N),
-            data=dict(geometry=os.path.abspath(a.geometry), mask=os.path.join(d, "mask.npy"),
-                      **{s: dict(x=os.path.join(d, f"x_{s}.npy"), y=os.path.join(d, f"y_{s}.npy")) for s in ("train", "valid")}),
-            train=dict(epochs=150, max_epochs=a.epochs, batch=8, lr=5e-4, weight_decay=1e-6, seed=0, warmup_epochs=3),
+            data=dict(
+                geometry=os.path.abspath(a.geometry),
+                mask=os.path.join(d, "mask.npy"),
+                **{
+                    s: dict(x=os.path.join(d, f"x_{s}.npy"), y=os.path.join(d, f"y_{s}.npy"))
+                    for s in ("train", "valid")
+                },
+            ),
+            train=dict(
+                epochs=150,
+                max_epochs=a.epochs,
+                batch=8,
+                lr=5e-4,
+                weight_decay=1e-6,
+                seed=0,
+                warmup_epochs=3,
+            ),
             output=dict(results=os.path.join(os.path.abspath(a.out), nm + ".result.json")),
         )
         with open(os.path.join(a.out, nm + ".json"), "w") as fh:
@@ -97,11 +111,16 @@ def cmd_torch(a):
     base = torch.cuda.memory_allocated()
     model = build(model_cfg(a.family, a.G, a.N), device=dev)
     n_par = sum(p.numel() for p in model.parameters() if p.requires_grad)
-    opt = torch.optim.Adam([p for p in model.parameters() if p.requires_grad], lr=5e-4, weight_decay=1e-6)
+    opt = torch.optim.Adam(
+        [p for p in model.parameters() if p.requires_grad], lr=5e-4, weight_decay=1e-6
+    )
     bs, Ntr = 8, xt.shape[0]
     spe = math.ceil(Ntr / bs)
     steps, warm = 150 * spe, 3 * spe
-    sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: min(1.0, (s + 1) / warm) * 0.5 * (1 + math.cos(math.pi * min(s / steps, 1.0))))
+    sched = torch.optim.lr_scheduler.LambdaLR(
+        opt,
+        lambda s: min(1.0, (s + 1) / warm) * 0.5 * (1 + math.cos(math.pi * min(s / steps, 1.0))),
+    )
 
     def mse(p, y):
         return (p - y)[..., ocean].pow(2).mean()
@@ -113,7 +132,7 @@ def cmd_torch(a):
         perm = torch.randperm(Ntr, device=dev)
         tl = 0.0
         for i in range(0, Ntr, bs):
-            idx = perm[i:i + bs]
+            idx = perm[i : i + bs]
             loss = mse(model(xt[idx]), yt[idx])
             opt.zero_grad(set_to_none=True)
             loss.backward()
@@ -122,14 +141,25 @@ def cmd_torch(a):
             tl += loss.item()
         model.eval()
         with torch.no_grad():
-            p = torch.cat([model(xv[i:i + bs]) for i in range(0, xv.shape[0], bs)])
+            p = torch.cat([model(xv[i : i + bs]) for i in range(0, xv.shape[0], bs)])
             vl = mse(p, yv).item()
         torch.cuda.synchronize()
         times.append(time.time() - te)
-    peak = (torch.cuda.max_memory_allocated() - base) / 2 ** 20
-    rec = dict(impl="pytorch", family=a.family, G=a.G, N=a.N, params=n_par, sec_per_epoch=float(np.median(times[1:])),
-               epoch_seconds=times, peak_mem_mib=peak, train_loss=tl / spe, valid_loss=vl,
-               gpu=torch.cuda.get_device_name(0), torch=torch.__version__)
+    peak = (torch.cuda.max_memory_allocated() - base) / 2**20
+    rec = dict(
+        impl="pytorch",
+        family=a.family,
+        G=a.G,
+        N=a.N,
+        params=n_par,
+        sec_per_epoch=float(np.median(times[1:])),
+        epoch_seconds=times,
+        peak_mem_mib=peak,
+        train_loss=tl / spe,
+        valid_loss=vl,
+        gpu=torch.cuda.get_device_name(0),
+        torch=torch.__version__,
+    )
     print("BENCH", json.dumps(rec), flush=True)
 
 
@@ -140,7 +170,9 @@ def cmd_table(a):
         for line in fh:
             r = json.loads(line.split("BENCH", 1)[-1])
             torch_rows[name_of(r["family"], r["G"], r["N"])] = r
-    print("| model | params | PyTorch s/epoch | hpx-unet s/epoch | speed-up | hpx-unet TF32 s/epoch | speed-up | peak MiB PyTorch / hpx-unet |")
+    print(
+        "| model | params | PyTorch s/epoch | hpx-unet s/epoch | speed-up | hpx-unet TF32 s/epoch | speed-up | peak MiB PyTorch / hpx-unet |"
+    )
     print("|---|---:|---:|---:|---:|---:|---:|---:|")
     for fam, G, N in GRID:
         nm = name_of(fam, G, N)
@@ -166,7 +198,9 @@ def cmd_table(a):
 
 
 def main():
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     sub = p.add_subparsers(dest="cmd", required=True)
     d = sub.add_parser("data")
     d.add_argument("--out", required=True)

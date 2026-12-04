@@ -40,11 +40,11 @@ impl Op {
             Op::Gat(o) => o.forward(env, bsz, inputs),
         }
     }
-    fn backward(&self, env: &Env, bsz: usize, inputs: &[u64], dout: u64, dinputs: &[Option<(u64, bool)>]) {
+    fn backward(&self, env: &Env, bsz: usize, inputs: &[u64], g_out: u64, dinputs: &[Option<(u64, bool)>]) {
         match self {
-            Op::Tap(o) => o.backward(env, bsz, inputs, dout, dinputs),
-            Op::Gcn(o) => o.backward(env, bsz, inputs, dout, dinputs),
-            Op::Gat(o) => o.backward(env, bsz, inputs, dout, dinputs),
+            Op::Tap(o) => o.backward(env, bsz, inputs, g_out, dinputs),
+            Op::Gcn(o) => o.backward(env, bsz, inputs, g_out, dinputs),
+            Op::Gat(o) => o.backward(env, bsz, inputs, g_out, dinputs),
         }
     }
 }
@@ -371,5 +371,3 @@ impl Net {
         self.enc[0].backward(env, bsz, &[x0], &[None]);
     }
 }
-
-

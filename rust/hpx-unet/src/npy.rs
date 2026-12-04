@@ -174,3 +174,17 @@ pub fn write_f32(path: impl AsRef<Path>, shape: &[usize], data: &[f32]) -> Resul
     }
     f.write_all(&out).map_err(|e| format!("{}: {e}", path.display()))
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn write_read_f32() {
+        let p = std::env::temp_dir().join("hpx_unet_npy_test.npy");
+        let v: Vec<f32> = (0..12).map(|i| i as f32 * 0.5).collect();
+        super::write_f32(&p, &[3, 4], &v).unwrap();
+        let a = super::Npy::read(&p).unwrap();
+        assert_eq!(a.shape, vec![3, 4]);
+        assert_eq!(a.to_f32(), v);
+        std::fs::remove_file(p).ok();
+    }
+}

@@ -202,3 +202,45 @@ pub fn bilinear(hi: usize, wi: usize, ho: usize, wo: usize) -> EllHost {
     }
     EllHost::from_triplets(ho * wo, hi * wi, &rows, &cols, &vals)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bilinear_rows_sum_to_one() {
+        let e = bilinear(7, 16, 15, 32);
+        for i in 0..e.n_out {
+            let s: f32 = (0..e.width).filter(|&q| e.idx[i * e.width + q] >= 0).map(|q| e.w[i * e.width + q]).sum();
+            assert!((s - 1.0).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn flat_sizes_and_pool() {
+        assert_eq!(flat_sizes(32, 5), vec![(127, 256), (63, 128), (31, 64), (15, 32), (7, 16)]);
+        let c = flat_pool_children(5, 4);
+        assert_eq!(c.len(), 2 * 2 * 4);
+        assert_eq!(&c[..4], &[0, 1, 4, 5]);
+    }
+
+    #[test]
+    fn gcn_weights_symmetric_on_a_ring() {
+        // 3 cells, each the neighbour of the two others (slots 1, 2), padding elsewhere
+        let mut idx = vec![0i32; 27];
+        for p in 0..3 {
+            for k in 0..9 {
+                idx[p * 9 + k] = p as i32;
+            }
+            idx[p * 9 + 1] = ((p + 1) % 3) as i32;
+            idx[p * 9 + 2] = ((p + 2) % 3) as i32;
+        }
+        let e = gcn_ell(&idx);
+        for p in 0..3 {
+            for k in 0..3 {
+                assert!((e.w[p * 9 + k] - 1.0 / 3.0).abs() < 1e-7);
+            }
+            assert_eq!(e.idx[p * 9 + 5], -1);
+        }
+    }
+}

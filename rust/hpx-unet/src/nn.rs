@@ -342,8 +342,8 @@ impl TapConv {
         );
     }
 
-    /// `dout`: gradient of the output; `dinputs[i]`: (address, accumulate) or None.
-    pub fn backward(&self, env: &Env, bsz: usize, inputs: &[u64], dout: u64, dinputs: &[Option<(u64, bool)>]) {
+    /// `g_out`: gradient of the output; `dinputs[i]`: (address, accumulate) or None.
+    pub fn backward(&self, env: &Env, bsz: usize, inputs: &[u64], g_out: u64, dinputs: &[Option<(u64, bool)>]) {
         let gpu = &env.gpu;
         let pc = self.p * self.cout;
         let rows = bsz * self.k_in;
@@ -351,7 +351,7 @@ impl TapConv {
         gpu.launch1(
             if v4 { "tap_scatter4" } else { "tap_scatter" },
             rows * pc / if v4 { 4 } else { 1 },
-            &[Arg::Ptr(dout), self.t_ptr.a(), self.t_col.a(), self.t_val.a(), env.scratch.a(), (bsz as i32).into(), (self.k as i32).into(), (self.k_in as i32).into(), (self.p as i32).into(), (self.g as i32).into(), (self.cout as i32).into()],
+            &[Arg::Ptr(g_out), self.t_ptr.a(), self.t_col.a(), self.t_val.a(), env.scratch.a(), (bsz as i32).into(), (self.k as i32).into(), (self.k_in as i32).into(), (self.p as i32).into(), (self.g as i32).into(), (self.cout as i32).into()],
         );
         let mut c0 = 0;
         for (i, (&x, &ci)) in inputs.iter().zip(&self.parts).enumerate() {
@@ -704,24 +704,24 @@ impl Gcn {
         gpu.launch1("add_bias", rows * self.cout, &[self.out.a(), Arg::Ptr(env.p(self.bias)), Arg::I64(rows as i64), (self.cout as i32).into(), (self.cout as i32).into()]);
     }
 
-    pub fn backward(&self, env: &Env, bsz: usize, inputs: &[u64], dout: u64, dinputs: &[Option<(u64, bool)>]) {
+    pub fn backward(&self, env: &Env, bsz: usize, inputs: &[u64], g_out: u64, dinputs: &[Option<(u64, bool)>]) {
         let gpu = &env.gpu;
         let rows = bsz * self.k;
-        colsum(env, dout, None, rows, self.cout, 1, 1, env.g(self.bias), false);
+        colsum(env, g_out, None, rows, self.cout, 1, 1, env.g(self.bias), false);
         let mut c0 = 0;
         if !self.prop.is_empty() {
             for (i, &ci) in self.parts.iter().enumerate() {
-                // dW[:, c0..] = dout^T P_i ; dP_i = dout W[:, c0..] ; dx_i = A dP_i
-                gpu.gemm(true, false, self.cout, ci, rows, 1.0, dout, self.cout, self.prop[i].ptr, ci, 0.0, env.g(self.w + c0), self.cin);
+                // dW[:, c0..] = g_out^T P_i ; dP_i = g_out W[:, c0..] ; dx_i = A dP_i
+                gpu.gemm(true, false, self.cout, ci, rows, 1.0, g_out, self.cout, self.prop[i].ptr, ci, 0.0, env.g(self.w + c0), self.cin);
                 if let Some((dx, acc)) = dinputs[i] {
-                    gpu.gemm(false, false, rows, ci, self.cout, 1.0, dout, self.cout, env.p(self.w + c0), self.cin, 0.0, env.scratch.ptr, ci);
+                    gpu.gemm(false, false, rows, ci, self.cout, 1.0, g_out, self.cout, env.p(self.w + c0), self.cin, 0.0, env.scratch.ptr, ci);
                     self.a.apply(gpu, bsz, env.scratch.ptr, ci, dx, ci, ci, acc);
                 }
                 c0 += ci;
             }
         } else {
-            // dT = A dout ; dW[:, c0..] = dT^T x_i ; dx_i = dT W[:, c0..]
-            self.a.apply(gpu, bsz, dout, self.cout, env.scratch.ptr, self.cout, self.cout, false);
+            // dT = A g_out ; dW[:, c0..] = dT^T x_i ; dx_i = dT W[:, c0..]
+            self.a.apply(gpu, bsz, g_out, self.cout, env.scratch.ptr, self.cout, self.cout, false);
             for (i, (&x, &ci)) in inputs.iter().zip(&self.parts).enumerate() {
                 gpu.gemm(true, false, self.cout, ci, rows, 1.0, env.scratch.ptr, self.cout, x, ci, 0.0, env.g(self.w + c0), self.cin);
                 if let Some((dx, acc)) = dinputs[i] {
@@ -808,7 +808,7 @@ impl Gat {
         gpu.launch1("gat_agg", rows * hd, &[self.wh.a(), self.alpha.a(), self.idx.a(), Arg::Ptr(env.p(self.bias)), self.out.a(), bi, ni, hi, di]);
     }
 
-    pub fn backward(&self, env: &Env, bsz: usize, inputs: &[u64], dout: u64, dinputs: &[Option<(u64, bool)>]) {
+    pub fn backward(&self, env: &Env, bsz: usize, inputs: &[u64], g_out: u64, dinputs: &[Option<(u64, bool)>]) {
         let gpu = &env.gpu;
         let rows = bsz * self.k;
         let hd = self.h * self.d;
@@ -817,11 +817,11 @@ impl Gat {
         let dss = env.scratch2.ptr;
         let dsd = env.scratch2.at(rows * self.h);
         let dwh = env.scratch2.at(2 * rows * self.h);
-        colsum(env, dout, None, rows, hd, 1, 1, env.g(self.bias), false);
+        colsum(env, g_out, None, rows, hd, 1, 1, env.g(self.bias), false);
         gpu.launch1(
             if self.d >= 16 { "gat_delta_dz_w" } else { "gat_delta_dz" },
             rows * self.h * if self.d >= 16 { 32 } else { 1 },
-            &[Arg::Ptr(dout), self.out.a(), Arg::Ptr(env.p(self.bias)), self.wh.a(), self.ss.a(), self.sd.a(), self.alpha.a(), self.idx.a(), Arg::Ptr(dz), Arg::Ptr(dsd), bi, ni, hi, di, Arg::F32(SLOPE)],
+            &[Arg::Ptr(g_out), self.out.a(), Arg::Ptr(env.p(self.bias)), self.wh.a(), self.ss.a(), self.sd.a(), self.alpha.a(), self.idx.a(), Arg::Ptr(dz), Arg::Ptr(dsd), bi, ni, hi, di, Arg::F32(SLOPE)],
         );
         gpu.launch1("gat_ds_src", rows * self.h, &[Arg::Ptr(dz), self.idx.a(), self.rev.a(), Arg::Ptr(dss), bi, ni, hi]);
         // attention vectors: da_src[c] = sum_r dss[r, h] wh[r, c]
@@ -830,7 +830,7 @@ impl Gat {
         gpu.launch1(
             "gat_dwh",
             rows * hd,
-            &[Arg::Ptr(dout), self.alpha.a(), self.idx.a(), self.rev.a(), Arg::Ptr(dss), Arg::Ptr(dsd), Arg::Ptr(env.p(self.a_src)), Arg::Ptr(env.p(self.a_dst)), Arg::Ptr(dwh), bi, ni, hi, di],
+            &[Arg::Ptr(g_out), self.alpha.a(), self.idx.a(), self.rev.a(), Arg::Ptr(dss), Arg::Ptr(dsd), Arg::Ptr(env.p(self.a_src)), Arg::Ptr(env.p(self.a_dst)), Arg::Ptr(dwh), bi, ni, hi, di],
         );
         let mut c0 = 0;
         for (i, (&x, &ci)) in inputs.iter().zip(&self.parts).enumerate() {
@@ -840,5 +840,61 @@ impl Gat {
             }
             c0 += ci;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layouts_round_trip() {
+        let n = 2 * 3 * 4 * 5;
+        let t: Vec<f32> = (0..n).map(|i| i as f32).collect();
+        for l in [Layout::TapHeal { cin: 2, cout: 3, p: 20 }, Layout::Gat { h: 2, cin: 3, d: 20 }, Layout::Same] {
+            assert_eq!(l.to_torch(&l.to_internal(&t)), t);
+        }
+        let l = Layout::TapFlat { cin: 2, cout: 3, k: 3 };
+        let t: Vec<f32> = (0..2 * 3 * 9).map(|i| i as f32).collect();
+        assert_eq!(l.to_torch(&l.to_internal(&t)), t);
+        // HealPixConv [1, Cin, Cout, P] -> [Cin, P*Cout]: W[c][p*Cout + o] = t[(c*Cout + o)*P + p]
+        let l = Layout::TapHeal { cin: 2, cout: 3, p: 4 };
+        let t: Vec<f32> = (0..24).map(|i| i as f32).collect();
+        let w = l.to_internal(&t);
+        assert_eq!(w[1 * 12 + 2 * 3 + 1], t[(1 * 3 + 1) * 4 + 2]);
+    }
+
+    #[test]
+    fn ell_transpose() {
+        let h = EllHost::from_triplets(3, 4, &[0, 0, 1, 2, 2], &[1, 3, 0, 1, 2], &[1.0, 2.0, 3.0, 4.0, 5.0]);
+        let t = h.transpose();
+        assert_eq!((t.n_out, t.n_in), (4, 3));
+        let dense = |e: &EllHost| {
+            let mut d = vec![0f32; e.n_out * e.n_in];
+            for i in 0..e.n_out {
+                for q in 0..e.width {
+                    let s = e.idx[i * e.width + q];
+                    if s >= 0 {
+                        d[i * e.n_in + s as usize] += e.w[i * e.width + q];
+                    }
+                }
+            }
+            d
+        };
+        let (a, b) = (dense(&h), dense(&t));
+        for i in 0..3 {
+            for j in 0..4 {
+                assert_eq!(a[i * 4 + j], b[j * 3 + i]);
+            }
+        }
+    }
+
+    #[test]
+    fn stencil_transpose_conserves_weights() {
+        let st = crate::geometry::flat_stencil(5, 8, 3);
+        let (ptr, _col, val) = st.transpose();
+        let total: f32 = st.w.iter().sum();
+        assert_eq!(*ptr.last().unwrap() as usize, val.len());
+        assert!((val.iter().sum::<f32>() - total).abs() < 1e-3);
     }
 }

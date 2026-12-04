@@ -57,7 +57,9 @@ def operator_coo(apply, n_in, n_out, chunk=1024, tol=0.0):
 
 
 def main():
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     p.add_argument("--out", required=True)
     p.add_argument("--nside", type=int, default=32)
     p.add_argument("--levels", type=int, default=5)
@@ -81,15 +83,22 @@ def main():
             for k in a.kernel:
                 for G in a.gauges:
                     for gt in a.gauge_type:
-                        conv = HealPixConv(L, 1, 1, kernel_sz=k, n_gauges=G, gauge_type=gt, device="cpu")
-                        save(a.out, f"conv_L{L}_k{k}_G{G}_{gt}",
-                             idx=conv._tap_idx.cpu().numpy().astype(np.int32),
-                             w=conv._tap_w.cpu().numpy().astype(np.float32))
+                        conv = HealPixConv(
+                            L, 1, 1, kernel_sz=k, n_gauges=G, gauge_type=gt, device="cpu"
+                        )
+                        save(
+                            a.out,
+                            f"conv_L{L}_k{k}_G{G}_{gt}",
+                            idx=conv._tap_idx.cpu().numpy().astype(np.int32),
+                            w=conv._tap_w.cpu().numpy().astype(np.float32),
+                        )
                         print("conv", L, k, G, gt, tuple(conv._tap_idx.shape), flush=True)
-        n = 12 * 4 ** L
+        n = 12 * 4**L
         for wn in a.weight_norm:
             if L != levels[-1]:
-                down = HealPixDown(L, mode="smooth", weight_norm=wn, device="cpu", dtype=torch.float64)
+                down = HealPixDown(
+                    L, mode="smooth", weight_norm=wn, device="cpu", dtype=torch.float64
+                )
                 r, c, v = operator_coo(lambda x: down(x)[0], n, n // 4)
                 save(a.out, f"down_L{L}_{wn}", rows=r, cols=c, vals=v)
                 print("down", L, wn, len(v), flush=True)

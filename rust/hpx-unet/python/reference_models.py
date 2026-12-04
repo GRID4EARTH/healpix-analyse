@@ -36,7 +36,15 @@ class SharedGaugeConv(nn.Module):
     def __init__(self, level, cin, cout, kernel_sz=3, n_gauges=1, gauge_type="phi", device=None):
         super().__init__()
         self.G = int(n_gauges)
-        geo = HealPixConv(level, cin, cout, kernel_sz=kernel_sz, n_gauges=self.G, gauge_type=gauge_type, device=device)
+        geo = HealPixConv(
+            level,
+            cin,
+            cout,
+            kernel_sz=kernel_sz,
+            n_gauges=self.G,
+            gauge_type=gauge_type,
+            device=device,
+        )
         self.weight = nn.Parameter(geo.weight.detach()[:1].clone())  # [1, Cin, Cout, P]
         geo.weight.requires_grad_(False)
         geo.bias.requires_grad_(False)
@@ -44,7 +52,14 @@ class SharedGaugeConv(nn.Module):
 
     def forward(self, x):
         W = self.weight.expand(self.G, -1, -1, -1).contiguous()
-        return gauge_conv(x.contiguous(), W, None, self.geo._tap_idx, self.geo._tap_w, **self.geo._backend_kwargs())
+        return gauge_conv(
+            x.contiguous(),
+            W,
+            None,
+            self.geo._tap_idx,
+            self.geo._tap_w,
+            **self.geo._backend_kwargs(),
+        )
 
 
 class GaugeDoubleConv(nn.Module):
@@ -80,8 +95,21 @@ class FusedGraphDoubleConv(nn.Module):
 
 
 class UNetHA(nn.Module):
-    def __init__(self, family, in_channels, out_channels, features, level=5, kernel_sz=3, n_gauges=1,
-                 gauge_type="phi", down_mode="smooth", weight_norm="l2", gat_heads=None, device=None):
+    def __init__(
+        self,
+        family,
+        in_channels,
+        out_channels,
+        features,
+        level=5,
+        kernel_sz=3,
+        n_gauges=1,
+        gauge_type="phi",
+        down_mode="smooth",
+        weight_norm="l2",
+        gat_heads=None,
+        device=None,
+    ):
         super().__init__()
         G = n_gauges if family == "heal" else 1
         f = list(features)
@@ -93,10 +121,25 @@ class UNetHA(nn.Module):
                 return GaugeDoubleConv(lv[i], cin, cout, kernel_sz, G, gauge_type, device)
             return FusedGraphDoubleConv(family, lv[i], cin, cout, device, gat_heads)
 
-        self.enc = nn.ModuleList([block(0, in_channels, f[0])] + [block(i + 1, f[i] * G, f[i + 1]) for i in range(n_levels - 1)])
-        self.down = nn.ModuleList([HealPixDown(lv[i], mode=down_mode, weight_norm=weight_norm, device=device) for i in range(n_levels - 1)])
-        self.up = nn.ModuleList([HealPixUp(lv[i + 1], weight_norm=weight_norm, device=device) for i in reversed(range(n_levels - 1))])
-        self.dec = nn.ModuleList([block(i, (f[i + 1] + f[i]) * G, f[i]) for i in reversed(range(n_levels - 1))])
+        self.enc = nn.ModuleList(
+            [block(0, in_channels, f[0])]
+            + [block(i + 1, f[i] * G, f[i + 1]) for i in range(n_levels - 1)]
+        )
+        self.down = nn.ModuleList(
+            [
+                HealPixDown(lv[i], mode=down_mode, weight_norm=weight_norm, device=device)
+                for i in range(n_levels - 1)
+            ]
+        )
+        self.up = nn.ModuleList(
+            [
+                HealPixUp(lv[i + 1], weight_norm=weight_norm, device=device)
+                for i in reversed(range(n_levels - 1))
+            ]
+        )
+        self.dec = nn.ModuleList(
+            [block(i, (f[i + 1] + f[i]) * G, f[i]) for i in reversed(range(n_levels - 1))]
+        )
         self.head = nn.Conv1d(f[0] * G, out_channels, kernel_size=1)
         self.to(device)
 
@@ -147,9 +190,13 @@ class HealpixNestToRingGrid(nn.Module):
         self.nside, self.H, self.K = nside, 4 * nside - 1, 12 * nside * nside
         self.W = int(8 * nside if W is None else W)
         self.phi_ref, self.flip_lon = float(phi_ref), bool(flip_lon)
-        self.register_buffer("n2r_idx", torch.from_numpy(hp.reorder(np.arange(self.K), n2r=True).astype(np.int64)))
+        self.register_buffer(
+            "n2r_idx", torch.from_numpy(hp.reorder(np.arange(self.K), n2r=True).astype(np.int64))
+        )
         starts, nphis = _rings(nside)
-        self.phi0 = torch.tensor([hp.pix2ang(nside, int(s), nest=False)[1] for s in starts], dtype=torch.float64)
+        self.phi0 = torch.tensor(
+            [hp.pix2ang(nside, int(s), nest=False)[1] for s in starts], dtype=torch.float64
+        )
         self.groups = []
         for N in sorted(set(nphis)):
             rids = [r for r in range(self.H) if nphis[r] == N]
@@ -169,7 +216,9 @@ class HealpixNestToRingGrid(nn.Module):
             FW, L = self.W // 2 + 1, min(N // 2 + 1, self.W // 2 + 1)
             Y = torch.zeros((B, len(rids), FW), dtype=X.dtype, device=x.device)
             Y[..., :L] = X[..., :L]
-            out[:, rids.to(x.device), :] = (torch.fft.irfft(Y, n=self.W, dim=-1) * (self.W / N)).to(x.dtype)
+            out[:, rids.to(x.device), :] = (torch.fft.irfft(Y, n=self.W, dim=-1) * (self.W / N)).to(
+                x.dtype
+            )
         if self.flip_lon:
             out = torch.flip(out, dims=[-1])
         return out.reshape(*bs, self.H, self.W)
@@ -185,9 +234,13 @@ class RingGridToHealpixNest(nn.Module):
         self.nside, self.H, self.K = nside, 4 * nside - 1, 12 * nside * nside
         self.W = int(8 * nside if W is None else W)
         self.phi_ref, self.flip_lon = float(phi_ref), bool(flip_lon)
-        self.register_buffer("r2n_idx", torch.from_numpy(hp.reorder(np.arange(self.K), r2n=True).astype(np.int64)))
+        self.register_buffer(
+            "r2n_idx", torch.from_numpy(hp.reorder(np.arange(self.K), r2n=True).astype(np.int64))
+        )
         starts, nphis = _rings(nside)
-        self.phi0 = torch.tensor([hp.pix2ang(nside, int(s), nest=False)[1] for s in starts], dtype=torch.float64)
+        self.phi0 = torch.tensor(
+            [hp.pix2ang(nside, int(s), nest=False)[1] for s in starts], dtype=torch.float64
+        )
         self.groups = []
         for N in sorted(set(nphis)):
             rids = [r for r in range(self.H) if nphis[r] == N]
@@ -236,8 +289,12 @@ class DoubleConv2D(nn.Module):
         while g > 1 and cout % g:
             g //= 2
         self.net = nn.Sequential(
-            PeriodicLonConv2d(cin, cout, kernel_size, bias=False), nn.GroupNorm(g, cout), nn.ReLU(),
-            PeriodicLonConv2d(cout, cout, kernel_size, bias=False), nn.GroupNorm(g, cout), nn.ReLU(),
+            PeriodicLonConv2d(cin, cout, kernel_size, bias=False),
+            nn.GroupNorm(g, cout),
+            nn.ReLU(),
+            PeriodicLonConv2d(cout, cout, kernel_size, bias=False),
+            nn.GroupNorm(g, cout),
+            nn.ReLU(),
         )
 
     def forward(self, x):
@@ -267,12 +324,22 @@ class Up2D(nn.Module):
 class FlatRectInner(nn.Module):
     """UNetSST_FlatRect with time_steps=1, gate_scale=1 (state_dict names kept)."""
 
-    def __init__(self, in_channels, out_channels, features, kernel_size=3, identity_channel=5, residual_clip=1e4):
+    def __init__(
+        self,
+        in_channels,
+        out_channels,
+        features,
+        kernel_size=3,
+        identity_channel=5,
+        residual_clip=1e4,
+    ):
         super().__init__()
         f = list(features)
         self.inc = DoubleConv2D(in_channels, f[0], kernel_size)
         self.downs = nn.ModuleList([Down2D(f[i], f[i + 1], kernel_size) for i in range(len(f) - 1)])
-        self.ups = nn.ModuleList([Up2D(f[i], f[i - 1], f[i - 1], kernel_size) for i in range(len(f) - 1, 0, -1)])
+        self.ups = nn.ModuleList(
+            [Up2D(f[i], f[i - 1], f[i - 1], kernel_size) for i in range(len(f) - 1, 0, -1)]
+        )
         self.outc = nn.Conv2d(f[0], out_channels, kernel_size=1)
         self.identity_channel, self.clip = identity_channel, residual_clip
 
@@ -286,15 +353,19 @@ class FlatRectInner(nn.Module):
         r = torch.clamp(self.outc(z), -self.clip, self.clip)
         if self.identity_channel is None:
             return r
-        return x[:, self.identity_channel:self.identity_channel + 1] + r
+        return x[:, self.identity_channel : self.identity_channel + 1] + r
 
 
 class FlatRecon(nn.Module):
     """egu_recon.Recon around the flat U-Net: grid in, HEALPix out, minus the identity channel."""
 
-    def __init__(self, nside, in_channels, out_channels, features, kernel_size=3, identity_channel=5):
+    def __init__(
+        self, nside, in_channels, out_channels, features, kernel_size=3, identity_channel=5
+    ):
         super().__init__()
-        self.inner = FlatRectInner(in_channels, out_channels, features, kernel_size, identity_channel)
+        self.inner = FlatRectInner(
+            in_channels, out_channels, features, kernel_size, identity_channel
+        )
         self.to_grid = HealpixNestToRingGrid(nside, W=8 * nside, flip_lon=True)
         self.to_nest = RingGridToHealpixNest(nside, W=8 * nside, flip_lon=True)
         self.identity_channel = identity_channel
@@ -304,7 +375,7 @@ class FlatRecon(nn.Module):
         if self.identity_channel is None:
             return y
         c = self.identity_channel
-        return y - x[:, c:c + 1]
+        return y - x[:, c : c + 1]
 
 
 def build(cfg, device="cpu"):
@@ -316,8 +387,20 @@ def build(cfg, device="cpu"):
     f = [f] * levels if isinstance(f, int) else list(f)
     cin, cout = cfg.get("in_channels", 7), cfg.get("out_channels", 1)
     if fam == "flat":
-        return FlatRecon(nside, cin, cout, f, cfg.get("kernel", 3), cfg.get("flat_identity_channel")).to(device)
-    return UNetHA(fam, cin, cout, f, level=int(round(math.log2(nside))), kernel_sz=cfg.get("kernel", 3),
-                  n_gauges=cfg.get("gauges", 1), gauge_type=cfg.get("gauge_type", "phi"),
-                  down_mode=cfg.get("down", "smooth"), weight_norm=cfg.get("weight_norm", "l2"),
-                  gat_heads=cfg.get("gat_heads"), device=device)
+        return FlatRecon(
+            nside, cin, cout, f, cfg.get("kernel", 3), cfg.get("flat_identity_channel")
+        ).to(device)
+    return UNetHA(
+        fam,
+        cin,
+        cout,
+        f,
+        level=int(round(math.log2(nside))),
+        kernel_sz=cfg.get("kernel", 3),
+        n_gauges=cfg.get("gauges", 1),
+        gauge_type=cfg.get("gauge_type", "phi"),
+        down_mode=cfg.get("down", "smooth"),
+        weight_norm=cfg.get("weight_norm", "l2"),
+        gat_heads=cfg.get("gat_heads"),
+        device=device,
+    )

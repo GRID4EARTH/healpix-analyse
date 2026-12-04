@@ -35,8 +35,15 @@ CASES = {
     "heal_G1_N8": dict(family="heal", features=8),
     "heal_G1_widths": dict(family="heal", features=[4, 8, 8, 12, 16]),
     "heal_G4_N4": dict(family="heal", features=4, gauges=4),
-    "heal_G2_N4_k5_maxpool_l1_projref": dict(family="heal", features=4, gauges=2, kernel=5, down="maxpool",
-                                             weight_norm="l1", gauge_type="projected_ref"),
+    "heal_G2_N4_k5_maxpool_l1_projref": dict(
+        family="heal",
+        features=4,
+        gauges=2,
+        kernel=5,
+        down="maxpool",
+        weight_norm="l1",
+        gauge_type="projected_ref",
+    ),
     "gcn_N8": dict(family="gcn", features=8),
     "gcn_widths": dict(family="gcn", features=[4, 8, 8, 12, 16]),
     "gat_N8": dict(family="gat", features=8),
@@ -54,7 +61,9 @@ def masked_mse(pred, y, mask):
 
 
 def run_case(name, spec, a):
-    cfg = dict(nside=a.nside, levels=a.levels, in_channels=7, out_channels=1)  # spec may override levels
+    cfg = dict(
+        nside=a.nside, levels=a.levels, in_channels=7, out_channels=1
+    )  # spec may override levels
     spec = dict(spec)
     tol = {k: spec.pop(k) for k in ("tol_grad", "tol_forward") if k in spec}
     cfg.update(spec)
@@ -63,7 +72,7 @@ def run_case(name, spec, a):
     os.makedirs(os.path.join(out, "expect"), exist_ok=True)
     torch.manual_seed(a.seed)
     model32 = build(cfg)
-    K = 12 * a.nside ** 2
+    K = 12 * a.nside**2
     g = torch.Generator().manual_seed(a.seed + 1)
     x = torch.randn(a.batch, 7, K, generator=g)
     y = torch.randn(a.batch, 1, K, generator=g)
@@ -89,10 +98,14 @@ def run_case(name, spec, a):
         gmax = max(p.grad.abs().max().item() for _, p in params)
 
         def rel(got, want, floor=0.0):
-            return float((got.double() - want).abs().max() / max(want.abs().max().item(), floor, 1e-30))
+            return float(
+                (got.double() - want).abs().max() / max(want.abs().max().item(), floor, 1e-30)
+            )
 
         err = {"prediction": rel(pred32.detach(), pred.detach())}
-        err.update({"grad " + n: rel(q.grad, p.grad, 1e-3 * gmax) for (n, p), (_, q) in zip(params, p32)})
+        err.update(
+            {"grad " + n: rel(q.grad, p.grad, 1e-3 * gmax) for (n, p), (_, q) in zip(params, p32)}
+        )
         with open(os.path.join(out, "torch_fp32_error.json"), "w") as fh:
             json.dump(err, fh, indent=1)
     np.save(os.path.join(out, "x.npy"), x.float().numpy())
@@ -107,8 +120,17 @@ def run_case(name, spec, a):
     opt.step()
     for n, p in params:
         np.save(os.path.join(e, n + ".step.npy"), p.detach().float().numpy())
-    case = dict(model=cfg, geometry=os.path.relpath(a.geometry, out), weights="weights", x="x.npy", y="y.npy",
-                mask="mask.npy", expect="expect", adam=dict(lr=a.lr, weight_decay=a.weight_decay), **tol)
+    case = dict(
+        model=cfg,
+        geometry=os.path.relpath(a.geometry, out),
+        weights="weights",
+        x="x.npy",
+        y="y.npy",
+        mask="mask.npy",
+        expect="expect",
+        adam=dict(lr=a.lr, weight_decay=a.weight_decay),
+        **tol,
+    )
     with open(os.path.join(out, "case.json"), "w") as fh:
         json.dump(case, fh, indent=1)
     n_par = sum(p.numel() for _, p in params)
@@ -116,7 +138,9 @@ def run_case(name, spec, a):
 
 
 def main():
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     p.add_argument("--out", required=True)
     p.add_argument("--geometry", required=True, help="directory written by export_geometry.py")
     p.add_argument("--cases", nargs="+", default=list(CASES))
@@ -126,7 +150,9 @@ def main():
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--lr", type=float, default=1e-3)
     p.add_argument("--weight-decay", type=float, default=1e-2)
-    p.add_argument("--double", action="store_true", help="float64 reference (then rounded to float32)")
+    p.add_argument(
+        "--double", action="store_true", help="float64 reference (then rounded to float32)"
+    )
     a = p.parse_args()
     torch.set_num_threads(max(1, os.cpu_count() // 2))
     for c in a.cases:
