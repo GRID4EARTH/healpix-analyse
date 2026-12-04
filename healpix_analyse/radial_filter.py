@@ -1469,10 +1469,11 @@ class FilterOperatorCSR:
         Returns ``FilterOperator(row_offsets, column_indices, weights, n_columns)``
         whose three arrays are **read-only views** of the arrays held by this
         object: nothing is copied, so the cost is independent of the number of
-        entries and the memory is shared with the matrix.  Writing is refused
-        (``flags.writeable`` is ``False``), so the filter cannot be changed
-        through them; copy the arrays if you need to modify them.  The views stay
-        valid after this object is dropped (they keep the buffers alive).
+        entries and the memory is shared with the matrix.  The views are built on
+        a read-only buffer, so writing is refused and ``flags.writeable = True``
+        raises ``ValueError``: the filter cannot be changed through them.  Copy
+        the arrays if you need to modify them.  The views keep the buffers alive
+        after this object is dropped.
 
         The operator is the canonical one (columns of each row sorted, duplicate
         columns summed, as checked when the object was built); for ``transpose=True``
@@ -1482,27 +1483,22 @@ class FilterOperatorCSR:
         below 2**31 entries, SciPy picks the smallest type that holds the
         indices), so do not assume ``int64``.  ``n_columns`` is a Python ``int``.
 
-        Only for matrices on the CPU: the matrix is kept on the CPU (a copy on
-        another device is made only for the product), so this always works for
-        the scipy and the torch backend.
+        The matrix is always kept on the CPU (a copy on another device is made
+        only for the product), so this works for both backends.
         """
         matrix = self._matrix
         if self.backend == "scipy":
             arrays = (matrix.indptr, matrix.indices, matrix.data)
         else:
-            if matrix.device.type != "cpu":
-                raise RuntimeError(
-                    f"to_filter_operator needs a matrix on the CPU, this one is on {matrix.device}."
-                )
+            assert matrix.device.type == "cpu"  # the canonical matrix is never moved
             arrays = tuple(
                 t.detach().numpy()
                 for t in (matrix.crow_indices(), matrix.col_indices(), matrix.values())
             )
-        views = []
-        for array in arrays:
-            view = array.view()
-            view.flags.writeable = False
-            views.append(view)
+        views = [
+            np.frombuffer(memoryview(np.ascontiguousarray(a)).toreadonly(), dtype=a.dtype)
+            for a in arrays
+        ]
         return FilterOperator(views[0], views[1], views[2], int(self.shape[1]))
 
     @property

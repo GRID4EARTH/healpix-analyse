@@ -432,9 +432,20 @@ def test_to_filter_operator_is_the_canonical_tuple_as_read_only_views(backend):
         assert not array.flags.writeable
         with pytest.raises(ValueError):
             array[...] = 0
-    # a view, not a copy, and the matrix still applies the same filter
-    again = csr.to_filter_operator()
-    assert np.shares_memory(got.weights, again.weights)
+        with pytest.raises(ValueError):  # the flag cannot be switched back on
+            array.flags.writeable = True
+    # views of the matrix itself, not copies
+    if backend == "scipy":
+        held = (csr._matrix.indptr, csr._matrix.indices, csr._matrix.data)
+    else:
+        m = csr._matrix
+        held = (m.crow_indices().numpy(), m.col_indices().numpy(), m.values().numpy())
+    for array, original in zip(got[:3], held):
+        assert np.shares_memory(array, original)
+    # the buffers outlive the object
+    del csr
+    np.testing.assert_array_equal(got.weights, op.weights)
+    csr = filter_operator_csr(op, backend=backend)
     values = np.random.default_rng(0).random(op.n_columns)
     np.testing.assert_allclose(csr.apply(values), apply_filter_operator(values, *op), rtol=1e-12)
 
