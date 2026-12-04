@@ -11,6 +11,7 @@ step, plus a ``case.json`` for the Rust binary.
 """
 
 import argparse
+import copy
 import json
 import os
 import sys
@@ -56,19 +57,39 @@ def run_case(name, spec, a):
     os.makedirs(os.path.join(out, "weights"), exist_ok=True)
     os.makedirs(os.path.join(out, "expect"), exist_ok=True)
     torch.manual_seed(a.seed)
-    model = build(cfg).double() if a.double else build(cfg)
-    dt = torch.float64 if a.double else torch.float32
+    model32 = build(cfg)
     K = 12 * a.nside ** 2
     g = torch.Generator().manual_seed(a.seed + 1)
-    x = torch.randn(a.batch, 7, K, generator=g, dtype=dt)
-    y = torch.randn(a.batch, 1, K, generator=g, dtype=dt)
+    x = torch.randn(a.batch, 7, K, generator=g)
+    y = torch.randn(a.batch, 1, K, generator=g)
     mask = torch.rand(K, generator=g) < 0.7
+    for n, p in model32.named_parameters():
+        if p.requires_grad:
+            np.save(os.path.join(out, "weights", n + ".npy"), p.detach().numpy())
+    if a.double:
+        # the float64 copy of the same float32 weights and data: the exact
+        # answer, against which both PyTorch float32 and hpx-unet are measured
+        model = copy.deepcopy(model32).double()
+        x, y = x.double(), y.double()
+        p32 = [(n, p) for n, p in model32.named_parameters() if p.requires_grad]
+        pred32 = model32(x.float())
+        masked_mse(pred32, y.float(), mask).backward()
+    else:
+        model = model32
     params = [(n, p) for n, p in model.named_parameters() if p.requires_grad]
-    for n, p in params:
-        np.save(os.path.join(out, "weights", n + ".npy"), p.detach().float().numpy())
     pred = model(x)
     loss = masked_mse(pred, y, mask)
     loss.backward()
+    if a.double:
+        gmax = max(p.grad.abs().max().item() for _, p in params)
+
+        def rel(got, want, floor=0.0):
+            return float((got.double() - want).abs().max() / max(want.abs().max().item(), floor, 1e-30))
+
+        err = {"prediction": rel(pred32.detach(), pred.detach())}
+        err.update({"grad " + n: rel(q.grad, p.grad, 1e-3 * gmax) for (n, p), (_, q) in zip(params, p32)})
+        with open(os.path.join(out, "torch_fp32_error.json"), "w") as fh:
+            json.dump(err, fh, indent=1)
     np.save(os.path.join(out, "x.npy"), x.float().numpy())
     np.save(os.path.join(out, "y.npy"), y.float().numpy())
     np.save(os.path.join(out, "mask.npy"), mask.numpy())

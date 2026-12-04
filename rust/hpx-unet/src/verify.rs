@@ -70,14 +70,18 @@ impl Cmp {
     }
 }
 
-pub fn report(title: &str, rows: &[(Cmp, f64)]) -> bool {
+pub fn report(title: &str, rows: &[(Cmp, f64)], torch32: &std::collections::HashMap<String, f64>) -> bool {
     let mut ok = true;
     println!("{title}");
     println!("  {:<44} {:>12} {:>12} {:>10}  ", "array", "max|diff|", "max|ref|", "rel");
+    if !torch32.is_empty() {
+        println!("  (reference: PyTorch float64; last column: the error of PyTorch float32 on the same arrays)");
+    }
     for (c, tol) in rows {
         let pass = c.rel() <= *tol;
         ok &= pass;
-        println!("  {:<44} {:>12.3e} {:>12.3e} {:>10.2e}  {}", c.name, c.max_diff, c.max_ref, c.rel(), if pass { "ok" } else { "FAIL" });
+        let t = torch32.get(&c.name).map_or(String::new(), |v| format!("  torch fp32 {v:.2e}"));
+        println!("  {:<44} {:>12.3e} {:>12.3e} {:>10.2e}  {}{t}", c.name, c.max_diff, c.max_ref, c.rel(), if pass { "ok" } else { "FAIL" });
     }
     ok
 }
@@ -136,11 +140,29 @@ pub fn run(case_path: &Path) -> Result<bool, String> {
         (Cmp::new("prediction", &pred, &rd(&e.join("pred.npy"))?.to_f32()), c.tol_forward),
         (Cmp::new("loss", &[loss], &rd(&e.join("loss.npy"))?.to_f32()), c.tol_forward),
     ];
+    // Gradients: a gradient that is zero analytically (e.g. the bias of a
+    // layer followed by a GroupNorm with one channel per group) is float
+    // noise on both sides, so its error is measured against the scale of the
+    // gradients of the whole model: max |ref| is floored at 1e-3 of the
+    // largest gradient of the model.
+    let mut want_grads = Vec::new();
     for s in &env.specs {
+        want_grads.push(rd(&e.join(format!("{}.grad.npy", s.name)))?.to_f32());
+    }
+    let gmax = want_grads.iter().flat_map(|v| v.iter()).fold(0f64, |m, &x| m.max((x as f64).abs()));
+    let mut ref_grads = vec![0f32; env.grads.len];
+    for (s, want) in env.specs.iter().zip(&want_grads) {
         let g = s.layout.to_torch(&grads[s.offset..s.offset + s.len]);
-        rows.push((Cmp::new(&format!("grad {}", s.name), &g, &rd(&e.join(format!("{}.grad.npy", s.name)))?.to_f32()), c.tol_grad));
+        let mut cmp = Cmp::new(&format!("grad {}", s.name), &g, want);
+        cmp.max_ref = cmp.max_ref.max(1e-3 * gmax);
+        rows.push((cmp, c.tol_grad));
+        ref_grads[s.offset..s.offset + s.len].copy_from_slice(&s.layout.to_internal(want));
     }
     if let Some(a) = &c.adam {
+        // the optimiser alone: one step from the reference gradients (a step
+        // from our own gradients would flip the sign of the update wherever a
+        // gradient is at the noise level: Adam's first step is ~ lr * sign(g))
+        gpu.htod(env.grads.ptr, &ref_grads);
         let mut adam = Adam::new(gpu, env.params.len);
         adam.step(&env, a.lr, a.weight_decay);
         let after = gpu.download(&env.params, env.params.len);
@@ -162,5 +184,6 @@ pub fn run(case_path: &Path) -> Result<bool, String> {
         bsz,
         gpu.name
     );
-    Ok(report(&title, &rows))
+    let t32: std::collections::HashMap<String, f64> = std::fs::read_to_string(base.join("torch_fp32_error.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    Ok(report(&title, &rows, &t32))
 }
