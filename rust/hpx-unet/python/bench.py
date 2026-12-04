@@ -133,6 +133,38 @@ def cmd_torch(a):
     print("BENCH", json.dumps(rec), flush=True)
 
 
+def cmd_table(a):
+    """Markdown table from <dir>/<name>.rust.json, <name>.rust_tf32.json and torch.jsonl."""
+    torch_rows = {}
+    with open(os.path.join(a.dir, "torch.jsonl")) as fh:
+        for line in fh:
+            r = json.loads(line.split("BENCH", 1)[-1])
+            torch_rows[name_of(r["family"], r["G"], r["N"])] = r
+    print("| model | params | PyTorch s/epoch | hpx-unet s/epoch | speed-up | hpx-unet TF32 s/epoch | speed-up | peak MiB PyTorch / hpx-unet |")
+    print("|---|---:|---:|---:|---:|---:|---:|---:|")
+    for fam, G, N in GRID:
+        nm = name_of(fam, G, N)
+        try:
+            r = json.load(open(os.path.join(a.dir, nm + ".rust.json")))
+        except OSError:
+            continue
+        t = torch_rows.get(nm)
+        r32 = None
+        try:
+            r32 = json.load(open(os.path.join(a.dir, nm + ".rust_tf32.json")))
+        except OSError:
+            pass
+        ts = t["sec_per_epoch"] if t else float("nan")
+        rs = r["sec_per_epoch"]
+        cells = [nm, f"{r['params']:,}", f"{ts:.2f}", f"{rs:.2f}", f"{ts / rs:.1f}x"]
+        if r32:
+            cells += [f"{r32['sec_per_epoch']:.2f}", f"{ts / r32['sec_per_epoch']:.1f}x"]
+        else:
+            cells += ["", ""]
+        cells.append(f"{t['peak_mem_mib']:.0f} / {r['peak_mem_mib_without_data']:.0f}" if t else "")
+        print("| " + " | ".join(cells) + " |")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -149,8 +181,10 @@ def main():
     t.add_argument("--N", type=int, required=True)
     t.add_argument("--G", type=int, default=1)
     t.add_argument("--epochs", type=int, default=4)
+    tb = sub.add_parser("table")
+    tb.add_argument("--dir", required=True)
     a = p.parse_args()
-    {"data": cmd_data, "configs": cmd_configs, "torch": cmd_torch}[a.cmd](a)
+    {"data": cmd_data, "configs": cmd_configs, "torch": cmd_torch, "table": cmd_table}[a.cmd](a)
 
 
 if __name__ == "__main__":
