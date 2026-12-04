@@ -3,6 +3,12 @@
 ## Unreleased
 
 ### Added
+- `FilterOperatorCSR.to_filter_operator()`: the canonical forward matrix as the
+  fields of a `FilterOperator` (row offsets, column indices, weights, number of
+  columns), as read-only views of the arrays held by the object, without copy
+  (so a caller that needs the arrays, for example a Viterbi decoder, no longer has
+  to keep the operator tuple next to the matrix). Indices are `int32` or `int64`
+  according to the backend; CPU only.
 - `filter_operator_csr` and `FilterOperatorCSR`: a `FilterOperator` kept as a
   CSR matrix (torch CSR with `torch.mv`, threaded, or SciPy; `dtype="float32"`
   and `transpose=True` options), built once and applied with `.apply(values)` or

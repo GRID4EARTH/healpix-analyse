@@ -1463,6 +1463,48 @@ class FilterOperatorCSR:
             f"backend={self.backend!r}, dtype={self.dtype})"
         )
 
+    def to_filter_operator(self):
+        """The canonical forward matrix as the fields of a :class:`FilterOperator`.
+
+        Returns ``FilterOperator(row_offsets, column_indices, weights, n_columns)``
+        whose three arrays are **read-only views** of the arrays held by this
+        object: nothing is copied, so the cost is independent of the number of
+        entries and the memory is shared with the matrix.  Writing is refused
+        (``flags.writeable`` is ``False``), so the filter cannot be changed
+        through them; copy the arrays if you need to modify them.  The views stay
+        valid after this object is dropped (they keep the buffers alive).
+
+        The operator is the canonical one (columns of each row sorted, duplicate
+        columns summed, as checked when the object was built); for ``transpose=True``
+        it is the transpose.  Dtypes: ``weights`` has :attr:`dtype` (float32 or
+        float64); ``row_offsets`` and ``column_indices`` are ``int32`` or
+        ``int64`` according to the backend (the torch backend uses ``int32``
+        below 2**31 entries, SciPy picks the smallest type that holds the
+        indices), so do not assume ``int64``.  ``n_columns`` is a Python ``int``.
+
+        Only for matrices on the CPU: the matrix is kept on the CPU (a copy on
+        another device is made only for the product), so this always works for
+        the scipy and the torch backend.
+        """
+        matrix = self._matrix
+        if self.backend == "scipy":
+            arrays = (matrix.indptr, matrix.indices, matrix.data)
+        else:
+            if matrix.device.type != "cpu":
+                raise RuntimeError(
+                    f"to_filter_operator needs a matrix on the CPU, this one is on {matrix.device}."
+                )
+            arrays = tuple(
+                t.detach().numpy()
+                for t in (matrix.crow_indices(), matrix.col_indices(), matrix.values())
+            )
+        views = []
+        for array in arrays:
+            view = array.view()
+            view.flags.writeable = False
+            views.append(view)
+        return FilterOperator(views[0], views[1], views[2], int(self.shape[1]))
+
     @property
     def nbytes(self):
         """Memory held, in bytes: the canonical matrix plus every converted copy cached.
