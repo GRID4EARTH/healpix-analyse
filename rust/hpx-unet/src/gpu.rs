@@ -39,6 +39,8 @@ const KERNELS: &[&str] = &[
     "add_into",
     "axpy_col",
     "gat_scores",
+    "gat_scores_w",
+    "gat_delta_dz_w",
     "gat_softmax",
     "gat_agg",
     "gat_delta_dz",

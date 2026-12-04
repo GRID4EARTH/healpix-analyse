@@ -802,7 +802,7 @@ impl Gat {
             c0 += ci;
         }
         let (bi, ni, hi, di) = ((bsz as i32).into(), (self.k as i32).into(), (self.h as i32).into(), (self.d as i32).into());
-        gpu.launch1("gat_scores", rows * self.h, &[self.wh.a(), Arg::Ptr(env.p(self.a_src)), Arg::Ptr(env.p(self.a_dst)), self.ss.a(), self.sd.a(), Arg::I64(rows as i64), hi, di]);
+        gpu.launch1("gat_scores_w", rows * self.h * 32, &[self.wh.a(), Arg::Ptr(env.p(self.a_src)), Arg::Ptr(env.p(self.a_dst)), self.ss.a(), self.sd.a(), Arg::I64(rows as i64), hi, di]);
         gpu.launch1("gat_softmax", rows * self.h, &[self.ss.a(), self.sd.a(), self.idx.a(), self.alpha.a(), bi, ni, hi, Arg::F32(SLOPE)]);
         gpu.launch1("gat_agg", rows * hd, &[self.wh.a(), self.alpha.a(), self.idx.a(), Arg::Ptr(env.p(self.bias)), self.out.a(), bi, ni, hi, di]);
     }
@@ -818,8 +818,8 @@ impl Gat {
         let dwh = env.scratch2.at(2 * rows * self.h);
         colsum(env, dout, None, rows, hd, 1, 1, env.g(self.bias), false);
         gpu.launch1(
-            "gat_delta_dz",
-            rows * self.h,
+            "gat_delta_dz_w",
+            rows * self.h * 32,
             &[Arg::Ptr(dout), self.out.a(), Arg::Ptr(env.p(self.bias)), self.wh.a(), self.ss.a(), self.sd.a(), self.alpha.a(), self.idx.a(), Arg::Ptr(dz), Arg::Ptr(dsd), bi, ni, hi, di, Arg::F32(SLOPE)],
         );
         gpu.launch1("gat_ds_src", rows * self.h, &[Arg::Ptr(dz), self.idx.a(), self.rev.a(), Arg::Ptr(dss), bi, ni, hi]);

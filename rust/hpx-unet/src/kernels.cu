@@ -642,6 +642,77 @@ extern "C" __global__ void gat_delta_dz(const float* __restrict__ g, const float
     dsd[t] = tot;
 }
 
+__device__ __forceinline__ float warp_sum(float v) {
+    for (int o = 16; o > 0; o >>= 1) v += __shfl_xor_sync(0xffffffffu, v, o);
+    return v;
+}
+
+// gat_scores with one warp per (row, head): lanes over the head channels.
+extern "C" __global__ void gat_scores_w(const float* __restrict__ wh, const float* __restrict__ a_src,
+                                        const float* __restrict__ a_dst, float* __restrict__ ss,
+                                        float* __restrict__ sd, ll R, int H, int D) {
+    ll t = TID;
+    ll wid = t >> 5;
+    int lane = (int)(t & 31);
+    if (wid >= R * H) return;
+    int h = (int)(wid % H);
+    ll r = wid / H;
+    const float* w = wh + r * H * D + h * D;
+    float s = 0.f, d = 0.f;
+    for (int i = lane; i < D; i += 32) {
+        float v = w[i];
+        s += v * a_src[h * D + i];
+        d += v * a_dst[h * D + i];
+    }
+    s = warp_sum(s);
+    d = warp_sum(d);
+    if (lane == 0) {
+        ss[wid] = s;
+        sd[wid] = d;
+    }
+}
+
+// gat_delta_dz with one warp per (b, n, h): coalesced reads of the rows of g, out, wh.
+extern "C" __global__ void gat_delta_dz_w(const float* __restrict__ g, const float* __restrict__ out,
+                                          const float* __restrict__ bias, const float* __restrict__ wh,
+                                          const float* __restrict__ ss, const float* __restrict__ sd,
+                                          const float* __restrict__ alpha, const int* __restrict__ idx,
+                                          float* __restrict__ dz, float* __restrict__ dsd,
+                                          int B, int N, int H, int D, float slope) {
+    ll t = TID;
+    ll wid = t >> 5;
+    int lane = (int)(t & 31);
+    if (wid >= (ll)B * N * H) return;
+    int HD = H * D;
+    int h = (int)(wid % H);
+    ll r = wid / H;
+    int n = (int)(r % N);
+    int b = (int)(r / N);
+    const float* gr = g + r * HD + h * D;
+    const float* orow = out + r * HD + h * D;
+    float delta = 0.f;
+    for (int i = lane; i < D; i += 32) delta += gr[i] * (orow[i] - (bias ? bias[h * D + i] : 0.f));
+    delta = warp_sum(delta);
+    float dst = sd[wid];
+    float tot = 0.f;
+    for (int k = 0; k < 9; ++k) {
+        int q = idx[n * 9 + k];
+        bool valid = (k == 0) || (q != n);
+        float v = 0.f;
+        if (valid) {
+            const float* wq = wh + ((ll)b * N + q) * HD + h * D;
+            float da = 0.f;
+            for (int i = lane; i < D; i += 32) da += gr[i] * wq[i];
+            da = warp_sum(da);
+            float z = ss[((ll)b * N + q) * H + h] + dst;
+            v = alpha[wid * 9 + k] * (da - delta) * (z > 0.f ? 1.f : slope);
+        }
+        if (lane == 0) dz[wid * 9 + k] = v;
+        tot += v;
+    }
+    if (lane == 0) dsd[wid] = tot;
+}
+
 // dss[(b, n), h] = sum_k dz[(b, idx[n, k]), h, rev[n, k]] over the valid slots
 extern "C" __global__ void gat_ds_src(const float* __restrict__ dz, const int* __restrict__ idx,
                                       const int* __restrict__ rev, float* __restrict__ dss, int B, int N, int H) {
