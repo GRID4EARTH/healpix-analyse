@@ -148,6 +148,8 @@ pub struct Gpu {
     /// analogue of `torch.cuda.max_memory_allocated`).
     allocated: Cell<usize>,
     peak: Cell<usize>,
+    /// `HPX_PROFILE`: synchronised wall time per kernel / GEMM shape.
+    prof: Option<std::cell::RefCell<HashMap<String, (f64, usize)>>>,
 }
 
 impl Gpu {
@@ -172,7 +174,7 @@ impl Gpu {
             blas.set_tf32(handle, true)?;
         }
         let debug = std::env::var_os("HPX_GPU_SYNC").is_some();
-        Ok(Gpu { ctx, stream, _module: module, funcs, name, sm_count, blas, handle, debug, allocated: Cell::new(0), peak: Cell::new(0) })
+        Ok(Gpu { ctx, stream, _module: module, funcs, name, sm_count, blas, handle, debug, allocated: Cell::new(0), peak: Cell::new(0), prof: std::env::var_os("HPX_PROFILE").map(|_| Default::default()) })
     }
 
     fn track(&self, bytes: usize) {
@@ -295,8 +297,10 @@ impl Gpu {
             })
             .collect();
         let mut params: Vec<*mut c_void> = values.iter_mut().map(|v| v as *mut u64 as *mut c_void).collect();
+        let t0 = self.prof_start();
         unsafe { result::launch_kernel(f.cu_function(), grid, (block, 1, 1), 0, self.stream.cu_stream() as sys::CUstream, &mut params) }
             .unwrap_or_else(|e| panic!("launch {name}: {e:?}"));
+        self.prof_end(name, t0);
         if self.debug {
             self.stream.synchronize().unwrap_or_else(|e| panic!("kernel {name}: {e:?}"));
         }
@@ -328,7 +332,11 @@ impl Gpu {
         }
         let opb = if tb { cublas::OP_T } else { cublas::OP_N };
         let opa = if ta { cublas::OP_T } else { cublas::OP_N };
+        let t0 = self.prof_start();
         unsafe { self.blas.sgemm(self.handle, opb, opa, n, m, k, alpha, b, ldb, a, lda, beta, c, ldc) }.expect("sgemm");
+        if self.prof.is_some() {
+            self.prof_end(&format!("sgemm {}{} {m}x{n}x{k}", if ta { "T" } else { "N" }, if tb { "T" } else { "N" }), t0);
+        }
         if self.debug {
             self.stream.synchronize().expect("sgemm");
         }
@@ -338,5 +346,38 @@ impl Gpu {
 impl Drop for Gpu {
     fn drop(&mut self) {
         self.blas.destroy(self.handle);
+    }
+}
+
+impl Gpu {
+    fn prof_start(&self) -> Option<std::time::Instant> {
+        self.prof.as_ref().map(|_| {
+            self.sync();
+            std::time::Instant::now()
+        })
+    }
+
+    fn prof_end(&self, key: &str, t0: Option<std::time::Instant>) {
+        if let (Some(p), Some(t0)) = (&self.prof, t0) {
+            self.sync();
+            let mut m = p.borrow_mut();
+            let e = m.entry(key.to_string()).or_insert((0.0, 0));
+            e.0 += t0.elapsed().as_secs_f64();
+            e.1 += 1;
+        }
+    }
+
+    /// The `HPX_PROFILE` table (kernels and GEMM shapes by total time).
+    pub fn profile_report(&self) {
+        if let Some(p) = &self.prof {
+            let m = p.borrow();
+            let mut v: Vec<_> = m.iter().collect();
+            v.sort_by(|a, b| b.1 .0.partial_cmp(&a.1 .0).unwrap());
+            let tot: f64 = v.iter().map(|x| x.1 .0).sum();
+            eprintln!("profile (synchronised): total {tot:.3} s");
+            for (k, (t, n)) in v.iter().take(40) {
+                eprintln!("  {:>8.3} s {:>5.1}% {:>7} calls  {k}", t, 100.0 * t / tot, n);
+            }
+        }
     }
 }

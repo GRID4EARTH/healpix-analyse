@@ -443,6 +443,7 @@ pub fn run(cfg: &Config) -> Result<(), String> {
         }
     }
     std::fs::write(&cfg.output.results, serde_json::to_string_pretty(&res).unwrap()).map_err(|e| format!("{}: {e}", cfg.output.results.display()))?;
+    gpu.profile_report();
     eprintln!("best valid {best_v:.4} @ epoch {best_ep}; {sec_ep:.3} s/epoch; peak {:.0} MiB; results {}", gpu.peak_bytes() as f64 / 1048576.0, cfg.output.results.display());
     Ok(())
 }
