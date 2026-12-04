@@ -41,7 +41,10 @@ CASES = {
     "gcn_widths": dict(family="gcn", features=[4, 8, 8, 12, 16]),
     "gat_N8": dict(family="gat", features=8),
     "gat_N12_heads3": dict(family="gat", features=12, gat_heads=3),
-    "flat_N8": dict(family="flat", features=8, flat_identity_channel=5),
+    # MaxPool2d on the smooth polar rows of the ring grid: a 1e-7 relative change of
+    # the input moves the exact (float64) gradients of this model by up to 8e-4
+    # (argmax switches), so its gradients are compared at 5e-3
+    "flat_N8": dict(family="flat", features=8, flat_identity_channel=5, tol_grad=5e-3),
     "flat_N4_k5": dict(family="flat", features=4, kernel=5, flat_identity_channel=5),
 }
 
@@ -52,6 +55,8 @@ def masked_mse(pred, y, mask):
 
 def run_case(name, spec, a):
     cfg = dict(nside=a.nside, levels=a.levels, in_channels=7, out_channels=1)  # spec may override levels
+    spec = dict(spec)
+    tol = {k: spec.pop(k) for k in ("tol_grad", "tol_forward") if k in spec}
     cfg.update(spec)
     out = os.path.join(a.out, name)
     os.makedirs(os.path.join(out, "weights"), exist_ok=True)
@@ -103,7 +108,7 @@ def run_case(name, spec, a):
     for n, p in params:
         np.save(os.path.join(e, n + ".step.npy"), p.detach().float().numpy())
     case = dict(model=cfg, geometry=os.path.relpath(a.geometry, out), weights="weights", x="x.npy", y="y.npy",
-                mask="mask.npy", expect="expect", adam=dict(lr=a.lr, weight_decay=a.weight_decay))
+                mask="mask.npy", expect="expect", adam=dict(lr=a.lr, weight_decay=a.weight_decay), **tol)
     with open(os.path.join(out, "case.json"), "w") as fh:
         json.dump(case, fh, indent=1)
     n_par = sum(p.numel() for _, p in params)
