@@ -333,9 +333,10 @@ impl TapConv {
             gpu.gemm(false, false, rows, pc, ci, 1.0, x, ci, env.p(self.w_off + c0 * pc), pc, if i == 0 { 0.0 } else { 1.0 }, env.scratch.ptr, pc);
             c0 += ci;
         }
-        let n = bsz * self.k * self.g * self.cout;
+        let v4 = self.cout % 4 == 0;
+        let n = bsz * self.k * self.g * self.cout / if v4 { 4 } else { 1 };
         gpu.launch1(
-            "tap_gather",
+            if v4 { "tap_gather4" } else { "tap_gather" },
             n,
             &[env.scratch.a(), self.idx.a(), self.w.a(), self.out.a(), (bsz as i32).into(), (self.k as i32).into(), (self.k_in as i32).into(), (self.p as i32).into(), (self.j as i32).into(), (self.g as i32).into(), (self.cout as i32).into()],
         );
@@ -346,9 +347,10 @@ impl TapConv {
         let gpu = &env.gpu;
         let pc = self.p * self.cout;
         let rows = bsz * self.k_in;
+        let v4 = self.cout % 4 == 0;
         gpu.launch1(
-            "tap_scatter",
-            rows * pc,
+            if v4 { "tap_scatter4" } else { "tap_scatter" },
+            rows * pc / if v4 { 4 } else { 1 },
             &[Arg::Ptr(dout), self.t_ptr.a(), self.t_col.a(), self.t_val.a(), env.scratch.a(), (bsz as i32).into(), (self.k as i32).into(), (self.k_in as i32).into(), (self.p as i32).into(), (self.g as i32).into(), (self.cout as i32).into()],
         );
         let mut c0 = 0;
@@ -403,7 +405,7 @@ impl GnRelu {
         let nch = n_chunks(self.k);
         let (k, c, g): (Arg, Arg, Arg) = ((self.k as i32).into(), (self.c as i32).into(), (self.groups as i32).into());
         gpu.launch3("gn_partial", (nch as u32, bsz as u32, 1), 256, &[Arg::Ptr(x), env.part.a(), k.into(), c.into(), (CHUNK as i32).into()]);
-        gpu.launch1("gn_finalize", bsz * self.groups, &[env.part.a(), self.mean.a(), self.rstd.a(), (bsz as i32).into(), (nch as i32).into(), c.into(), g.into(), k.into(), Arg::F32(1e-5)]);
+        gpu.launch3("gn_finalize_blk", ((bsz * self.groups) as u32, 1, 1), 256, &[env.part.a(), self.mean.a(), self.rstd.a(), (nch as i32).into(), c, g, k, Arg::F32(1e-5)]);
         gpu.launch1(
             "gn_apply_relu",
             bsz * self.k * self.c,

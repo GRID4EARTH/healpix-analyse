@@ -71,6 +71,69 @@ extern "C" __global__ void tap_gather(const float* __restrict__ Y, const int* __
     out[t] = acc;
 }
 
+// The same, 4 channels per thread (Co % 4 == 0): one load of the stencil
+// entry for 4 channels and 128-bit loads of Y.
+extern "C" __global__ void tap_gather4(const float* __restrict__ Y, const int* __restrict__ idx,
+                                       const float* __restrict__ w, float* __restrict__ out,
+                                       int B, int K, int Kin, int P, int J, int G, int Co) {
+    ll t = TID;
+    int C4 = Co >> 2;
+    ll total = (ll)B * K * G * C4;
+    if (t >= total) return;
+    int o4 = (int)(t % C4);
+    ll r = t / C4;
+    int g = (int)(r % G);
+    r /= G;
+    int k = (int)(r % K);
+    int b = (int)(r / K);
+    ll PC = (ll)P * Co;
+    const float* Yb = Y + (ll)b * Kin * PC + 4 * o4;
+    float4 acc = make_float4(0.f, 0.f, 0.f, 0.f);
+    for (int p = 0; p < P; ++p) {
+        const float* Yp = Yb + (ll)p * Co;
+        for (int q = 0; q < J; ++q) {
+            ll gi = (((ll)p * J + q) * G + g) * K + k;
+            float wv = __ldg(w + gi);
+            int s = __ldg(idx + gi);
+            float4 v = __ldg(reinterpret_cast<const float4*>(Yp + (ll)s * PC));
+            acc.x += wv * v.x;
+            acc.y += wv * v.y;
+            acc.z += wv * v.z;
+            acc.w += wv * v.w;
+        }
+    }
+    reinterpret_cast<float4*>(out)[t] = acc;
+}
+
+// Adjoint of the gather, 4 channels per thread (Co % 4 == 0).
+extern "C" __global__ void tap_scatter4(const float* __restrict__ dOut, const int* __restrict__ rowptr,
+                                        const int* __restrict__ col, const float* __restrict__ val,
+                                        float* __restrict__ dY, int B, int K, int Kin, int P, int G, int Co) {
+    ll t = TID;
+    int C4 = Co >> 2;
+    ll total = (ll)B * Kin * P * C4;
+    if (t >= total) return;
+    int o4 = (int)(t % C4);
+    ll r = t / C4;
+    int p = (int)(r % P);
+    r /= P;
+    int j = (int)(r % Kin);
+    int b = (int)(r / Kin);
+    int row = p * Kin + j;
+    int e0 = __ldg(rowptr + row), e1 = __ldg(rowptr + row + 1);
+    const float* db = dOut + (ll)b * K * G * Co + 4 * o4;
+    float4 acc = make_float4(0.f, 0.f, 0.f, 0.f);
+    for (int e = e0; e < e1; ++e) {
+        float wv = __ldg(val + e);
+        float4 v = __ldg(reinterpret_cast<const float4*>(db + (ll)__ldg(col + e) * Co));
+        acc.x += wv * v.x;
+        acc.y += wv * v.y;
+        acc.z += wv * v.z;
+        acc.w += wv * v.w;
+    }
+    reinterpret_cast<float4*>(dY)[t] = acc;
+}
+
 // Adjoint of the gather, on the transposed stencil (CSR, rows (p, j), columns
 // k * G + g): dY[(b, j), p * Co + o] = sum_e val[e] dOut[(b, k_e), g_e * Co + o].
 // No atomics: deterministic.
@@ -233,6 +296,40 @@ extern "C" __global__ void gn_finalize(const float* __restrict__ part, float* __
     if (var < 0.0) var = 0.0;
     mean[t] = (float)m;
     rstd[t] = (float)(1.0 / sqrt(var + (double)eps));
+}
+
+// The same with one block of 256 threads per (b, group) (grid B * G).
+extern "C" __global__ void gn_finalize_blk(const float* __restrict__ part, float* __restrict__ mean, float* __restrict__ rstd,
+                                           int nchunk, int C, int G, int K, float eps) {
+    __shared__ double sS[256], sQ[256];
+    int bg = blockIdx.x;
+    int g = bg % G, b = bg / G;
+    int Cg = C / G;
+    double S = 0.0, Q = 0.0;
+    for (int i = threadIdx.x; i < nchunk * Cg; i += 256) {
+        int ch = i / Cg, c = g * Cg + i % Cg;
+        const float* p = part + ((ll)b * nchunk + ch) * C * 2;
+        S += (double)p[2 * c];
+        Q += (double)p[2 * c + 1];
+    }
+    sS[threadIdx.x] = S;
+    sQ[threadIdx.x] = Q;
+    __syncthreads();
+    for (int s = 128; s > 0; s >>= 1) {
+        if (threadIdx.x < s) {
+            sS[threadIdx.x] += sS[threadIdx.x + s];
+            sQ[threadIdx.x] += sQ[threadIdx.x + s];
+        }
+        __syncthreads();
+    }
+    if (threadIdx.x == 0) {
+        double n = (double)K * Cg;
+        double m = sS[0] / n;
+        double var = sQ[0] / n - m * m;
+        if (var < 0.0) var = 0.0;
+        mean[bg] = (float)m;
+        rstd[bg] = (float)(1.0 / sqrt(var + (double)eps));
+    }
 }
 
 // y = relu((x - mean) * rstd * gamma + beta)
