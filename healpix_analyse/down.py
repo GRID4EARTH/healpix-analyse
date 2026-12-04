@@ -556,9 +556,7 @@ class HealPixDown(_SparseOperatorMixin, nn.Module):
 
             self._register_sparse(self._build_smooth_matrix())
             if self.mode == "smooth_conservative":
-                children = 4 * self._cell_ids_out[:, None] + np.arange(
-                    4, dtype=self._cell_ids_out.dtype
-                )
+                children = 4 * self._cell_ids_out[:, None] + np.arange(4)
                 if self.partial:
                     present = np.isin(children, self._cell_ids_in)
                 else:

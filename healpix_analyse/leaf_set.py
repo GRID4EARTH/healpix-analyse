@@ -160,7 +160,7 @@ def balance_leaves(
                 split[order[at[hit]]] = True
         if not split.any():
             break
-        children = 4 * cell_ids[split][:, None] + np.arange(4, dtype=cell_ids.dtype)
+        children = 4 * cell_ids[split][:, None] + np.arange(4)
         levels, cell_ids = (
             np.concatenate([levels[~split], np.repeat(levels[split] + 1, 4)]),
             np.concatenate([cell_ids[~split], children.ravel()]),
