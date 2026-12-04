@@ -207,6 +207,17 @@ def test_adjacency_matches_the_descendant_reference():
     assert got == _reference_pairs(levels, ids)
 
 
+def test_uint64_cell_ids_do_not_become_float():
+    """uint64 ids (as stored in the real leaf-set files) must not hit a
+    uint64 + int64 -> float64 promotion in the children's neighbour search."""
+    from healpix_analyse.multiorder_filter import _leaf_contacts_validated
+
+    levels, ids = _mixed(8)
+    first, second, edge, _ = _leaf_contacts_validated(levels, ids.astype(np.uint64))
+    got = {(int(a), int(b)): bool(e) for a, b, e in zip(first, second, edge)}
+    assert got == _reference_pairs(levels, ids)
+
+
 # ------------------------------------------------------------ scenes (land)
 
 

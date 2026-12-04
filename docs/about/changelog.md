@@ -156,6 +156,14 @@
   - `gauge_conv` and `gauge_conv_transpose` take a `csr=` callable;
     `build_csr_geometry` builds the matrices.
 
+### Fixed
+- `multiorder_filter_operator` and the leaf-contact search: uint64 cell ids
+  (as stored in the real leaf-set files) were turned into float64 by
+  `4 * ids + np.arange(4)`, which raised `TypeError: cell_ids must contain
+  integers`. The offsets now take the dtype of the ids. This was the failure of
+  the three opt-in real-data tests (`tests/test_multiorder_real_data.py`); a
+  synthetic uint64 test now runs in the normal suite.
+
 ## 2026.12.0 (2026-12-02)
 
 ### Added

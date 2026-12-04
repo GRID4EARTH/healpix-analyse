@@ -307,7 +307,8 @@ def _leaf_contacts_validated(levels: np.ndarray, cell_ids: np.ndarray):
                 # A neighbouring cell that is split into leaves: only its
                 # children that touch this leaf count (a child touches the
                 # leaf when it neighbours one of the leaf's own children).
-                own = 4 * ids[valid][:, None] + np.arange(4)
+                # same dtype as the ids: uint64 + int64 would give float64
+                own = 4 * ids[valid][:, None] + np.arange(4, dtype=ids.dtype)
                 near = nested_neighbours(own.ravel(), level + 1).reshape(own.shape[0], -1)
                 for child in range(4):
                     touches = np.any(near == (4 * cell + child)[:, None], axis=1)
