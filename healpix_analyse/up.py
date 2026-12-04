@@ -225,7 +225,7 @@ class HealPixUp(_SparseOperatorMixin, nn.Module):
                 raise ValueError(f"cell_ids contain identifiers outside level={self.level_in}.")
             # Fine output pixels: 4 NESTED children of each coarse input pixel
             cell_ids_out = np.unique(
-                (cell_ids_in[:, None] * 4 + np.arange(4)[None, :]).ravel()
+                (cell_ids_in[:, None] * 4 + np.arange(4, dtype=cell_ids_in.dtype)[None, :]).ravel()
             ).astype(np.int64)
             self._cell_ids_in = cell_ids_in
             self._cell_ids_out = cell_ids_out
