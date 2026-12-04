@@ -269,8 +269,17 @@ def _leaf_contacts(levels: np.ndarray, cell_ids: np.ndarray):
     return _leaf_contacts_validated(levels, cell_ids)
 
 
+def _as_int64_ids(cell_ids) -> np.ndarray:
+    """Cell ids as int64 (uint64 + int64 arithmetic would give float64)."""
+    ids = np.asarray(cell_ids)
+    if ids.dtype == np.uint64 and ids.size and ids.max() >= 2**63:
+        raise ValueError("Cell ids must be below 2**63.")
+    return ids.astype(np.int64, copy=False)
+
+
 def _leaf_contacts_validated(levels: np.ndarray, cell_ids: np.ndarray):
     """:func:`_leaf_contacts` for arrays that ``_validate_leaves`` has returned."""
+    cell_ids = _as_int64_ids(cell_ids)
     _check_no_overlap(levels, cell_ids)
     position = {k: i for i, k in enumerate(_key(levels, cell_ids).tolist())}
 
@@ -603,9 +612,9 @@ def _water_search(
     return rows_a, columns_a, distance_a, d_water[order], d_free[order], rim_reach
 
 
-def _water_pairs(*args, **kwargs):
+def _water_pairs(levels, cell_ids, *args, **kwargs):
     """Pairs ``(target, source, distance)`` within ``radius`` through water."""
-    return _water_search(*args, **kwargs)[:3]
+    return _water_search(levels, _as_int64_ids(cell_ids), *args, **kwargs)[:3]
 
 
 _DISTANCES_FORMAT = 1

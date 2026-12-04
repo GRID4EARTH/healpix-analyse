@@ -81,7 +81,7 @@ def compare(folder, sigma_day=SIGMA_DAY, verbose=True):
 
     leaf, graph = load(folder)
     levels = leaf["levels"].astype(np.int64)
-    ids = leaf["cell_ids"]
+    ids = leaf["cell_ids"].astype(np.int64)
     wet = leaf["wet_fraction"]
     n = levels.size
     first, second = graph["first"].astype(np.int64), graph["second"].astype(np.int64)

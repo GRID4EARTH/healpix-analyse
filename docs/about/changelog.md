@@ -156,6 +156,14 @@
   - `gauge_conv` and `gauge_conv_transpose` take a `csr=` callable;
     `build_csr_geometry` builds the matrices.
 
+### Fixed
+- Private leaf-contact path (`_water_pairs`, `_leaf_contacts_validated`), used by
+  `benchmarks/multiorder_compare_shad.py` and the opt-in real-data tests: raw
+  uint64 cell ids were turned into float64 (`4 * ids + np.arange(4)`, and the
+  NUNIQ key at levels 25-28), which raised `TypeError: cell_ids must contain
+  integers`. The ids are now cast to int64 on entry (ids from 2**63 are
+  refused). The public API already cast them.
+
 ## 2026.12.0 (2026-12-02)
 
 ### Added
