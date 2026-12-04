@@ -415,3 +415,54 @@ def test_canonical_input_skips_the_sort(monkeypatch):
     filter_operator_csr((canon[0], canon[1], canon[2], op.n_columns))
     with pytest.raises(AssertionError, match="sort path"):
         filter_operator_csr(op)  # the unsorted input does sort
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_to_filter_operator_is_the_canonical_tuple_as_read_only_views(backend):
+    op = _multiorder()
+    csr = filter_operator_csr(op, backend=backend)
+    got = csr.to_filter_operator()
+    assert isinstance(got, FilterOperator)
+    np.testing.assert_array_equal(got.row_offsets, op.row_offsets)
+    np.testing.assert_array_equal(got.column_indices, op.column_indices)
+    np.testing.assert_array_equal(got.weights, op.weights)
+    assert got.n_columns == op.n_columns and isinstance(got.n_columns, int)
+    assert got.row_offsets.dtype.kind == "i" and got.column_indices.dtype.kind == "i"
+    for array in got[:3]:
+        assert not array.flags.writeable
+        with pytest.raises(ValueError):
+            array[...] = 0
+        with pytest.raises(ValueError):  # the flag cannot be switched back on
+            array.flags.writeable = True
+    # views of the matrix itself, not copies
+    if backend == "scipy":
+        held = (csr._matrix.indptr, csr._matrix.indices, csr._matrix.data)
+    else:
+        m = csr._matrix
+        held = (m.crow_indices().numpy(), m.col_indices().numpy(), m.values().numpy())
+    for array, original in zip(got[:3], held):
+        assert np.shares_memory(array, original)
+    # the buffers outlive the object
+    del csr
+    np.testing.assert_array_equal(got.weights, op.weights)
+    csr = filter_operator_csr(op, backend=backend)
+    values = np.random.default_rng(0).random(op.n_columns)
+    np.testing.assert_allclose(csr.apply(values), apply_filter_operator(values, *op), rtol=1e-12)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_to_filter_operator_sorts_duplicates_and_follows_transpose(backend):
+    op = _random_operator()  # unsorted columns, possible duplicates
+    csr = filter_operator_csr(op, backend=backend, transpose=True)
+    got = csr.to_filter_operator()
+    dense = np.zeros((len(op.row_offsets) - 1, op.n_columns))
+    for i in range(dense.shape[0]):
+        for k in range(op.row_offsets[i], op.row_offsets[i + 1]):
+            dense[i, op.column_indices[k]] += op.weights[k]
+    back = np.zeros((got.n_columns, len(got.row_offsets) - 1))
+    for i in range(len(got.row_offsets) - 1):
+        cols = got.column_indices[got.row_offsets[i] : got.row_offsets[i + 1]]
+        assert (np.diff(cols) > 0).all()
+        back[cols, i] = got.weights[got.row_offsets[i] : got.row_offsets[i + 1]]
+    np.testing.assert_allclose(back, dense)
+    assert csr.shape == (op.n_columns, dense.shape[0])

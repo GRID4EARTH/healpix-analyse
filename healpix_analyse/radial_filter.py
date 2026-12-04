@@ -1463,6 +1463,44 @@ class FilterOperatorCSR:
             f"backend={self.backend!r}, dtype={self.dtype})"
         )
 
+    def to_filter_operator(self):
+        """The canonical forward matrix as the fields of a :class:`FilterOperator`.
+
+        Returns ``FilterOperator(row_offsets, column_indices, weights, n_columns)``
+        whose three arrays are **read-only views** of the arrays held by this
+        object: nothing is copied, so the cost is independent of the number of
+        entries and the memory is shared with the matrix.  The views are built on
+        a read-only buffer, so writing is refused and ``flags.writeable = True``
+        raises ``ValueError``: the filter cannot be changed through them.  Copy
+        the arrays if you need to modify them.  The views keep the buffers alive
+        after this object is dropped.
+
+        The operator is the canonical one (columns of each row sorted, duplicate
+        columns summed, as checked when the object was built); for ``transpose=True``
+        it is the transpose.  Dtypes: ``weights`` has :attr:`dtype` (float32 or
+        float64); ``row_offsets`` and ``column_indices`` are ``int32`` or
+        ``int64`` according to the backend (the torch backend uses ``int32``
+        below 2**31 entries, SciPy picks the smallest type that holds the
+        indices), so do not assume ``int64``.  ``n_columns`` is a Python ``int``.
+
+        The matrix is always kept on the CPU (a copy on another device is made
+        only for the product), so this works for both backends.
+        """
+        matrix = self._matrix
+        if self.backend == "scipy":
+            arrays = (matrix.indptr, matrix.indices, matrix.data)
+        else:
+            assert matrix.device.type == "cpu"  # the canonical matrix is never moved
+            arrays = tuple(
+                t.detach().numpy()
+                for t in (matrix.crow_indices(), matrix.col_indices(), matrix.values())
+            )
+        views = [
+            np.frombuffer(memoryview(np.ascontiguousarray(a)).toreadonly(), dtype=a.dtype)
+            for a in arrays
+        ]
+        return FilterOperator(views[0], views[1], views[2], int(self.shape[1]))
+
     @property
     def nbytes(self):
         """Memory held, in bytes: the canonical matrix plus every converted copy cached.
