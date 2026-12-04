@@ -197,6 +197,46 @@ impl Trainer {
         );
         gpu.launch3("loss_finish", (1, 1, 1), 256, &[self.part.a(), (nb as i32).into(), self.acc.off(slot), Arg::F64(scale), (accumulate as i32).into()]);
     }
+
+    /// One training step of `bsz` samples, driven by the device state `st`
+    /// (batch index, Adam step) so that it can be captured once in a CUDA
+    /// graph and replayed: batch gather, forward, loss (into `acc[st[0]]`),
+    /// backward, Adam with `lr_tab[st[1]]`, state advance.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_dev(&self, env: &Env, net: &Net, split: &DevSplit, bsz: usize, bs: usize, st: &Buf<i32>, lr_tab: &Buf<f32>, adam: &Adam, wd: f64) {
+        let gpu = &env.gpu;
+        let k = net.k0;
+        for (src, dst, c) in [(&split.x, &self.xb, net.in_channels), (&split.y, &self.yb, net.out_channels)] {
+            let s = k * c;
+            gpu.launch1("gather_samples_st", bsz * s, &[src.a(), self.perm.a(), st.a(), (bs as i32).into(), dst.a(), Arg::I64(bsz as i64), Arg::I64(s as i64)]);
+        }
+        net.forward(env, bsz, self.xb.ptr);
+        let r = bsz * k * net.out_channels;
+        let gscale = 1.0 / (bsz * self.n_mask) as f32;
+        gpu.launch1("mse_mask", r, &[net.pred().a(), self.yb.a(), self.mask.a(), net.gpred().a(), self.part.a(), Arg::I64(r as i64), (k as i32).into(), Arg::F32(gscale)]);
+        gpu.launch3("loss_finish_st", (1, 1, 1), 256, &[self.part.a(), (r.div_ceil(256) as i32).into(), self.acc.a(), st.a(), Arg::F64(1.0 / (bsz * self.n_mask) as f64)]);
+        net.backward(env, bsz, self.xb.ptr);
+        gpu.launch1(
+            "adam_step_st",
+            env.params.len,
+            &[
+                env.params.a(),
+                env.grads.a(),
+                adam.m.a(),
+                adam.v.a(),
+                Arg::I64(env.params.len as i64),
+                lr_tab.a(),
+                st.a(),
+                Arg::F32(0.9),
+                Arg::F32(0.999),
+                Arg::F32(1e-8),
+                Arg::F32(wd as f32),
+                Arg::F64(0.9),
+                Arg::F64(0.999),
+            ],
+        );
+        gpu.launch3("step_advance", (1, 1, 1), 32, &[st.a()]);
+    }
 }
 
 fn lr_at(step: usize, base: f64, warm: usize, steps: usize) -> f64 {
@@ -207,8 +247,8 @@ fn lr_at(step: usize, base: f64, warm: usize, steps: usize) -> f64 {
 
 /// Adam state.
 pub struct Adam {
-    m: Buf<f32>,
-    v: Buf<f32>,
+    pub m: Buf<f32>,
+    pub v: Buf<f32>,
     pub t: usize,
 }
 
@@ -341,7 +381,14 @@ pub fn run(cfg: &Config) -> Result<(), String> {
         spe,
         gpu_name
     );
-    let mut step = 0usize;
+    // CUDA graphs: one per batch size, captured on its second use (the first
+    // runs eagerly and warms cuBLAS up); off with HPX_NO_GRAPH, HPX_PROFILE, HPX_GPU_SYNC
+    let use_graph = ["HPX_NO_GRAPH", "HPX_PROFILE", "HPX_GPU_SYNC"].iter().all(|v| std::env::var_os(v).is_none());
+    let lr_host: Vec<f32> = (0..steps.max(1)).map(|s| lr_at(s, tc.lr, warm, steps) as f32).collect();
+    let lr_tab = gpu.upload(&lr_host);
+    let st: Buf<i32> = gpu.zeros(2);
+    let mut graphs: std::collections::HashMap<usize, cudarc::driver::CudaGraph> = Default::default();
+    let mut warmed = std::collections::HashSet::new();
     for ep in 0..n_epochs {
         let te = Instant::now();
         let mut perm: Vec<i32> = (0..train.n as i32).collect();
@@ -352,14 +399,21 @@ pub fn run(cfg: &Config) -> Result<(), String> {
         gpu.htod(tr.perm.ptr, &perm);
         let mut off = 0;
         let mut nb = 0;
+        gpu.htod(st.ptr, &[0i32]);
         while off < train.n {
             let b = tc.batch.min(train.n - off);
-            tr.gather(gpu, &net, &train, off, b);
-            net.forward(&env, b, tr.xb.ptr);
-            tr.loss(gpu, &net, b, true, nb, 1.0 / (b * tr.n_mask) as f64, false);
-            net.backward(&env, b, tr.xb.ptr);
-            adam.step(&env, lr_at(step, tc.lr, warm, steps), tc.weight_decay);
-            step += 1;
+            if let Some(g) = graphs.get(&b) {
+                g.launch().map_err(|e| format!("graph launch: {e:?}"))?;
+            } else if use_graph && warmed.contains(&b) {
+                gpu.stream.begin_capture(cudarc::driver::sys::CUstreamCaptureMode::CU_STREAM_CAPTURE_MODE_RELAXED).map_err(|e| format!("capture: {e:?}"))?;
+                tr.step_dev(&env, &net, &train, b, tc.batch, &st, &lr_tab, &adam, tc.weight_decay);
+                let g = gpu.stream.end_capture(cudarc::driver::sys::CUgraphInstantiate_flags(0)).map_err(|e| format!("capture: {e:?}"))?.ok_or("empty graph")?;
+                g.launch().map_err(|e| format!("graph launch: {e:?}"))?;
+                graphs.insert(b, g);
+            } else {
+                tr.step_dev(&env, &net, &train, b, tc.batch, &st, &lr_tab, &adam, tc.weight_decay);
+                warmed.insert(b);
+            }
             nb += 1;
             off += b;
         }

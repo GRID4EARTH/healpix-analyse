@@ -724,6 +724,59 @@ extern "C" __global__ void loss_finish(const float* __restrict__ part, int n, do
     if (threadIdx.x == 0) out[0] = (accumulate ? out[0] : 0.0) + scale * sh[0];
 }
 
+// ---------------------------------------------------------------------------
+// Training-step state on the device (CUDA graph replay): st[0] = batch index
+// within the epoch, st[1] = Adam steps done.
+// ---------------------------------------------------------------------------
+extern "C" __global__ void gather_samples_st(const float* __restrict__ src, const int* __restrict__ perm,
+                                             const int* __restrict__ st, int bs, float* __restrict__ dst, ll n, ll S) {
+    ll t = TID;
+    if (t >= n * S) return;
+    ll i = t / S, e = t % S;
+    dst[t] = src[(ll)perm[st[0] * bs + i] * S + e];
+}
+
+extern "C" __global__ void loss_finish_st(const float* __restrict__ part, int n, double* out, const int* __restrict__ st, double scale) {
+    __shared__ double sh[256];
+    double s = 0.0;
+    for (int i = threadIdx.x; i < n; i += 256) s += part[i];
+    sh[threadIdx.x] = s;
+    __syncthreads();
+    for (int k = 128; k > 0; k >>= 1) {
+        if (threadIdx.x < k) sh[threadIdx.x] += sh[threadIdx.x + k];
+        __syncthreads();
+    }
+    if (threadIdx.x == 0) out[st[0]] = scale * sh[0];
+}
+
+// Adam step t = st[1] + 1 with lr = lr_tab[st[1]]; bias corrections as torch (float64 scalars)
+extern "C" __global__ void adam_step_st(float* __restrict__ p, const float* __restrict__ g, float* __restrict__ m,
+                                        float* __restrict__ v, ll n, const float* __restrict__ lr_tab,
+                                        const int* __restrict__ st, float b1, float b2, float eps, float wd,
+                                        double b1d, double b2d) {
+    ll t = TID;
+    if (t >= n) return;
+    int step = st[1] + 1;
+    float bc1 = (float)(1.0 - pow(b1d, (double)step));
+    float bc2s = (float)sqrt(1.0 - pow(b2d, (double)step));
+    float lr = lr_tab[step - 1];
+    float gr = g[t];
+    if (wd != 0.f) gr += wd * p[t];
+    float mt = m[t] + (1.f - b1) * (gr - m[t]);
+    float vt = v[t] * b2 + (1.f - b2) * gr * gr;
+    m[t] = mt;
+    v[t] = vt;
+    float denom = sqrtf(vt) / bc2s + eps;
+    p[t] -= (lr / bc1) * mt / denom;
+}
+
+extern "C" __global__ void step_advance(int* st) {
+    if (threadIdx.x == 0 && blockIdx.x == 0) {
+        st[0] += 1;
+        st[1] += 1;
+    }
+}
+
 // torch.optim.Adam (L2 weight decay added to the gradient), all parameters at once
 extern "C" __global__ void adam_step(float* __restrict__ p, const float* __restrict__ g, float* __restrict__ m,
                                      float* __restrict__ v, ll n, float lr, float b1, float b2, float eps,

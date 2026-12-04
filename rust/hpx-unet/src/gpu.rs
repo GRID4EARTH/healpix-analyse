@@ -47,6 +47,10 @@ const KERNELS: &[&str] = &[
     "mse_mask",
     "loss_finish",
     "adam_step",
+    "gather_samples_st",
+    "loss_finish_st",
+    "adam_step_st",
+    "step_advance",
 ];
 
 /// Compiles the kernels to a cubin for `sm_{major}{minor}` (IEEE division
