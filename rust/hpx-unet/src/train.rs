@@ -358,7 +358,7 @@ pub fn run(cfg: &Config) -> Result<(), String> {
     }
     gpu.htod(env.params.ptr, &host);
     let best: Buf<f32> = gpu.zeros(env.params.len);
-    let mut adam = Adam::new(gpu, env.params.len);
+    let adam = Adam::new(gpu, env.params.len);
 
     let spe = train.n.div_ceil(tc.batch);
     let steps = tc.epochs * spe;

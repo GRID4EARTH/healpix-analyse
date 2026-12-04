@@ -16,7 +16,7 @@
 use crate::config::ModelCfg;
 use crate::geometry::{self, Geometry};
 use crate::gpu::{Arg, Buf, Gpu};
-use crate::nn::{self, Builder, Down, EllDev, Env, Gat, Gcn, GnRelu, Head, Linear, MaxPool, TapConv};
+use crate::nn::{Builder, Down, EllDev, Env, Gat, Gcn, GnRelu, Head, Linear, MaxPool, TapConv};
 use std::rc::Rc;
 
 pub enum Op {
@@ -279,7 +279,6 @@ pub fn build(gpu: Gpu, cfg: &ModelCfg, geo: &Geometry, bmax: usize) -> Result<(N
     let scratch2 = gpu_ref.zeros::<f32>(scratch2);
     let part = gpu_ref.zeros::<f32>(part);
     let stat = gpu_ref.zeros::<f32>(stat);
-    drop(block);
     let net = Net { family: fam.to_string(), cfg: cfg.clone(), k0, in_channels: cin, out_channels: cfg.out_channels, enc, down, up, dec, head, to_grid, to_nest };
     let env = Env { gpu, params, grads, scratch, scratch2, part, stat, specs, n_params };
     Ok((net, env))

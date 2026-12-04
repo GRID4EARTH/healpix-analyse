@@ -6,6 +6,8 @@
 //! hpx-unet info                   GPU and cuBLAS found
 //! ```
 
+#![allow(dead_code)] // small helpers of the library-like modules
+
 mod config;
 mod cublas;
 mod geometry;
