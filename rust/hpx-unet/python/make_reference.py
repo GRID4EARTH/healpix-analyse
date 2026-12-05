@@ -24,6 +24,19 @@ sys.path.insert(0, HERE)
 from reference_models import build  # noqa: E402
 
 CASES = {
+    # healpix-ai HealPixGNNAutoEncoder (U-Net mode), run with PYTHONPATH=<its healpix-analyse>
+    # and --geometry <export_hgnn.py output>: 1 level, 2 levels, small, the EGU26 configuration
+    "hgnn_L1": dict(family="hgnn", features=4, levels=1, weight_norm="l1"),
+    "hgnn_L2": dict(family="hgnn", features=[4, 8], levels=2, weight_norm="l1"),
+    "hgnn_L2_plain": dict(
+        family="hgnn",
+        features=[4, 8],
+        levels=2,
+        weight_norm="l1",
+        gnn=dict(operator="sage", orientation="none", edge_distance=False),
+    ),
+    "hgnn_small": dict(family="hgnn", features=[4, 8, 8, 12, 16], weight_norm="l1"),
+    "hgnn_egu": dict(family="hgnn", features=[16, 32, 64, 128, 256], weight_norm="l1"),
     # one level (double block + head), then two (adds Down, Up, concatenation)
     "heal_L1": dict(family="heal", features=4, levels=1),
     "heal_G2_L2": dict(family="heal", features=4, gauges=2, levels=2),
@@ -143,7 +156,7 @@ def main():
     )
     p.add_argument("--out", required=True)
     p.add_argument("--geometry", required=True, help="directory written by export_geometry.py")
-    p.add_argument("--cases", nargs="+", default=list(CASES))
+    p.add_argument("--cases", nargs="+", default=[c for c in CASES if not c.startswith("hgnn")])
     p.add_argument("--nside", type=int, default=32)
     p.add_argument("--levels", type=int, default=5)
     p.add_argument("--batch", type=int, default=2)

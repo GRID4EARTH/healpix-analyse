@@ -336,7 +336,7 @@ extern "C" __global__ void gn_finalize_blk(const float* __restrict__ part, float
 extern "C" __global__ void gn_apply_relu(const float* __restrict__ x, const float* __restrict__ gamma,
                                          const float* __restrict__ beta, const float* __restrict__ mean,
                                          const float* __restrict__ rstd, float* __restrict__ y,
-                                         int B, int K, int C, int G) {
+                                         int B, int K, int C, int G, int relu) {
     ll t = TID;
     ll total = (ll)B * K * C;
     if (t >= total) return;
@@ -344,7 +344,7 @@ extern "C" __global__ void gn_apply_relu(const float* __restrict__ x, const floa
     int b = (int)(t / ((ll)K * C));
     int g = c / (C / G);
     float v = (x[t] - mean[b * G + g]) * rstd[b * G + g] * gamma[c] + beta[c];
-    y[t] = v > 0.f ? v : 0.f;
+    y[t] = (relu == 0 || v > 0.f) ? v : 0.f;
 }
 
 // Backward partial sums per channel: s1 = sum dz, s2 = sum dz * xhat with
@@ -352,7 +352,7 @@ extern "C" __global__ void gn_apply_relu(const float* __restrict__ x, const floa
 extern "C" __global__ void gn_back_partial(const float* __restrict__ dy, const float* __restrict__ y,
                                            const float* __restrict__ x, const float* __restrict__ mean,
                                            const float* __restrict__ rstd, float* __restrict__ part,
-                                           int K, int C, int G, int chunk) {
+                                           int K, int C, int G, int chunk, int relu) {
     int ch = blockIdx.x, b = blockIdx.y, nchunk = gridDim.x;
     int r0 = ch * chunk, r1 = min(K, r0 + chunk);
     __shared__ float ss[256], sq[256];
@@ -367,7 +367,7 @@ extern "C" __global__ void gn_back_partial(const float* __restrict__ dy, const f
         if (lr < rpp)
             for (int r = r0 + lr; r < r1; r += rpp) {
                 ll e = base + (ll)r * C + c;
-                float dz = y[e] > 0.f ? dy[e] : 0.f;
+                float dz = (relu == 0 || y[e] > 0.f) ? dy[e] : 0.f;
                 s += dz;
                 q += dz * (x[e] - m) * rs;
             }
@@ -389,7 +389,7 @@ extern "C" __global__ void gn_back_partial(const float* __restrict__ dy, const f
             float s = 0.f, q = 0.f;
             for (int r = r0; r < r1; ++r) {
                 ll e = base + (ll)r * C + c;
-                float dz = y[e] > 0.f ? dy[e] : 0.f;
+                float dz = (relu == 0 || y[e] > 0.f) ? dy[e] : 0.f;
                 s += dz;
                 q += dz * (x[e] - m) * rs;
             }
@@ -448,7 +448,7 @@ extern "C" __global__ void gn_back_coef(const float* __restrict__ S, const float
 extern "C" __global__ void gn_back_apply(const float* dy, const float* __restrict__ y, const float* __restrict__ x,
                                          const float* __restrict__ gamma, const float* __restrict__ mean,
                                          const float* __restrict__ rstd, const float* __restrict__ coef,
-                                         float* dx, int B, int K, int C, int G) {
+                                         float* dx, int B, int K, int C, int G, int relu) {
     ll t = TID;
     ll total = (ll)B * K * C;
     if (t >= total) return;
@@ -458,7 +458,7 @@ extern "C" __global__ void gn_back_apply(const float* dy, const float* __restric
     float M = (float)K * (float)(C / G);
     float rs = rstd[bg];
     float xh = (x[t] - mean[bg]) * rs;
-    float dz = y[t] > 0.f ? dy[t] : 0.f;
+    float dz = (relu == 0 || y[t] > 0.f) ? dy[t] : 0.f;
     dx[t] = rs * (dz * gamma[c] - (coef[2 * bg] + xh * coef[2 * bg + 1]) / M);
 }
 

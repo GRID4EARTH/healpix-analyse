@@ -113,7 +113,7 @@ fn default_heads(c: usize) -> usize {
     (1..=4.min(c)).rev().find(|h| c % h == 0).unwrap_or(1)
 }
 
-pub struct Net {
+pub struct UNet {
     pub family: String,
     pub cfg: ModelCfg,
     /// Cells of the input / output maps (12 nside^2).
@@ -131,7 +131,7 @@ pub struct Net {
 }
 
 /// Builds the model, its parameters and the shared buffers.
-pub fn build(gpu: Gpu, cfg: &ModelCfg, geo: &Geometry, bmax: usize) -> Result<(Net, Env), String> {
+pub fn build_unet(gpu: Gpu, cfg: &ModelCfg, geo: &Geometry, bmax: usize) -> Result<(Net, Env), String> {
     let gpu_ref: &Gpu = &gpu;
     let mut b = Builder::new(gpu_ref, bmax);
     let fam = cfg.family.as_str();
@@ -279,12 +279,12 @@ pub fn build(gpu: Gpu, cfg: &ModelCfg, geo: &Geometry, bmax: usize) -> Result<(N
     let scratch2 = gpu_ref.zeros::<f32>(scratch2);
     let part = gpu_ref.zeros::<f32>(part);
     let stat = gpu_ref.zeros::<f32>(stat);
-    let net = Net { family: fam.to_string(), cfg: cfg.clone(), k0, in_channels: cin, out_channels: cfg.out_channels, enc, down, up, dec, head, to_grid, to_nest };
+    let net = UNet { family: fam.to_string(), cfg: cfg.clone(), k0, in_channels: cin, out_channels: cfg.out_channels, enc, down, up, dec, head, to_grid, to_nest };
     let env = Env { gpu, params, grads, scratch, scratch2, part, stat, specs, n_params };
-    Ok((net, env))
+    Ok((Net::unet(net), env))
 }
 
-impl Net {
+impl UNet {
     /// Prediction buffer `[B*K0, O]`.
     pub fn pred(&self) -> &Buf<f32> {
         match &self.to_nest {
@@ -351,7 +351,7 @@ impl Net {
         let x0 = self.to_grid.as_ref().map_or(x, |t| t.out.ptr);
         let y_last = if nl > 1 { self.dec[nl - 2].y().ptr } else { self.enc[0].y().ptr };
         let gy_last = if nl > 1 { self.dec[nl - 2].gy().ptr } else { self.enc[0].gy().ptr };
-        self.head.backward(env, bsz, y_last, gy_last);
+        self.head.backward(env, bsz, y_last, Some((gy_last, false)));
         for j in (0..nl - 1).rev() {
             let i = nl - 2 - j;
             let (u, s) = (self.up[j].out.ptr, self.enc[i].y().ptr);
@@ -369,5 +369,67 @@ impl Net {
             self.down[i].backward(env, bsz, self.enc[i].gy().ptr, true);
         }
         self.enc[0].backward(env, bsz, &[x0], &[None]);
+    }
+}
+
+enum Body {
+    UNet(UNet),
+    Hgnn(crate::hgnn::HgnnNet),
+}
+
+/// Any of the models, with what the training loop needs.
+pub struct Net {
+    pub family: String,
+    pub cfg: ModelCfg,
+    pub k0: usize,
+    pub in_channels: usize,
+    pub out_channels: usize,
+    body: Body,
+}
+
+impl Net {
+    fn unet(u: UNet) -> Self {
+        Net { family: u.family.clone(), cfg: u.cfg.clone(), k0: u.k0, in_channels: u.in_channels, out_channels: u.out_channels, body: Body::UNet(u) }
+    }
+
+    pub fn hgnn(h: crate::hgnn::HgnnNet, cfg: &ModelCfg) -> Self {
+        Net { family: "hgnn".into(), cfg: cfg.clone(), k0: h.k0, in_channels: cfg.in_channels, out_channels: cfg.out_channels, body: Body::Hgnn(h) }
+    }
+
+    pub fn pred(&self) -> &Buf<f32> {
+        match &self.body {
+            Body::UNet(u) => u.pred(),
+            Body::Hgnn(h) => h.pred(),
+        }
+    }
+
+    pub fn gpred(&self) -> &Buf<f32> {
+        match &self.body {
+            Body::UNet(u) => u.gpred(),
+            Body::Hgnn(h) => h.gpred(),
+        }
+    }
+
+    pub fn forward(&self, env: &Env, bsz: usize, x: u64) {
+        match &self.body {
+            Body::UNet(u) => u.forward(env, bsz, x),
+            Body::Hgnn(h) => h.forward(env, bsz, x),
+        }
+    }
+
+    pub fn backward(&self, env: &Env, bsz: usize, x: u64) {
+        match &self.body {
+            Body::UNet(u) => u.backward(env, bsz, x),
+            Body::Hgnn(h) => h.backward(env, bsz, x),
+        }
+    }
+}
+
+/// Builds the model, its parameters and the shared buffers.
+pub fn build(gpu: Gpu, cfg: &ModelCfg, geo: &Geometry, bmax: usize) -> Result<(Net, Env), String> {
+    if cfg.family == "hgnn" {
+        crate::hgnn::build(gpu, cfg, geo, bmax)
+    } else {
+        build_unet(gpu, cfg, geo, bmax)
     }
 }

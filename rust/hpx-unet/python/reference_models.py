@@ -13,14 +13,19 @@
 """
 
 import math
+import os
+import sys
 
 import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from healpix_analyse import HealPixConv, HealPixDown, HealPixGAT, HealPixGCN, HealPixUp
-from healpix_analyse._conv_backend import gauge_conv
+try:  # the current healpix-analyse; the "hgnn" family runs on the older one of healpix-ai
+    from healpix_analyse import HealPixConv, HealPixDown, HealPixGAT, HealPixGCN, HealPixUp
+    from healpix_analyse._conv_backend import gauge_conv
+except ImportError:  # pragma: no cover - healpix-ai environment
+    pass
 
 
 def _groups(c, gmax):
@@ -381,6 +386,8 @@ class FlatRecon(nn.Module):
 def build(cfg, device="cpu"):
     """The reference model of an hpx-unet ``model`` JSON block."""
     fam = cfg["family"]
+    if fam == "hgnn":
+        return build_hgnn(cfg, device)
     nside = cfg["nside"]
     levels = cfg.get("levels", 5)
     f = cfg["features"]
@@ -402,5 +409,46 @@ def build(cfg, device="cpu"):
         down_mode=cfg.get("down", "smooth"),
         weight_norm=cfg.get("weight_norm", "l2"),
         gat_heads=cfg.get("gat_heads"),
+        device=device,
+    )
+
+
+def build_hgnn(cfg, device="cpu"):
+    """healpix-ai ``HealPixGNNAutoEncoder`` in U-Net mode (``latent_dim=-1``), the EGU26 GNN.
+
+    healpix-ai is imported from ``$HEALPIX_AI`` (default ``~/healpix-ai``) and needs the
+    healpix-analyse it was written for (``PYTHONPATH=~/ha_hai`` on Pangeo).
+    """
+    sys.path.insert(0, os.path.expanduser(os.environ.get("HEALPIX_AI", "~/healpix-ai")))
+    from healpix_ai.autoencoder_healpix_gnn import HealPixGNNAutoEncoder
+
+    levels = cfg.get("levels", 5)
+    f = cfg["features"]
+    f = [f] * levels if isinstance(f, int) else list(f)
+    g = dict(
+        operator="gcn",
+        aggregation="max",
+        second_order=True,
+        orientation="discrete",
+        orientation_bins=8,
+        edge_distance=True,
+    )
+    g.update(cfg.get("gnn") or {})
+    return HealPixGNNAutoEncoder(
+        nside=cfg["nside"],
+        in_channels=cfg.get("in_channels", 7),
+        out_channels=cfg.get("out_channels", 1),
+        feature_channels=f,
+        latent_dim=-1,
+        n_gauges=1,
+        down_mode=cfg.get("down", "smooth"),
+        weight_norm=cfg.get("weight_norm", "l1"),
+        gnn_operator=g["operator"],
+        aggregation=g["aggregation"],
+        use_second_order=g["second_order"],
+        orientation_mode=g["orientation"],
+        n_orientation_bins=g["orientation_bins"],
+        use_edge_distance=g["edge_distance"],
+        nest=True,
         device=device,
     )

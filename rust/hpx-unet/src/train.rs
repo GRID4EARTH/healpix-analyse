@@ -154,6 +154,10 @@ pub struct Trainer {
     pub part: Buf<f32>,
     pub acc: Buf<f64>,
     pub perm: Buf<i32>,
+    /// Gradient clipping: max norm (0: off), partial sums, coefficient.
+    pub clip: f32,
+    pub clip_part: Buf<f32>,
+    pub clip_coef: Buf<f32>,
     pub bmax: usize,
 }
 
@@ -169,6 +173,9 @@ impl Trainer {
             part: gpu.zeros((bmax * k * net.out_channels).div_ceil(256)),
             acc: gpu.zeros(4096),
             perm: gpu.zeros(nperm.max(1)),
+            clip: 0.0,
+            clip_part: gpu.zeros(1024),
+            clip_coef: gpu.zeros(1),
             bmax,
         }
     }
@@ -216,6 +223,13 @@ impl Trainer {
         gpu.launch1("mse_mask", r, &[net.pred().a(), self.yb.a(), self.mask.a(), net.gpred().a(), self.part.a(), Arg::I64(r as i64), (k as i32).into(), Arg::F32(gscale)]);
         gpu.launch3("loss_finish_st", (1, 1, 1), 256, &[self.part.a(), (r.div_ceil(256) as i32).into(), self.acc.a(), st.a(), Arg::F64(1.0 / (bsz * self.n_mask) as f64)]);
         net.backward(env, bsz, self.xb.ptr);
+        if self.clip > 0.0 {
+            let n = env.grads.len;
+            let nb = n.div_ceil(256).min(1024);
+            gpu.launch3("sumsq_partial", (nb as u32, 1, 1), 256, &[env.grads.a(), Arg::I64(n as i64), self.clip_part.a()]);
+            gpu.launch3("clip_coef", (1, 1, 1), 256, &[self.clip_part.a(), (nb as i32).into(), Arg::F32(self.clip), self.clip_coef.a()]);
+            gpu.launch1("scale_by", n, &[env.grads.a(), self.clip_coef.a(), Arg::I64(n as i64)]);
+        }
         gpu.launch1(
             "adam_step_st",
             env.params.len,
@@ -350,7 +364,8 @@ pub fn run(cfg: &Config) -> Result<(), String> {
     };
     let nperm = train.n.max(valid.n).max(test.as_ref().map_or(0, |t| t.n));
     let data_bytes = gpu.allocated_bytes() - before_data;
-    let tr = Trainer::new(gpu, &net, bmax, &mask, nperm);
+    let mut tr = Trainer::new(gpu, &net, bmax, &mask, nperm);
+    tr.clip = tc.clip_grad_norm.unwrap_or(0.0) as f32;
 
     let mut host = init_params(&env, tc.seed);
     if let Some(dir) = &cfg.init_weights {
@@ -384,7 +399,10 @@ pub fn run(cfg: &Config) -> Result<(), String> {
     // CUDA graphs: one per batch size, captured on its second use (the first
     // runs eagerly and warms cuBLAS up); off with HPX_NO_GRAPH, HPX_PROFILE, HPX_GPU_SYNC
     let use_graph = ["HPX_NO_GRAPH", "HPX_PROFILE", "HPX_GPU_SYNC"].iter().all(|v| std::env::var_os(v).is_none());
-    let lr_host: Vec<f32> = (0..steps.max(1)).map(|s| lr_at(s, tc.lr, warm, steps) as f32).collect();
+    let lr_host: Vec<f32> = (0..steps.max(1)).map(|s| if tc.schedule == "constant" { tc.lr as f32 } else { lr_at(s, tc.lr, warm, steps) as f32 }).collect();
+    if !["constant", "warmup_cosine"].contains(&tc.schedule.as_str()) || !["best", "last"].contains(&tc.select.as_str()) {
+        return Err("train.schedule: warmup_cosine | constant; train.select: best | last".into());
+    }
     let lr_tab = gpu.upload(&lr_host);
     let st: Buf<i32> = gpu.zeros(2);
     let mut graphs: std::collections::HashMap<usize, cudarc::driver::CudaGraph> = Default::default();
@@ -437,8 +455,16 @@ pub fn run(cfg: &Config) -> Result<(), String> {
         }
     }
     let sec_ep = if ep_times.len() > 1 { median(&ep_times[1..]) } else { ep_times[0] };
-    // best weights
-    gpu.copy::<f32>(env.params.ptr, best.ptr, env.params.len);
+    if tc.select == "last" {
+        best_ep = n_epochs - 1;
+        best_v = *hist_valid.last().unwrap();
+    } else {
+        gpu.copy::<f32>(env.params.ptr, best.ptr, env.params.len);
+    }
+    if let Some(p) = &cfg.output.pred_valid {
+        let (_, pv) = evaluate(&env, &net, &tr, &valid, ebs, true);
+        npy::write_f32(p, &[valid.n, cout, k], &to_channel_first(&pv, valid.n, cout, k))?;
+    }
     let mut res = json!({
         "family": net.family,
         "G": if net.family == "heal" { Some(cfg.model.gauges) } else { None },
@@ -455,6 +481,9 @@ pub fn run(cfg: &Config) -> Result<(), String> {
         "batch": tc.batch,
         "seed": tc.seed,
         "best_epoch": best_ep,
+        "select": tc.select,
+        "schedule": tc.schedule,
+        "clip_grad_norm": tc.clip_grad_norm,
         "valid_mse": best_v,
         "history": {"train": hist_train, "valid": hist_valid},
         "sec_per_epoch": sec_ep,

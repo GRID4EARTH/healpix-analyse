@@ -379,9 +379,18 @@ pub struct GnRelu {
     pub y: Buf<f32>,
     /// Gradient of `y`, turned in place into the gradient of the input.
     pub gy: Buf<f32>,
+    /// ReLU after the affine map (false: plain GroupNorm).
+    pub relu: bool,
 }
 
 impl GnRelu {
+    /// GroupNorm without activation.
+    pub fn plain(b: &mut Builder, name: &str, c: usize, groups: usize, k: usize) -> Self {
+        let mut g = Self::new(b, name, c, groups, k);
+        g.relu = false;
+        g
+    }
+
     pub fn new(b: &mut Builder, name: &str, c: usize, groups: usize, k: usize) -> Self {
         let gamma = b.param(&format!("{name}.weight"), &[c], Layout::Same, Init::Const(1.0));
         let beta = b.param(&format!("{name}.bias"), &[c], Layout::Same, Init::Const(0.0));
@@ -397,6 +406,7 @@ impl GnRelu {
             rstd: b.act(b.bmax * groups),
             y: b.act(b.bmax * k * c),
             gy: b.act(b.bmax * k * c),
+            relu: true,
         }
     }
 
@@ -409,7 +419,7 @@ impl GnRelu {
         gpu.launch1(
             "gn_apply_relu",
             bsz * self.k * self.c,
-            &[Arg::Ptr(x), Arg::Ptr(env.p(self.gamma)), Arg::Ptr(env.p(self.beta)), self.mean.a(), self.rstd.a(), self.y.a(), (bsz as i32).into(), k, c, g],
+            &[Arg::Ptr(x), Arg::Ptr(env.p(self.gamma)), Arg::Ptr(env.p(self.beta)), self.mean.a(), self.rstd.a(), self.y.a(), (bsz as i32).into(), k, c, g, (self.relu as i32).into()],
         );
     }
 
@@ -422,7 +432,7 @@ impl GnRelu {
             "gn_back_partial",
             (nch as u32, bsz as u32, 1),
             256,
-            &[self.gy.a(), self.y.a(), Arg::Ptr(x), self.mean.a(), self.rstd.a(), env.part.a(), k, c, g, (CHUNK as i32).into()],
+            &[self.gy.a(), self.y.a(), Arg::Ptr(x), self.mean.a(), self.rstd.a(), env.part.a(), k, c, g, (CHUNK as i32).into(), (self.relu as i32).into()],
         );
         let s = env.stat.ptr;
         let coef = env.stat.at(bsz * self.c * 2);
@@ -435,7 +445,7 @@ impl GnRelu {
         gpu.launch1(
             "gn_back_apply",
             bsz * self.k * self.c,
-            &[self.gy.a(), self.y.a(), Arg::Ptr(x), Arg::Ptr(env.p(self.gamma)), self.mean.a(), self.rstd.a(), Arg::Ptr(coef), self.gy.a(), (bsz as i32).into(), k, c, g],
+            &[self.gy.a(), self.y.a(), Arg::Ptr(x), Arg::Ptr(env.p(self.gamma)), self.mean.a(), self.rstd.a(), Arg::Ptr(coef), self.gy.a(), (bsz as i32).into(), k, c, g, (self.relu as i32).into()],
         );
     }
 }
@@ -646,12 +656,15 @@ impl Head {
         env.gpu.gemm(false, true, rows, self.cout, self.cin, 1.0, x, self.cin, env.p(self.w), self.cin, 0.0, self.out.ptr, self.cout);
         env.gpu.launch1("add_bias", rows * self.cout, &[self.out.a(), Arg::Ptr(env.p(self.bias)), Arg::I64(rows as i64), (self.cout as i32).into(), (self.cout as i32).into()]);
     }
-    pub fn backward(&self, env: &Env, bsz: usize, x: u64, dx: u64) {
+    /// `dx`: (address, accumulate) of the input gradient, or None.
+    pub fn backward(&self, env: &Env, bsz: usize, x: u64, dx: Option<(u64, bool)>) {
         let rows = bsz * self.k;
         let gpu = &env.gpu;
         gpu.gemm(true, false, self.cout, self.cin, rows, 1.0, self.gout.ptr, self.cout, x, self.cin, 0.0, env.g(self.w), self.cin);
         colsum(env, self.gout.ptr, None, rows, self.cout, 1, 1, env.g(self.bias), false);
-        gpu.gemm(false, false, rows, self.cin, self.cout, 1.0, self.gout.ptr, self.cout, env.p(self.w), self.cin, 0.0, dx, self.cin);
+        if let Some((dx, acc)) = dx {
+            gpu.gemm(false, false, rows, self.cin, self.cout, 1.0, self.gout.ptr, self.cout, env.p(self.w), self.cin, if acc { 1.0 } else { 0.0 }, dx, self.cin);
+        }
     }
 }
 

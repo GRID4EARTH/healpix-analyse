@@ -73,6 +73,48 @@ pub struct ModelCfg {
     /// egu_recon.py around UNetSST_FlatRect; 5 there).  None: plain output.
     #[serde(default)]
     pub flat_identity_channel: Option<usize>,
+    /// Family "hgnn" (healpix-ai HealPixGNNAutoEncoder, U-Net mode): graph operator options.
+    #[serde(default)]
+    pub gnn: Option<GnnCfg>,
+}
+
+fn d_gcn() -> String {
+    "gcn".into()
+}
+fn d_max() -> String {
+    "max".into()
+}
+fn d_discrete() -> String {
+    "discrete".into()
+}
+fn d_bins() -> usize {
+    8
+}
+fn d_true() -> bool {
+    true
+}
+
+/// Options of the healpix-ai HealPixGraphConv (family "hgnn").
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct GnnCfg {
+    /// "gcn" (output divided by degree + 1) or "sage".
+    #[serde(default = "d_gcn")]
+    pub operator: String,
+    /// "max" (the only aggregation implemented).
+    #[serde(default = "d_max")]
+    pub aggregation: String,
+    /// First and second-order neighbours (hop embedding).
+    #[serde(default = "d_true")]
+    pub second_order: bool,
+    /// "discrete" (learned per orientation bin) or "none".
+    #[serde(default = "d_discrete")]
+    pub orientation: String,
+    #[serde(default = "d_bins")]
+    pub orientation_bins: usize,
+    /// Edge weights 1 / (1 + angular distance).
+    #[serde(default = "d_true")]
+    pub edge_distance: bool,
 }
 
 impl ModelCfg {
@@ -158,6 +200,22 @@ pub struct TrainCfg {
     /// TF32 tensor cores in the GEMMs (faster, ~1e-3 relative error).
     #[serde(default)]
     pub tf32: bool,
+    /// torch.nn.utils.clip_grad_norm_ before each Adam step (global L2 norm).
+    #[serde(default)]
+    pub clip_grad_norm: Option<f64>,
+    /// "warmup_cosine" (default) or "constant".
+    #[serde(default = "d_sched")]
+    pub schedule: String,
+    /// Weights kept at the end: "best" (validation loss) or "last" epoch.
+    #[serde(default = "d_select")]
+    pub select: String,
+}
+
+fn d_sched() -> String {
+    "warmup_cosine".into()
+}
+fn d_select() -> String {
+    "best".into()
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -171,6 +229,9 @@ pub struct OutputCfg {
     /// Directory of the best weights (one .npy per state_dict key).
     #[serde(default)]
     pub weights: Option<PathBuf>,
+    /// Validation predictions `[n_valid, O, K]` with the kept weights.
+    #[serde(default)]
+    pub pred_valid: Option<PathBuf>,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -220,6 +281,9 @@ impl Config {
             fix(p);
         }
         if let Some(p) = c.output.weights.as_mut() {
+            fix(p);
+        }
+        if let Some(p) = c.output.pred_valid.as_mut() {
             fix(p);
         }
         if let Some(p) = c.init_weights.as_mut() {

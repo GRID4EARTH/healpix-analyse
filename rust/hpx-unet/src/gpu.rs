@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::sync::Arc;
 
-const SOURCE: &str = include_str!("kernels.cu");
+const SOURCE: &str = concat!(include_str!("kernels.cu"), include_str!("kernels_hgnn.cu"));
 
 /// Names of the `extern "C"` kernels of `kernels.cu`.
 const KERNELS: &[&str] = &[
@@ -49,6 +49,17 @@ const KERNELS: &[&str] = &[
     "mse_mask",
     "loss_finish",
     "adam_step",
+    "hg_agg",
+    "scale_rows",
+    "hg_back_dz",
+    "hg_back_emb",
+    "hg_emb_finish",
+    "gelu_fwd",
+    "gelu_back",
+    "add2",
+    "sumsq_partial",
+    "clip_coef",
+    "scale_by",
     "gather_samples_st",
     "loss_finish_st",
     "adam_step_st",

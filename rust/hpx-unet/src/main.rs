@@ -11,6 +11,7 @@
 mod config;
 mod cublas;
 mod geometry;
+mod hgnn;
 mod gpu;
 mod model;
 mod nn;
