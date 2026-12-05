@@ -12,12 +12,13 @@ Four families share one U-Net skeleton (encoder of double blocks and
 down-sampling, decoder of up-sampling, concatenation with the skip and double
 blocks, 1x1 head):
 
-| family | double block (x2)                                                                                                | between levels                                                | PyTorch reference                                 |
-| ------ | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------- |
-| `heal` | gauge convolution with G gauges sharing **one** kernel (HealPixConv geometry, `gauge_conv`) -> GroupNorm -> ReLU | `HealPixDown` (smooth or maxpool, l1/l2 weights), `HealPixUp` | `UNetHA` (`python/reference_models.py`)           |
-| `gcn`  | `HealPixGCN` -> GroupNorm(4) -> ReLU                                                                             | same                                                          | `UNetHA(family="gcn")`                            |
-| `gat`  | `HealPixGAT` (heads <= 4) -> GroupNorm(4) -> ReLU                                                                | same                                                          | `UNetHA(family="gat")`                            |
-| `flat` | periodic-longitude Conv2d -> GroupNorm -> ReLU on the `(4 nside - 1) x 8 nside` ring grid                        | MaxPool2d(2), bilinear upsampling                             | `UNetSST_FlatRect` of Healpix_UNET inside `Recon` |
+| family | double block (x2)                                                                                                                                                                                                                                   | between levels                                                | PyTorch reference                                             |
+| ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------- |
+| `heal` | gauge convolution with G gauges sharing **one** kernel (HealPixConv geometry, `gauge_conv`) -> GroupNorm -> ReLU                                                                                                                                    | `HealPixDown` (smooth or maxpool, l1/l2 weights), `HealPixUp` | `UNetHA` (`python/reference_models.py`)                       |
+| `gcn`  | `HealPixGCN` -> GroupNorm(4) -> ReLU                                                                                                                                                                                                                | same                                                          | `UNetHA(family="gcn")`                                        |
+| `gat`  | `HealPixGAT` (heads <= 4) -> GroupNorm(4) -> ReLU                                                                                                                                                                                                   | same                                                          | `UNetHA(family="gat")`                                        |
+| `flat` | periodic-longitude Conv2d -> GroupNorm -> ReLU on the `(4 nside - 1) x 8 nside` ring grid                                                                                                                                                           | MaxPool2d(2), bilinear upsampling                             | `UNetSST_FlatRect` of Healpix_UNET inside `Recon`             |
+| `hgnn` | healpix-ai `HealPixGraphConv`: `(lin_self(x) + max over the 1st- and 2nd-order neighbours of lin_neigh(x) * edge weight) / (deg + 1)`, edge weight `1/(1+d) * sigmoid(orientation bin) * sigmoid(hop)`, -> GroupNorm -> GELU, residual 1x1 shortcut | HealPixDown (smooth), HealPixUp; **additive** skips           | healpix-ai `HealPixGNNAutoEncoder(latent_dim=-1)` (EGU26 GNN) |
 
 The GCN and GAT layers use the true HEALPix neighbour graph (each cell and
 its 8, or 7, NESTED neighbours), as in healpix-analyse, not the HealPixConv
@@ -81,6 +82,15 @@ hpx-unet train run.json
     "gauge_type": "phi", // "phi" | "projected_ref"
     "gat_heads": null, // default: largest divisor of the width <= 4
     "flat_identity_channel": 5, // flat only: the Recon wrapper of egu_recon.py (null: plain output)
+    "gnn": {
+      // hgnn only (defaults shown); geometry from python/export_hgnn.py
+      "operator": "gcn", // "gcn" (divide by degree + 1) | "sage"
+      "aggregation": "max", // max only
+      "second_order": true, // 1st + 2nd-order neighbours, hop embedding
+      "orientation": "discrete", // "discrete" (embedding per orientation bin) | "none"
+      "orientation_bins": 8,
+      "edge_distance": true, // weight 1 / (1 + angular distance)
+    },
   },
   "data": {
     "geometry": "geom", // export_geometry.py output
@@ -99,12 +109,16 @@ hpx-unet train run.json
     "warmup_epochs": 3, // linear warm-up, then cosine to 0 at the last step
     "seed": 0,
     "tf32": false, // TF32 tensor cores in the GEMMs (faster, ~1e-3 relative error)
+    "schedule": "warmup_cosine", // | "constant"
+    "clip_grad_norm": null, // e.g. 1.0: torch.nn.utils.clip_grad_norm_ before each step
+    "select": "best", // weights kept at the end: "best" (validation) | "last" epoch
   },
   "init_weights": null, // directory of <state_dict key>.npy (PyTorch layout)
   "output": {
     "results": "run.result.json",
     "pred_test": "pred_test.npy", // [n_test, 1, K] float32, best-validation weights
     "weights": null, // directory: best weights as <state_dict key>.npy
+    "pred_valid": null, // [n_valid, 1, K] predictions with the kept weights
   },
 }
 ```
