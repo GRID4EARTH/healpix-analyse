@@ -69,6 +69,16 @@ CASES = {
 }
 
 
+class _CastOp(torch.nn.Module):
+    def __init__(self, op):
+        super().__init__()
+        self.op = op
+
+    def forward(self, x):
+        y, ids = self.op(x.float())
+        return y.to(x.dtype), ids
+
+
 def masked_mse(pred, y, mask):
     return (pred - y)[..., mask].pow(2).mean()
 
@@ -97,6 +107,12 @@ def run_case(name, spec, a):
         # the float64 copy of the same float32 weights and data: the exact
         # answer, against which both PyTorch float32 and hpx-unet are measured
         model = copy.deepcopy(model32).double()
+        if cfg["family"] == "hgnn":
+            # the old HealPixDown / HealPixUp of healpix-ai compute in float32 (their
+            # weights are float32, as exported to hpx-unet): cast around them
+            for ops in (model.down_ops, model.up_ops):
+                for i, op in enumerate(ops):
+                    ops[i] = _CastOp(op)
         x, y = x.double(), y.double()
         p32 = [(n, p) for n, p in model32.named_parameters() if p.requires_grad]
         pred32 = model32(x.float())
