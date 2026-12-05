@@ -108,7 +108,7 @@ extern "C" __global__ void hg_back_emb(const float* __restrict__ G, const float*
 }
 
 extern "C" __global__ void hg_emb_finish(const float* __restrict__ part, int nchunk, int nb, int C,
-                                         float* __restrict__ goe, float* __restrict__ ghe) {
+                                         float* __restrict__ grad_oe, float* __restrict__ grad_he) {
     ll t = TID;
     int S = nb + 3;
     if (t >= (ll)S * C) return;
@@ -116,9 +116,9 @@ extern "C" __global__ void hg_emb_finish(const float* __restrict__ part, int nch
     double acc = 0.0;
     for (int ch = 0; ch < nchunk; ++ch) acc += part[((ll)ch * S + s) * C + c];
     if (s < nb) {
-        if (goe) goe[s * C + c] = (float)acc;
-    } else if (ghe) {
-        ghe[(s - nb) * C + c] = (float)acc;
+        if (grad_oe) grad_oe[s * C + c] = (float)acc;
+    } else if (grad_he) {
+        grad_he[(s - nb) * C + c] = (float)acc;
     }
 }
 
