@@ -35,8 +35,13 @@ CASES = {
         weight_norm="l1",
         gnn=dict(operator="sage", orientation="none", edge_distance=False),
     ),
-    "hgnn_small": dict(family="hgnn", features=[4, 8, 8, 12, 16], weight_norm="l1"),
-    "hgnn_egu": dict(family="hgnn", features=[16, 32, 64, 128, 256], weight_norm="l1"),
+    # 5 levels: the max over ~20 neighbours has a few near-ties (5 rows of hgnn_small whose two
+    # best messages differ by < 1e-6), which float32 rounding can flip; a flip reroutes the
+    # gradient of everything upstream, so the gradients are compared at 1e-2
+    "hgnn_small": dict(family="hgnn", features=[4, 8, 8, 12, 16], weight_norm="l1", tol_grad=1e-2),
+    "hgnn_egu": dict(
+        family="hgnn", features=[16, 32, 64, 128, 256], weight_norm="l1", tol_grad=1e-2
+    ),
     # one level (double block + head), then two (adds Down, Up, concatenation)
     "heal_L1": dict(family="heal", features=4, levels=1),
     "heal_G2_L2": dict(family="heal", features=4, gauges=2, levels=2),
