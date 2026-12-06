@@ -260,6 +260,52 @@ CUDA graphs (one per batch size, captured on its second use) cut the step time
 by only ~5 % (heal G1 N8: 0.525 -> 0.500 s/epoch). Even the smallest models
 are bound by GPU work, not by launches, once the Python loop is gone.
 
+## The hgnn family (EGU26 oriented GNN)
+
+`hgnn` is the healpix-ai `HealPixGNNAutoEncoder` in U-Net mode
+(`latent_dim=-1`), the GNN of the EGU26 SST experiments: widths
+[16, 32, 64, 128, 256], GCN normalisation, max aggregation over the first- and
+second-order neighbours, 8 discrete orientation bins, edge distance
+weights, smooth l1 Down (502,401 parameters). Its graphs and Down/Up matrices
+are read off the PyTorch model (`python/export_hgnn.py`). The neighbour
+message `lin_neigh(x)` is linear in the source node, so hpx-unet computes it
+once per node (one GEMM) instead of once per edge, then takes the weighted
+maximum in one kernel that stores the argmax (u8) for the backward pass.
+
+**Equivalence** (`make_reference.py --double --cases hgnn_L1 hgnn_L2
+hgnn_L2_plain hgnn_small hgnn_egu`, healpix-ai fdff5a5): `ALL PASSED`.
+Predictions agree to <= 1.3e-6 in every case. Gradients agree to 1e-5 to
+1.7e-4 for one and two levels. The 5-level models reach 3.9e-3 (small) and
+5.4e-3 (EGU configuration), where PyTorch float32 itself reaches 2e-3
+against float64. As with max pooling, the cause is the max aggregation: a
+handful of cells whose two best messages differ by less than 1e-6 switch
+argmax under float32 rounding (there are no exact ties, and both sides pick
+the first index on a tie). A relative change of 1e-7 of the input moves the
+exact float64 gradients of the EGU model by 2e-3. These two cases are checked
+at 1e-2.
+
+**EGU protocol, full run.** Same data (`load_egu`: 624 training and 156
+validation months), seed 42, the PyTorch initial weights for that seed, Adam
+lr 1e-3 with weight decay 1e-3 (L2, as `torch.optim.Adam`), constant LR,
+batch 8, `clip_grad_norm` 1.0, 100 epochs, weights of the last epoch, scored
+with `mse_pred` (per calendar month, after the inverse anamorphosis) on the
+validation set. The batch order cannot follow `torch.randperm`, so the two
+runs are statistically, not bitwise, comparable.
+
+|                            | PyTorch (healpix-ai) | hpx-unet |
+| -------------------------- | -------------------: | -------: |
+| train loss, epoch 99       |               0.7491 |   0.7522 |
+| validation loss, epoch 99  |               0.7934 |   0.7927 |
+| validation `mse_pred` (K²) |               0.2368 |   0.2328 |
+| s/epoch (NVIDIA A10)       |                 29.2 |     1.77 |
+| 100 epochs                 |               2917 s |    179 s |
+
+hpx-unet reproduces the PyTorch score and trains 16.5x faster (peak GPU
+memory 1.4 GB). The PyTorch time is the one logged by its own 100-epoch run;
+the hpx-unet time was measured with nothing else on the GPU and confirmed by a
+separate 3-epoch run (1.77 s/epoch). Most of the PyTorch time goes to the
+per-edge message computation and the scatter-max over ~20 edges per node.
+
 ## Design
 
 - **GPU stack: cudarc (driver API, NVRTC) + cuBLAS SGEMM + ~40 hand-written
@@ -302,6 +348,9 @@ are bound by GPU work, not by launches, once the Python loop is gone.
   operators stay those of the PyTorch layers.
 - One output map (the masked MSE). Full-sphere domains only. No oriented GAT.
   No `missing="local_mean"` convolution.
+- hgnn: max aggregation and discrete orientation only (no sum/mean
+  aggregation, no continuous orientation), U-Net mode only (no latent
+  bottleneck).
 - Sweeps: a small model does not fill an A10 (heal G1 N8 takes about 5 ms per
   step). Several `hpx-unet train` processes on one GPU raise the sweep
   throughput.
