@@ -26,8 +26,9 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from healpix_analyse._conv_cuda import build_cuda_map
 from healpix_analyse._conv_backend import (
-    BACKENDS,
+    CONV_BACKENDS,
     build_csr_geometry,
     build_gather_map,
     build_transposed_map,
@@ -865,6 +866,7 @@ class HealPixConv(nn.Module):
     _cell_ids_in = None
     _tmap = None
     _gmap = None
+    _cmap = None
     _csr = None
     _lm_stencil = None
 
@@ -909,12 +911,13 @@ class HealPixConv(nn.Module):
                 "0.5 / 0.5 on those two children and ignore the other two. Use "
                 "HealPixDown(mode='mean') for the mean of the 4 children."
             )
-        if backend not in BACKENDS:
-            raise ValueError(f"backend must be one of {BACKENDS}, got {backend!r}.")
+        if backend not in CONV_BACKENDS:
+            raise ValueError(f"backend must be one of {CONV_BACKENDS}, got {backend!r}.")
         self.backend = backend
         self.deterministic = bool(deterministic)
         self._tmap = None  # transposed stencil maps, built on demand
         self._gmap = None
+        self._cmap = None
         self._csr = None  # CSR form of the geometry (CPU), built on demand
 
         if device is None:
@@ -1337,6 +1340,7 @@ class HealPixConv(nn.Module):
         self.dtype = self.weight.dtype
         self._tmap = None
         self._gmap = None
+        self._cmap = None
         self._csr = None
         self._lm_stencil = None
         return result
@@ -1366,6 +1370,7 @@ class HealPixConv(nn.Module):
         state = self.__dict__.copy()
         state["_tmap"] = None  # derived caches, rebuilt on demand
         state["_gmap"] = None
+        state["_cmap"] = None
         state["_csr"] = None
         state["_lm_stencil"] = None
         return state
@@ -1418,6 +1423,16 @@ class HealPixConv(nn.Module):
             self._gmap = build_gather_map(self._tap_idx, self._tap_w, self.K)
         return self._gmap
 
+    def _cuda_map(self, shared):
+        """Transposed stencil of the "cuda" backend (cached per ``shared``)."""
+        c = self._cmap
+        if c is None or c["dev"] != self._tap_idx.device or c["dtype"] != self._tap_w.dtype:
+            c = self._cmap = {"dev": self._tap_idx.device, "dtype": self._tap_w.dtype}
+        m = c.get(bool(shared))
+        if m is None:
+            m = c[bool(shared)] = build_cuda_map(self._tap_idx, self._tap_w, self.K, shared)
+        return m
+
     def _csr_geometry(self):
         """CSR form of the geometry, for the PyTorch backend on CPU (cached)."""
         c = self._csr
@@ -1432,6 +1447,7 @@ class HealPixConv(nn.Module):
             transposed=self._transposed_map,
             gather_map=self._gather_map,
             csr=self._csr_geometry,
+            cuda_map=self._cuda_map,
         )
 
     # ------------------------------------------------------------------
