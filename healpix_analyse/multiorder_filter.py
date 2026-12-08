@@ -72,8 +72,7 @@ import numpy as np
 from healpix_geo import nested
 from healpix_geo import zuniq as zuniq_codes
 
-from healpix_analyse._ellipsoid import canonicalize_ellipsoid
-from healpix_analyse._neighbourhood import _wgs84_distance
+from healpix_analyse._ellipsoid import canonicalize_ellipsoid, geodesic_m
 from healpix_analyse._topology import nested_neighbours
 from healpix_analyse.radial_filter import (
     FilterOperator,
@@ -516,7 +515,7 @@ def _obstacle_search(
         first, second = first[keep], second[keep]
         edge = np.ones(first.size, dtype=bool)
     lon, lat = _centres(levels, cell_ids, ellipsoid)
-    length = _wgs84_distance(lon[first], lat[first], lon[second], lat[second])
+    length = geodesic_m(lon[first], lat[first], lon[second], lat[second], ellipsoid)
     ok = _passable(first, second, edge, blocked_mask)
     # D0: every leaf passable, but the corner rule still applies (a corner
     # contact needs a common leaf), so a hole is no barrier in lattice mode
@@ -586,7 +585,7 @@ def _obstacle_search(
     if lattice:
         d_free = np.concatenate(df_l) if df_l else empty
         df_l.clear()
-        straight = _wgs84_distance(lon[rows_a], lat[rows_a], lon[columns_a], lat[columns_a])
+        straight = geodesic_m(lon[rows_a], lat[rows_a], lon[columns_a], lat[columns_a], ellipsoid)
         with np.errstate(invalid="ignore", divide="ignore"):
             distance_a = np.where(rows_a == columns_a, 0.0, straight * d_open / d_free)
         del straight

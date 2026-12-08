@@ -304,12 +304,14 @@ def _pair_table(distances):
     }
 
 
-def test_wgs84_and_sphere_differ_only_through_the_centres():
-    """Both use WGS84 geodesics for the edge lengths; the ellipsoid of the
-    HEALPix grid only moves the centres (geodetic against authalic latitude,
-    up to 0.13 degree).  The graph is the same; a hop between two leaves is
-    the WGS84 geodesic between the centres of the chosen ellipsoid; and the
-    two sets of distances differ by far less than the shift of the centres."""
+def test_wgs84_and_sphere_follow_their_own_ellipsoid():
+    """The ellipsoid sets the centres (geodetic against authalic latitude, up
+    to 0.13 degree) and the geodesic of every hop: a hop between two leaves is
+    the geodesic, on that ellipsoid, between the centres of that ellipsoid
+    (healpix_geo's sphere has radius 6 370 997 m).  The graph is the same and
+    the two sets of distances differ by less than one percent."""
+    from healpix_analyse._ellipsoid import geod_of
+
     levels, ids = _mixed(10)
     radius = 4.0 * CELL
     tables = {}
@@ -328,7 +330,7 @@ def test_wgs84_and_sphere_differ_only_through_the_centres():
             x, y = nested.healpix_to_lonlat(ids[m], int(level), ellipsoid=name)
             lon[m], lat[m] = np.asarray(x), np.asarray(y)
         for a, b in list(zip(first.tolist(), second.tolist()))[::37]:
-            want = _WGS84.inv(lon[a], lat[a], lon[b], lat[b])[2]
+            want = geod_of(name).inv(lon[a], lat[a], lon[b], lat[b])[2]
             assert tables[name][(a, b)] == pytest.approx(want, rel=1e-9)
     wgs84, sphere = tables["WGS84"], tables["sphere"]
     both = sorted(set(wgs84) & set(sphere))
@@ -338,9 +340,9 @@ def test_wgs84_and_sphere_differ_only_through_the_centres():
     b = np.array([sphere[k] for k in both])
     assert np.any(a != b)  # the ellipsoid is not ignored
     off = a > 0
-    # measured 2.5e-3 at the worst pair (a short one); the centres move by
-    # about 0.1 degree here, that is 11 km, and the shift is nearly uniform
-    assert np.max(np.abs(a[off] - b[off]) / a[off]) < 5e-3
+    # the radii differ by up to 0.3 % (6 357 to 6 378 km against 6 371 km) and
+    # the centres move by about 0.1 degree here
+    assert np.max(np.abs(a[off] - b[off]) / a[off]) < 1e-2
     # the operators differ little, and are both exactly conserving
     for name in ("WGS84", "sphere"):
         op = multiorder_filter_operator(levels, ids, sigma_m=CELL, ellipsoid=name)

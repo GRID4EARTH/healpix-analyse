@@ -54,9 +54,8 @@ from dataclasses import dataclass
 import numpy as np
 from healpix_geo import nested
 from healpix_geo import zuniq as zuniq_codes
-from pyproj import Geod
 
-from healpix_analyse._ellipsoid import canonicalize_ellipsoid
+from healpix_analyse._ellipsoid import canonicalize_ellipsoid, geod_of
 from healpix_analyse.leaf_set import leaves_containing
 
 __all__ = [
@@ -139,7 +138,7 @@ def _check_ellipsoid(ellipsoid) -> str:
     name = canonicalize_ellipsoid(ellipsoid)
     try:
         nested.healpix_to_lonlat(np.zeros(1, dtype=np.uint64), 0, ellipsoid=name)
-        Geod(ellps=name)
+        geod_of(name)
     except Exception as exc:
         raise ValueError(f"unknown ellipsoid: {ellipsoid!r}") from exc
     return name
@@ -451,7 +450,7 @@ def _pixel_diagonal_m(lon, lat, ellipsoid):
         a, b = (lon[:-1][::sy], lat[:-1][::sy]), (lon[1:][::sy], lat[1:][::sy])
     else:
         return np.inf
-    d = Geod(ellps=ellipsoid).inv(a[0].ravel(), a[1].ravel(), b[0].ravel(), b[1].ravel())[2]
+    d = geod_of(ellipsoid).inv(a[0].ravel(), a[1].ravel(), b[0].ravel(), b[1].ravel())[2]
     d = d[np.isfinite(d)]
     return float(d.max()) if d.size else np.inf
 
@@ -831,7 +830,7 @@ def raster_to_leaves(
             usable = np.flatnonzero(np.isfinite(lon) & np.isfinite(lat))
             if usable.size == 0:
                 raise ValueError("The raster has no finite pixel centre.")
-            geod = Geod(ellps=ellipsoid)
+            geod = geod_of(ellipsoid)
             tree = _point_index(_ecef(lon[usable], lat[usable], geod))
             idx, d = _nearest_from_trees(
                 [(usable, tree)], lon, lat, _ecef(clon, clat, geod), clon, clat, geod, candidates
@@ -1085,7 +1084,7 @@ def field_to_leaves(
         need = np.ones((t_n, nl), dtype=bool)
 
     if need is not None and need.any():
-        geod = Geod(ellps=ellipsoid)
+        geod = geod_of(ellipsoid)
         cell_lon, cell_lat = (
             np.asarray(c)
             for c in nested.healpix_to_lonlat(
