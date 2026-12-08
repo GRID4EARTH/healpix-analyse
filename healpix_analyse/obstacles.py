@@ -35,6 +35,7 @@ is an optional dependency, needed by the polygon functions only:
 
 from __future__ import annotations
 
+import heapq
 import warnings
 
 import numpy as np
@@ -79,12 +80,65 @@ def _shapely():
     return shapely
 
 
-def _scipy_graph():
-    try:
-        from scipy.sparse import csgraph
-    except ImportError as exc:  # pragma: no cover - depends on the environment
-        raise ImportError("this function needs SciPy (pip install scipy).") from exc
-    return csgraph
+def _components(n, first, second):
+    """Connected-component label of each of ``n`` nodes of an undirected graph.
+
+    Returns ``(count, label)`` with labels ``0 .. count - 1`` in the order of
+    the smallest node of each component.  Each round hooks the larger root of
+    every edge onto the smaller one, then compresses the paths fully; it stops
+    when no edge joins two roots (a few rounds).
+    """
+    label = np.arange(n, dtype=np.int64)
+    a = np.asarray(first, dtype=np.int64)
+    b = np.asarray(second, dtype=np.int64)
+    while a.size:
+        ra, rb = label[a], label[b]
+        differ = ra != rb
+        if not differ.any():
+            break
+        a, b, ra, rb = a[differ], b[differ], ra[differ], rb[differ]
+        np.minimum.at(label, np.maximum(ra, rb), np.minimum(ra, rb))
+        while True:
+            jumped = label[label]
+            if np.array_equal(jumped, label):
+                break
+            label = jumped
+    if not n:
+        return 0, label
+    _, label = np.unique(label, return_inverse=True)
+    return int(label.max()) + 1, label.reshape(-1)
+
+
+def _nearest_source(n, first, second, length, sources):
+    """For each node, the nearest of ``sources`` along the graph (``-1``: none).
+
+    Multi-source Dijkstra on the undirected graph with edge lengths ``length``;
+    ties go to the source reached first.
+    """
+    tail = np.concatenate([first, second])
+    order = np.argsort(tail, kind="stable")
+    tail = tail[order]
+    head = np.concatenate([second, first])[order].tolist()
+    weight = np.concatenate([length, length])[order].tolist()
+    start = np.searchsorted(tail, np.arange(n + 1)).tolist()
+    dist = [np.inf] * n
+    owner = [-1] * n
+    heap = []
+    for src in np.asarray(sources, dtype=np.int64).tolist():
+        if owner[src] < 0:
+            dist[src], owner[src] = 0.0, src
+            heap.append((0.0, src))
+    heapq.heapify(heap)
+    while heap:
+        d, u = heapq.heappop(heap)
+        if d > dist[u]:
+            continue
+        for e in range(start[u], start[u + 1]):
+            v, nd = head[e], d + weight[e]
+            if nd < dist[v]:
+                dist[v], owner[v] = nd, owner[u]
+                heapq.heappush(heap, (nd, v))
+    return np.asarray(owner, dtype=np.int64)
 
 
 def _polygon_union(polygons, name):
@@ -682,12 +736,7 @@ def reachable_leaves(
     ------
     ValueError
         When the point lies in no leaf or in a leaf that is not open.
-    ImportError
-        Without SciPy (``pip install scipy``).
     """
-    csgraph = _scipy_graph()
-    from scipy.sparse import coo_matrix
-
     levels, cell_ids = _resolve_leaves(levels, cell_ids, zuniq, balanced=False)
     ellipsoid = _ellipsoid_name(ellipsoid)
     n = levels.size
@@ -703,8 +752,7 @@ def reachable_leaves(
     is_open = share > 0
     is_open[first] = True
     is_open[second] = True
-    graph = coo_matrix((np.ones(first.size), (first, second)), shape=(n, n)).tocsr()
-    count, label = csgraph.connected_components(graph, directed=False)
+    count, label = _components(n, first, second)
     if containing is None:
         weight = leaf_area(levels, ellipsoid=ellipsoid)
         if open_fraction is not None:
@@ -733,38 +781,147 @@ def reachable_leaves(
 # ---------------------------------------------------------------------------
 
 
+_DENSE_MAX = 4000  # free leaves up to which the Laplacian system is solved densely
+_CG_RTOL = 1e-13  # relative residual of the conjugate gradient
+
+
 def _factorised_solver(n, first, second, weight, fixed):
-    """Solver of the graph Laplacian with fixed nodes, factorised once.
+    """Solver of the graph Laplacian with fixed nodes, prepared once.
 
     Returns ``solve(values)`` for ``values`` of shape ``(len(fixed),)`` or
     ``(len(fixed), m)``: the harmonic field over the leaves, ``nan`` where no
     fixed node reaches (the fixed nodes keep their values).
-    """
-    from scipy.sparse import coo_matrix, diags
-    from scipy.sparse.linalg import splu
 
-    csgraph = _scipy_graph()
-    w = coo_matrix((weight, (first, second)), shape=(n, n))
-    w = (w + w.T).tocsr()
-    laplacian = (diags(np.asarray(w.sum(axis=1)).ravel()) - w).tocsr()
-    _, label = csgraph.connected_components(w, directed=False)
+    The reduced Laplacian ``L_FF`` of the free nodes that a fixed node reaches
+    is symmetric positive definite.  With SciPy it is factorised once
+    (``scipy.sparse.linalg.splu``, fast on any size).  Without SciPy, up to
+    ``_DENSE_MAX`` free nodes it is factorised densely (Cholesky,
+    ``torch.linalg``); above, each solve runs a conjugate gradient with a
+    diagonal (Jacobi) preconditioner, all right-hand sides at once, to a
+    relative residual of ``_CG_RTOL``: exact to that tolerance, but its
+    iterations grow with the length of the network (seconds for a river of
+    10**4 leaves), so a ``UserWarning`` suggests installing SciPy.
+    """
+    first = np.asarray(first, dtype=np.int64)
+    second = np.asarray(second, dtype=np.int64)
+    weight = np.asarray(weight, dtype=np.float64)
+    fixed = np.asarray(fixed, dtype=np.int64)
+    _, label = _components(n, first, second)
     reached = np.zeros(label.max() + 1 if n else 0, dtype=bool)
     reached[label[fixed]] = True
     is_fixed = np.zeros(n, dtype=bool)
     is_fixed[fixed] = True
     free = np.flatnonzero(~is_fixed & reached[label])
-    lu = None
-    if free.size:
-        rows = laplacian[free]
-        coupling = rows[:, fixed]
-        lu = splu(rows[:, free].tocsc())
+    degree = np.bincount(first, weight, n) + np.bincount(second, weight, n)
+    position = np.full(n, -1, dtype=np.int64)
+    position[free] = np.arange(free.size)
+    slot = np.full(n, -1, dtype=np.int64)
+    slot[fixed] = np.arange(fixed.size)
+    # couplings free-free (both directions) and free-fixed, as (row, column, weight)
+    pf, ps = position[first], position[second]
+    both = (pf >= 0) & (ps >= 0)
+    rows = np.concatenate([pf[both], ps[both]])
+    cols = np.concatenate([ps[both], pf[both]])
+    vals = np.concatenate([weight[both], weight[both]])
+    to_fixed_r = np.concatenate([pf[(pf >= 0) & is_fixed[second]], ps[(ps >= 0) & is_fixed[first]]])
+    to_fixed_c = np.concatenate(
+        [slot[second[(pf >= 0) & is_fixed[second]]], slot[first[(ps >= 0) & is_fixed[first]]]]
+    )
+    to_fixed_v = np.concatenate(
+        [weight[(pf >= 0) & is_fixed[second]], weight[(ps >= 0) & is_fixed[first]]]
+    )
+    diag = degree[free]
+    m = free.size
+
+    def rhs(values):
+        b = np.zeros((m,) + values.shape[1:])
+        np.add.at(
+            b, to_fixed_r, to_fixed_v.reshape((-1,) + (1,) * (values.ndim - 1)) * values[to_fixed_c]
+        )
+        return b
+
+    try:
+        from scipy.sparse import coo_matrix
+        from scipy.sparse.linalg import splu
+    except ImportError:
+        splu = None
+    if m and splu is not None:
+        reduced = coo_matrix(
+            (
+                np.concatenate([-vals, diag]),
+                (np.concatenate([rows, np.arange(m)]), np.concatenate([cols, np.arange(m)])),
+            ),
+            shape=(m, m),
+        ).tocsc()
+        lu = splu(reduced)
+
+        def inner(b):
+            return lu.solve(np.ascontiguousarray(b))
+
+    elif 0 < m <= _DENSE_MAX:
+        import torch
+
+        dense = np.zeros((m, m))
+        np.add.at(dense, (rows, cols), -vals)
+        dense[np.arange(m), np.arange(m)] += diag
+        chol = torch.linalg.cholesky(torch.from_numpy(dense))
+
+        def inner(b):
+            x = torch.cholesky_solve(torch.from_numpy(b.reshape(m, -1)), chol)
+            return x.numpy().reshape(b.shape)
+
+    else:
+        if m:
+            warnings.warn(
+                f"interpolate_around_obstacles: {m} leaves to solve without SciPy; the "
+                "conjugate gradient used instead is exact but slow on long rivers "
+                "(pip install scipy).",
+                UserWarning,
+                stacklevel=3,
+            )
+
+        def apply(x):
+            y = diag.reshape((-1,) + (1,) * (x.ndim - 1)) * x
+            np.subtract.at(y, rows, vals.reshape((-1,) + (1,) * (x.ndim - 1)) * x[cols])
+            return y
+
+        def inner(b):
+            shape = (-1,) + (1,) * (b.ndim - 1)
+            inv = (1.0 / diag).reshape(shape)
+            x = np.zeros_like(b)
+            r = b.copy()
+            z = inv * r
+            p = z.copy()
+            rz = np.sum(r * z, axis=0)
+            norm_b = np.sqrt(np.sum(b * b, axis=0))
+            target = _CG_RTOL * np.where(norm_b > 0, norm_b, 1.0)
+            for _ in range(10 * m + 100):
+                if np.all(np.sqrt(np.sum(r * r, axis=0)) <= target):
+                    break
+                q = apply(p)
+                alpha = rz / np.where(np.sum(p * q, axis=0) != 0, np.sum(p * q, axis=0), 1.0)
+                x += alpha * p
+                r -= alpha * q
+                z = inv * r
+                rz_new = np.sum(r * z, axis=0)
+                beta = rz_new / np.where(rz != 0, rz, 1.0)
+                p = z + beta * p
+                rz = rz_new
+            else:  # pragma: no cover - not reached on a connected Laplacian
+                warnings.warn(
+                    "interpolate_around_obstacles: the conjugate gradient did not "
+                    "converge; the result is approximate.",
+                    RuntimeWarning,
+                    stacklevel=4,
+                )
+            return x
 
     def solve(values):
         values = np.asarray(values, dtype=np.float64)
         out = np.full((n,) + values.shape[1:], np.nan)
         out[fixed] = values
-        if lu is not None:
-            out[free] = lu.solve(np.ascontiguousarray(-(coupling @ values)))
+        if m:
+            out[free] = inner(rhs(values))
         return out
 
     return solve
@@ -921,9 +1078,6 @@ def interpolate_around_obstacles(
         For inconsistent inputs, a known value that is ``nan`` or infinite
         (the message names the station), or a blocked known leaf.
     """
-    csgraph = _scipy_graph()
-    from scipy.sparse import coo_matrix
-
     levels, cell_ids = _resolve_leaves(levels, cell_ids, zuniq, balanced=False)
     ellipsoid = _ellipsoid_name(ellipsoid)
     n = levels.size
@@ -997,10 +1151,7 @@ def interpolate_around_obstacles(
     angle = np.angle(values)
     unwrapped = np.zeros(known.size)
     if phased.size:
-        graph = coo_matrix((length, (first, second)), shape=(n, n)).tocsr()
-        _, _, nearest = csgraph.dijkstra(
-            graph, directed=False, indices=known[phased], min_only=True, return_predecessors=True
-        )
+        nearest = _nearest_source(n, first, second, length, known[phased])
         slot = np.full(n, -1, dtype=np.int64)
         slot[known[phased]] = np.arange(phased.size)
         owner = np.where(nearest >= 0, slot[np.maximum(nearest, 0)], -1)
