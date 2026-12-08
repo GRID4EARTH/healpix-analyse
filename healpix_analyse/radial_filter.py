@@ -1296,9 +1296,15 @@ def transpose_filter_operator(operator: FilterOperator) -> FilterOperator:
     elif not np.issubdtype(column_indices.dtype, np.integer):
         raise ValueError("'column_indices' must be an integer array.")
     column_indices = column_indices.astype(np.int64, copy=False)
+    if weights.ndim == 0:  # a scalar weight, as the gather path accepts
+        weights = np.full(column_indices.shape, weights)
     n_rows = row_offsets.size - 1
-    if n_rows < 0 or column_indices.shape != weights.shape:
+    if row_offsets.ndim != 1 or n_rows < 0 or column_indices.shape != weights.shape:
         raise ValueError("The operator arrays are inconsistent.")
+    if not np.issubdtype(row_offsets.dtype, np.integer):
+        raise ValueError("'row_offsets' must be an integer array.")
+    if row_offsets[0] != 0 or np.any(row_offsets[1:] < row_offsets[:-1]):
+        raise ValueError("'row_offsets' must be non-decreasing and start at 0.")
     if row_offsets[-1] != column_indices.size:
         raise ValueError("'row_offsets' does not match 'column_indices'.")
     if column_indices.size and (column_indices.min() < 0 or column_indices.max() >= int(n_columns)):
@@ -1643,7 +1649,8 @@ class FilterOperatorCSR:
         if self._empty.any():
             out = np.where(self._empty, 0, out)
         out = out.astype(np.result_type(dt, np.complex64) if cplx else dt, copy=False)
-        return torch.from_numpy(out) if is_torch else out
+        # torch input comes back on its device, as with the gather path
+        return torch.from_numpy(out).to(values.device) if is_torch else out
 
 
 def filter_operator_csr(

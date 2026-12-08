@@ -152,3 +152,16 @@ def test_invalid_operators_are_refused():
         transpose_filter_operator(op._replace(row_offsets=op.row_offsets[:-1]))
     with pytest.raises(ValueError, match="inconsistent"):
         transpose_filter_operator(op._replace(weights=op.weights[:-1]))
+
+
+def test_transpose_takes_a_scalar_weight_and_checks_the_offsets():
+    offsets = np.array([0, 2, 3])
+    cols = np.array([0, 2, 1])
+    scalar = transpose_filter_operator((offsets, cols, np.float64(0.5), 3))
+    full = transpose_filter_operator((offsets, cols, np.full(3, 0.5), 3))
+    for a, b in zip(scalar, full):
+        np.testing.assert_array_equal(np.asarray(a), np.asarray(b))
+    with pytest.raises(ValueError, match="start at 0"):
+        transpose_filter_operator((np.array([1, 2, 3]), cols, np.ones(3), 3))
+    with pytest.raises(ValueError, match="non-decreasing"):
+        transpose_filter_operator((np.array([0, 3, 2, 3]), cols, np.ones(3), 3))

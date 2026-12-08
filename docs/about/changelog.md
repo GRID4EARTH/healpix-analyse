@@ -43,7 +43,10 @@
   `field_to_leaves` on (200, 10^6) float32 (763 MiB), outputs included: 181 MiB
   (`"parent"`), 334 MiB (with `fallback`), 293 MiB (`"nearest"`); the cost of the
   nearest search grows with the number of distinct usable-cell patterns (about
-  0.2 to 0.6 s each on 10^6 cells when every row differs a lot).
+  0.2 to 0.6 s each on 10^6 cells when every row differs a lot). These timings
+  use SciPy's k-d tree; without SciPy the nearest search uses an exact NumPy
+  index that is several hundred times slower on large sets (with a
+  `UserWarning` above 10^5 points).
 - Builders of mixed-level leaf sets, exported from the package, with nothing
   specific to a field of study: `optimal_leaves` (the quad-tree that minimises
   `sum(cost) + penalty * n_leaves`, by dynamic programming, with an exact
@@ -131,25 +134,10 @@
     edge-list reference in float64.
 
 ### Changed
-- SciPy is no longer needed by the leaf-set functions: `reachable_leaves` and
-  the phase unwrapping of `interpolate_around_obstacles` use NumPy (union-find,
-  heap Dijkstra); `field_to_leaves` and `raster_to_leaves` use SciPy's k-d tree
-  when installed and otherwise an exact NumPy hash-grid search (slower on large
-  sets, with a `UserWarning` above 10^5 points).
 - `multiorder_filter_operator`: `wet_fraction` and `water_contacts` are renamed
   `open_fraction` and `passages`, as in the new obstacle functions (the module
   is for any place that cannot be crossed, not only land for water). The old
   names still work, with a `DeprecationWarning`.
-- `interpolate_around_obstacles` (review fixes): the conductance of a contact is now
-  `width / length` (shared edge on the ellipsoid, cut to the open width of a river
-  narrower than the edge; new optional `open_fraction=`) instead of `1 / length`,
-  so a channel crossing a level change is linear in distance (mid-channel value
-  66 became 50 in a 45 km test) and the result no longer depends on leaf size; a
-  `nan` or infinite known value raises a `ValueError` that names the station; a
-  known leaf with no passage gives a `UserWarning`; the amplitude and the
-  phase of complex values share one sparse factorisation (`splu`). The docstring
-  of `open_fraction_from_polygons` now says to pass the open subset, not the
-  whole set with `blocked`.
 - The duplicate, overlap and 2:1 error messages of the multi-order functions
   now name the first leaves at fault in input order (level, id, position).
 - `multiorder_filter_operator`, `multiorder_obstacle_distances` and the
@@ -164,7 +152,6 @@
 - `multiorder_filter_operator` is now built from
   `multiorder_obstacle_distances` and `multiorder_filter_operator_from_distances`;
   its results are unchanged.
-
 - `HealPixConv` and `HealPixConvTranspose` on CPU in float32 and float64 (#131).
   - The PyTorch backend now runs every stencil tap as a sparse CSR matrix
     product (`torch.sparse.mm`), with the 4 bilinear neighbours and their

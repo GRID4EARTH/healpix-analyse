@@ -473,3 +473,15 @@ def test_the_contact_warning_points_at_the_caller(through):
     with pytest.warns(UserWarning, match="passages") as record:
         build()
     assert re.search(r"test_multiorder_distances\.py$", record[0].filename)
+
+
+def test_load_accepts_the_name_given_to_save(tmp_path):
+    """save("x") writes x.npz; load("x") reads it back."""
+    levels, ids = _uniform(3)
+    distances = multiorder_obstacle_distances(levels, ids, max_distance_m=2.0 * CELL)
+    distances.save(str(tmp_path / "x"))
+    assert (tmp_path / "x.npz").exists()
+    back = MultiorderDistances.load(str(tmp_path / "x"))
+    np.testing.assert_array_equal(back.distance, distances.distance)
+    back = MultiorderDistances.load(tmp_path / "x")  # a Path too
+    np.testing.assert_array_equal(back.source, distances.source)

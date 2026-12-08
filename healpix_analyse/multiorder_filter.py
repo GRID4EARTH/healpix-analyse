@@ -65,6 +65,7 @@ pair for pair and weight for weight, also across the search limits of
 from __future__ import annotations
 
 import heapq
+import os
 import warnings
 from dataclasses import dataclass
 
@@ -661,7 +662,9 @@ class MultiorderDistances:
 
     Pairs are sorted by ``(target, source)`` and hold every pair of
     non-blocked leaves whose distance ``d`` does not exceed
-    ``max_distance_m``, including each leaf with itself (``d = 0``).
+    ``max_distance_m``, including each leaf with itself (``d = 0``); with
+    ``correction="lattice"``, less the pairs whose paths exceed the search
+    limits (see the module notes), as the operator does.
 
     Attributes
     ----------
@@ -797,7 +800,8 @@ class MultiorderDistances:
         -------
         sources, distance_m
             Positions of the leaves within ``max_distance_m`` of ``leaf``
-            (the leaf itself included, at ``0``), in increasing order, and
+            (the leaf itself included, at ``0``; with ``"lattice"``, those the
+            search limits keep), in increasing order, and
             the distance ``d`` to each, in metres (the one the kernel
             sees).  Empty for a blocked leaf.  With ``correction="lattice"``
             the value across an absent hole is the corrected straight
@@ -841,6 +845,13 @@ class MultiorderDistances:
         ``ValueError`` when the file is not such an object or lacks an array
         that its settings require.
         """
+        if (
+            isinstance(path, (str, os.PathLike))
+            and not os.path.exists(path)
+            and not os.fspath(path).endswith(".npz")
+            and os.path.exists(os.fspath(path) + ".npz")
+        ):
+            path = os.fspath(path) + ".npz"  # save() adds the suffix, so load() does too
         try:
             data = np.load(path, allow_pickle=False)
         except ValueError as error:
@@ -1076,8 +1087,10 @@ def multiorder_filter_operator_from_distances(
     The operator is the one :func:`multiorder_filter_operator` builds for the
     same leaves, ``sigma_m``, ``truncate`` and ``normalization`` and the
     settings stored in ``distances`` (``correction``, ``blocked``,
-    ``area_weights``, ``open_fraction``, ``passages``, ``ellipsoid``):
-    the same pairs in the same order, with weights that are bit-identical
+    ``area_weights``, ``open_fraction``, ``passages``, ``ellipsoid`` and
+    ``shortest_path``; note that the default ``shortest_path`` is ``"auto"``
+    here and ``"builtin"`` in :func:`multiorder_filter_operator`, and the two
+    searches may differ in the last bits): the same pairs in the same order, with weights that are bit-identical
     (the same floating-point operations on the same numbers).  That holds
     with holes in the set as well, see :class:`MultiorderDistances`.
 
