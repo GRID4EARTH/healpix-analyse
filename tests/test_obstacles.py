@@ -18,19 +18,19 @@ from pyproj import Geod
 from scipy.sparse import csr_matrix
 
 from healpix_analyse import (
-    interpolate_along_water,
+    interpolate_around_obstacles,
     leaf_adjacency,
     leaf_area,
     leaves_containing,
     multiorder_filter_operator,
-    multiorder_water_distances,
-    renumber_water_contacts,
-    water_component,
-    water_contacts_from_polygons,
-    water_fraction_from_mask,
-    water_fraction_from_polygons,
+    multiorder_obstacle_distances,
+    open_fraction_from_cells,
+    open_fraction_from_polygons,
+    passages_from_polygons,
+    reachable_leaves,
+    renumber_passages,
 )
-from healpix_analyse.water import _contact_widths
+from healpix_analyse.obstacles import _contact_widths
 
 shapely = pytest.importorskip("shapely")
 
@@ -73,7 +73,7 @@ def _edge_pairs(levels, ids):
 def test_fraction_conserves_polygon_area_on_the_ellipsoid():
     levels, ids = _region()
     box = shapely.box(8.3, 7.1, 26.9, 21.7)
-    fraction = water_fraction_from_polygons(levels, ids, polygons=box, refine=6)
+    fraction = open_fraction_from_polygons(levels, ids, open_polygons=box, refine=6)
     # densified boundary so that parallels are not replaced by geodesics
     lon = np.linspace(8.3, 26.9, 400)
     lat = np.linspace(7.1, 21.7, 400)
@@ -86,7 +86,7 @@ def test_fraction_conserves_polygon_area_on_the_ellipsoid():
 
 def test_fraction_inside_outside_and_range():
     levels, ids = _region()
-    fraction = water_fraction_from_polygons(levels, ids, polygons=shapely.box(0, 0, 40, 15))
+    fraction = open_fraction_from_polygons(levels, ids, open_polygons=shapely.box(0, 0, 40, 15))
     lon, lat = _centres(levels, ids)
     assert np.all((fraction >= 0) & (fraction <= 1))
     assert np.all(fraction[lat < 12.5] == 1.0)
@@ -97,8 +97,8 @@ def test_fraction_inside_outside_and_range():
 def test_fraction_converges_to_finer_sampling():
     levels, ids = _region()
     tri = shapely.Polygon([(6, 6), (28, 9), (15, 24)])
-    coarse = water_fraction_from_polygons(levels, ids, polygons=tri, refine=3)
-    fine = water_fraction_from_polygons(levels, ids, polygons=tri, refine=7)
+    coarse = open_fraction_from_polygons(levels, ids, open_polygons=tri, refine=3)
+    fine = open_fraction_from_polygons(levels, ids, open_polygons=tri, refine=7)
     assert np.abs(coarse - fine).max() < 0.15
     assert np.abs(coarse - fine).mean() < 0.02
     assert np.abs(coarse - fine).max() > 0.0  # the finer one differs: the test has teeth
@@ -107,8 +107,8 @@ def test_fraction_converges_to_finer_sampling():
 def test_fraction_merges_overlapping_polygons_and_accepts_lists():
     levels, ids = _region()
     a, b = shapely.box(5, 5, 20, 20), shapely.box(10, 5, 30, 25)
-    f_list = water_fraction_from_polygons(levels, ids, polygons=[a, b])
-    f_union = water_fraction_from_polygons(levels, ids, polygons=a.union(b))
+    f_list = open_fraction_from_polygons(levels, ids, open_polygons=[a, b])
+    f_union = open_fraction_from_polygons(levels, ids, open_polygons=a.union(b))
     np.testing.assert_array_equal(f_list, f_union)
     assert f_list.max() == 1.0
 
@@ -121,8 +121,8 @@ def test_fraction_from_polygons_is_the_mask_fraction_of_the_same_subcells():
     fine_ids = np.arange(12 * 4**fine_level, dtype=np.int64)
     x, y = nested.healpix_to_lonlat(fine_ids.astype(np.uint64), fine_level, ellipsoid="WGS84")
     wet = shapely.contains_xy(tri, x, y)
-    from_mask = water_fraction_from_mask(levels, ids, fine_ids, fine_level, wet)
-    from_polygon = water_fraction_from_polygons(levels, ids, polygons=tri, refine=refine)
+    from_mask = open_fraction_from_cells(levels, ids, fine_ids, fine_level, wet)
+    from_polygon = open_fraction_from_polygons(levels, ids, open_polygons=tri, refine=refine)
     sampled = from_polygon > 0.5 / 4**refine  # leaves above the floor are the sampled ones
     np.testing.assert_allclose(from_mask[sampled], from_polygon[sampled], atol=1e-12)
     assert 0 < from_mask.sum() < from_mask.size
@@ -134,27 +134,27 @@ def test_fraction_from_mask_counts_listed_water_only_and_mixed_levels():
     fine_level = 3
     fine_ids = np.array([0, 1, 2, 16, 17, 18, 19, 20, 21, 22, 23, 24])
     wet = np.array([1, 1, 0, 1, 0, 0, 1, 1, 1, 1, 1, 0], dtype=bool)
-    got = water_fraction_from_mask(levels, ids, fine_ids, fine_level, wet)
+    got = open_fraction_from_cells(levels, ids, fine_ids, fine_level, wet)
     # cell 0 at level 1 holds 16 level-3 cells: ids 0..15 (two listed wet: 0, 1);
     # level-2 cell 4 holds level-3 ids 16..19: wet are 16, 19; cell 5: 20..23 all wet;
     # cell 6: 24..27 not wet (24 listed dry, others unlisted); cell 7 unlisted.
     np.testing.assert_allclose(got, [2 / 16, 2 / 4, 1.0, 0.0, 0.0])
     with pytest.raises(ValueError, match="fine_level"):
-        water_fraction_from_mask(np.array([4]), np.array([0]), fine_ids, 3, wet)
+        open_fraction_from_cells(np.array([4]), np.array([0]), fine_ids, 3, wet)
 
 
 def test_fraction_from_mask_refuses_conflicts_and_out_of_range_ids():
     levels, ids = np.array([1]), np.array([0])
-    with pytest.raises(ValueError, match="both as water and as dry"):
-        water_fraction_from_mask(levels, ids, np.array([3, 3]), 2, np.array([True, False]))
+    with pytest.raises(ValueError, match="both as open and as an obstacle"):
+        open_fraction_from_cells(levels, ids, np.array([3, 3]), 2, np.array([True, False]))
     with pytest.raises(ValueError, match="out of range"):
-        water_fraction_from_mask(levels, ids, np.array([12 * 16]), 2, np.array([True]))
+        open_fraction_from_cells(levels, ids, np.array([12 * 16]), 2, np.array([True]))
     with pytest.raises(ValueError, match="out of range"):
-        water_fraction_from_mask(levels, ids, np.array([-1]), 2, np.array([True]))
+        open_fraction_from_cells(levels, ids, np.array([-1]), 2, np.array([True]))
     with pytest.raises(ValueError, match="required"):
-        water_fraction_from_mask(levels, ids)
+        open_fraction_from_cells(levels, ids)
     # a repeated id with the same value is fine
-    got = water_fraction_from_mask(levels, ids, np.array([3, 3]), 2, np.array([True, True]))
+    got = open_fraction_from_cells(levels, ids, np.array([3, 3]), 2, np.array([True, True]))
     np.testing.assert_allclose(got, [1 / 4])
 
 
@@ -162,27 +162,27 @@ def test_fraction_validation_and_api():
     levels, ids = _region()
     box = shapely.box(5, 5, 20, 20)
     with pytest.raises(ValueError, match="refine"):
-        water_fraction_from_polygons(levels, ids, polygons=box, refine=-1)
+        open_fraction_from_polygons(levels, ids, open_polygons=box, refine=-1)
     with pytest.raises(ValueError, match="29"):
-        water_fraction_from_polygons(levels, ids, polygons=box, refine=25)
+        open_fraction_from_polygons(levels, ids, open_polygons=box, refine=25)
     with pytest.raises(TypeError, match="polygons"):
-        water_fraction_from_polygons(levels, ids, polygons=[1, 2])
-    with pytest.raises(ValueError, match="polygons.*required"):
-        water_fraction_from_polygons(levels, ids)
-    with pytest.raises(ValueError, match="polygons.*required"):
-        water_contacts_from_polygons(levels, ids)
+        open_fraction_from_polygons(levels, ids, open_polygons=[1, 2])
+    with pytest.raises(ValueError, match="exactly one of 'open_polygons'"):
+        open_fraction_from_polygons(levels, ids)
+    with pytest.raises(ValueError, match="exactly one of 'open_polygons'"):
+        passages_from_polygons(levels, ids)
     # any spelling of the ellipsoid
     np.testing.assert_array_equal(
-        water_fraction_from_polygons(levels, ids, polygons=box, ellipsoid="wgs84"),
-        water_fraction_from_polygons(levels, ids, polygons=box, ellipsoid="WGS84"),
+        open_fraction_from_polygons(levels, ids, open_polygons=box, ellipsoid="wgs84"),
+        open_fraction_from_polygons(levels, ids, open_polygons=box, ellipsoid="WGS84"),
     )
     zuniq = np.asarray(nested.to_zuniq(ids.astype(np.uint64), levels.astype(np.uint8)))
     np.testing.assert_array_equal(
-        water_fraction_from_polygons(zuniq=zuniq, polygons=box),
-        water_fraction_from_polygons(levels, ids, polygons=box),
+        open_fraction_from_polygons(zuniq=zuniq, open_polygons=box),
+        open_fraction_from_polygons(levels, ids, open_polygons=box),
     )
     with pytest.raises(ValueError, match="not both"):
-        water_fraction_from_polygons(levels, ids, zuniq=zuniq, polygons=box)
+        open_fraction_from_polygons(levels, ids, zuniq=zuniq, open_polygons=box)
 
 
 def test_fractions_do_not_need_a_balanced_set_but_refuse_overlaps():
@@ -191,16 +191,16 @@ def test_fractions_do_not_need_a_balanced_set_but_refuse_overlaps():
     unbalanced_levels = np.concatenate([levels[1:], np.full(16, LEVEL + 2)])
     unbalanced_ids = np.concatenate([ids[1:], grand])
     box = shapely.box(0, 0, 40, 15)
-    water_fraction_from_polygons(unbalanced_levels, unbalanced_ids, polygons=box)
-    water_fraction_from_mask(unbalanced_levels, unbalanced_ids, grand, LEVEL + 2, grand >= 0)
+    open_fraction_from_polygons(unbalanced_levels, unbalanced_ids, open_polygons=box)
+    open_fraction_from_cells(unbalanced_levels, unbalanced_ids, grand, LEVEL + 2, grand >= 0)
     with pytest.raises(ValueError, match="2:1"):
-        water_contacts_from_polygons(unbalanced_levels, unbalanced_ids, polygons=box)
+        passages_from_polygons(unbalanced_levels, unbalanced_ids, open_polygons=box)
     twice = np.concatenate([ids, ids[:1]])
     with pytest.raises(ValueError, match="duplicate"):
-        water_fraction_from_polygons(np.full(twice.size, LEVEL), twice, polygons=box)
+        open_fraction_from_polygons(np.full(twice.size, LEVEL), twice, open_polygons=box)
     inside = np.concatenate([levels, [LEVEL + 1]]), np.concatenate([ids, [ids[0] * 4]])
     with pytest.raises(ValueError, match="overlap"):
-        water_fraction_from_polygons(*inside, polygons=box)
+        open_fraction_from_polygons(*inside, open_polygons=box)
 
 
 # ---------------------------------------------------------------------------
@@ -246,7 +246,7 @@ def _mixed_region():
 def test_river_narrower_than_a_leaf_joins_the_leaves_it_crosses(mixed):
     levels, ids = _mixed_region() if mixed else _region()
     expected = _owner_pairs(levels, ids)
-    first, second = water_contacts_from_polygons(levels, ids, polygons=RIVER)
+    first, second = passages_from_polygons(levels, ids, open_polygons=RIVER)
     got = _pairs(first, second)
     assert len(expected) > 15
     assert got == expected
@@ -260,7 +260,7 @@ def test_river_narrower_than_a_leaf_joins_the_leaves_it_crosses(mixed):
 @pytest.mark.parametrize("mixed", [False, True])
 def test_water_everywhere_joins_every_edge_pair_and_no_corner_pair(mixed):
     levels, ids = _mixed_region() if mixed else _region()
-    first, second = water_contacts_from_polygons(levels, ids, polygons=shapely.box(0, 0, 40, 40))
+    first, second = passages_from_polygons(levels, ids, open_polygons=shapely.box(0, 0, 40, 40))
     adj = leaf_adjacency(levels, ids)
     assert _pairs(first, second) == _edge_pairs(levels, ids)
     assert len(adj[0]) > len(first)  # corner contacts exist and are left out
@@ -274,28 +274,28 @@ def test_narrow_river_end_to_end_fraction_contacts_distances_operator(width):
     river = _river(width)
     owner = _owners_along_river(levels, ids)
     crossed = np.unique(owner[owner >= 0])
-    fraction = water_fraction_from_polygons(levels, ids, polygons=river)
+    fraction = open_fraction_from_polygons(levels, ids, open_polygons=river)
     # every leaf the river crosses is wet, however narrow the river is
     assert fraction[crossed].min() > 0
     wet = fraction > 0
     assert set(np.flatnonzero(wet)) >= set(crossed.tolist())
     assert wet.sum() <= crossed.size + 3
-    contacts = water_contacts_from_polygons(levels, ids, polygons=river)
+    contacts = passages_from_polygons(levels, ids, open_polygons=river)
     got = _pairs(*contacts)
     expected = _owner_pairs(levels, ids)
     assert expected <= got
     if width < 0.005:
         assert got == expected
     # the pipeline of the documentation: keep the wet leaves, renumber, distances, operator
-    (first, second), new = renumber_water_contacts(contacts, wet)
+    (first, second), new = renumber_passages(contacts, wet)
     sub_levels, sub_ids, sub_fraction = levels[wet], ids[wet], fraction[wet]
     assert first.size >= crossed.size - 1  # the leaves are joined along the river
-    distances = multiorder_water_distances(
+    distances = multiorder_obstacle_distances(
         sub_levels,
         sub_ids,
         max_distance_m=4e6,
-        wet_fraction=sub_fraction,
-        water_contacts=(first, second),
+        open_fraction=sub_fraction,
+        passages=(first, second),
     )
     start = int(new[crossed[0]])
     reached, metres = distances.distances_from(start)
@@ -305,8 +305,8 @@ def test_narrow_river_end_to_end_fraction_contacts_distances_operator(width):
         sub_levels,
         sub_ids,
         sigma_m=2e5,
-        wet_fraction=sub_fraction,
-        water_contacts=(first, second),
+        open_fraction=sub_fraction,
+        passages=(first, second),
     )
     matrix = csr_matrix(
         (operator.weights, operator.column_indices, operator.row_offsets),
@@ -327,7 +327,7 @@ def test_coast_with_a_closing_line_joins_sea_and_bay_not_dry_neighbours():
     sea = shapely.box(0, 0, 40, 12)
     bay = shapely.box(10, 12, 16, 20)  # closed to the sea by the line lat = 12
     polygons = [sea, bay]
-    first, second = water_contacts_from_polygons(levels, ids, polygons=polygons)
+    first, second = passages_from_polygons(levels, ids, open_polygons=polygons)
     got = _pairs(first, second)
     edge_pairs = _edge_pairs(levels, ids)
     for a, b in edge_pairs:
@@ -337,12 +337,12 @@ def test_coast_with_a_closing_line_joins_sea_and_bay_not_dry_neighbours():
             assert (a, b) not in got
         if lat[a] > 15 and lat[b] > 15 and (lon[a] > 20 or lon[b] < 6):  # land-land
             assert (a, b) not in got
-    fraction = water_fraction_from_polygons(levels, ids, polygons=polygons)
-    mask = water_component(
+    fraction = open_fraction_from_polygons(levels, ids, open_polygons=polygons)
+    mask = reachable_leaves(
         levels,
         ids,
-        wet_fraction=fraction,
-        water_contacts=(first, second),
+        open_fraction=fraction,
+        passages=(first, second),
         containing=(20.0, 6.0),
     )
     bay_leaf = int(leaves_containing(np.float64(13.0), np.float64(17.0), levels, ids))
@@ -354,14 +354,14 @@ def test_separated_pond_is_not_joined_to_the_sea():
     sea = shapely.box(0, 0, 40, 9)
     pond = shapely.box(10, 16, 16, 20)  # a leaf-wide strip of land lies between
     polygons = [sea, pond]
-    contacts = water_contacts_from_polygons(levels, ids, polygons=polygons)
-    fraction = water_fraction_from_polygons(levels, ids, polygons=polygons)
-    kw = {"wet_fraction": fraction, "water_contacts": contacts}
-    in_sea = water_component(levels, ids, containing=(20.0, 6.0), **kw)
+    contacts = passages_from_polygons(levels, ids, open_polygons=polygons)
+    fraction = open_fraction_from_polygons(levels, ids, open_polygons=polygons)
+    kw = {"open_fraction": fraction, "passages": contacts}
+    in_sea = reachable_leaves(levels, ids, containing=(20.0, 6.0), **kw)
     pond_leaf = int(leaves_containing(np.float64(13.0), np.float64(18.0), levels, ids))
     assert fraction[pond_leaf] > 0
     assert not in_sea[pond_leaf]
-    both = water_component(levels, ids, containing=(13.0, 18.0), **kw)
+    both = reachable_leaves(levels, ids, containing=(13.0, 18.0), **kw)
     assert both[pond_leaf] and not both[in_sea].any()
 
 
@@ -406,15 +406,15 @@ def test_two_water_bodies_touching_at_a_land_vertex_are_not_joined():
         perp = np.array([-d[1], d[0]])
         corners = [tuple(v), tuple(v + 0.75 * d + 0.18 * perp), tuple(v + 0.75 * d - 0.18 * perp)]
         triangles.append(shapely.Polygon(corners))
-    wet = water_fraction_from_polygons(levels, ids, polygons=triangles, refine=5)
+    wet = open_fraction_from_polygons(levels, ids, open_polygons=triangles, refine=5)
     others = [x for x in leaves if x not in diagonal]
     assert wet[list(diagonal)].min() > 0  # each leaf holds one body
     assert wet[others].max() == 0  # the other two leaves are dry
-    first, second = water_contacts_from_polygons(levels, ids, polygons=triangles)
+    first, second = passages_from_polygons(levels, ids, open_polygons=triangles)
     assert len(first) == 0
     # without the shortening of the edge ends, the vertex itself would meet the edges,
     # but water does not enter the leaf on the other side: still no pair
-    f0, s0 = water_contacts_from_polygons(levels, ids, polygons=triangles, end_margin=0.0)
+    f0, s0 = passages_from_polygons(levels, ids, open_polygons=triangles, end_margin=0.0)
     assert len(f0) == 0
     # a body that does enter the neighbouring leaf, touching the edge only at the vertex's end:
     # two triangles in the two leaves on one side of an edge, meeting at its end
@@ -428,20 +428,20 @@ def test_two_water_bodies_touching_at_a_land_vertex_are_not_joined():
                 [tuple(v), tuple(v + 0.75 * d + 0.18 * perp), tuple(v + 0.75 * d - 0.18 * perp)]
             )
         )
-    assert water_contacts_from_polygons(levels, ids, polygons=tri)[0].size == 0
-    assert water_contacts_from_polygons(levels, ids, polygons=tri, end_margin=0.0)[0].size >= 1
+    assert passages_from_polygons(levels, ids, open_polygons=tri)[0].size == 0
+    assert passages_from_polygons(levels, ids, open_polygons=tri, end_margin=0.0)[0].size >= 1
 
 
 def test_a_river_through_a_vertex_joins_the_leaves_around_it():
     levels, ids, leaves, diagonal, v = _vertex_scene()
     river = shapely.box(v[0] - 6, v[1] - 5e-4, v[0] + 6, v[1] + 5e-4)  # strictly covers v
-    first, second = water_contacts_from_polygons(levels, ids, polygons=river)
+    first, second = passages_from_polygons(levels, ids, open_polygons=river)
     around = {p for p in _edge_pairs(levels, ids) if p[0] in leaves and p[1] in leaves}
     assert len(around) == 4
     assert around <= _pairs(first, second)
     # a river that stops short of the vertex does not join the edge that ends there
     short = shapely.box(v[0] - 6, v[1] - 5e-4, v[0] - 1e-3, v[1] + 5e-4)
-    f2, s2 = water_contacts_from_polygons(levels, ids, polygons=short)
+    f2, s2 = passages_from_polygons(levels, ids, open_polygons=short)
     assert not (around <= _pairs(f2, s2))
 
 
@@ -450,43 +450,43 @@ def test_water_inside_one_leaf_joins_it_to_nobody():
     corners = np.asarray(nested.vertices(ids[:1].astype(np.uint64), LEVEL, ellipsoid="WGS84"))
     pond = shapely.Polygon(corners.reshape(2, 4).T).buffer(-0.2)
     assert not pond.is_empty
-    assert water_fraction_from_polygons(levels, ids, polygons=pond)[0] > 0
-    first, second = water_contacts_from_polygons(levels, ids, polygons=pond)
+    assert open_fraction_from_polygons(levels, ids, open_polygons=pond)[0] > 0
+    first, second = passages_from_polygons(levels, ids, open_polygons=pond)
     assert first.size == 0
     # a polygon lying along an edge, in one leaf only, joins no pair either
     lon, lat = _centres(levels, ids)
     side = shapely.Polygon(corners.reshape(2, 4).T).buffer(-0.001)
-    assert water_contacts_from_polygons(levels, ids, polygons=side)[0].size == 0
+    assert passages_from_polygons(levels, ids, open_polygons=side)[0].size == 0
 
 
 def test_contacts_validation_and_zuniq():
     levels, ids = _region()
     with pytest.raises(ValueError, match="edge_points"):
-        water_contacts_from_polygons(levels, ids, polygons=RIVER, edge_points=0)
+        passages_from_polygons(levels, ids, open_polygons=RIVER, edge_points=0)
     with pytest.raises(ValueError, match="end_margin"):
-        water_contacts_from_polygons(levels, ids, polygons=RIVER, end_margin=-0.1)
+        passages_from_polygons(levels, ids, open_polygons=RIVER, end_margin=-0.1)
     with pytest.raises(ValueError, match="end_margin"):  # 0.2 * 8 segments overshoots the edge
-        water_contacts_from_polygons(levels, ids, polygons=RIVER, end_margin=0.2)
-    water_contacts_from_polygons(levels, ids, polygons=RIVER, end_margin=0.1)
+        passages_from_polygons(levels, ids, open_polygons=RIVER, end_margin=0.2)
+    passages_from_polygons(levels, ids, open_polygons=RIVER, end_margin=0.1)
     zuniq = np.asarray(nested.to_zuniq(ids.astype(np.uint64), levels.astype(np.uint8)))
-    a = water_contacts_from_polygons(levels, ids, polygons=RIVER)
-    b = water_contacts_from_polygons(zuniq=zuniq, polygons=RIVER)
+    a = passages_from_polygons(levels, ids, open_polygons=RIVER)
+    b = passages_from_polygons(zuniq=zuniq, open_polygons=RIVER)
     np.testing.assert_array_equal(a[0], b[0])
     np.testing.assert_array_equal(a[1], b[1])
-    none = water_contacts_from_polygons(levels, ids, polygons=shapely.box(60, 60, 61, 61))
+    none = passages_from_polygons(levels, ids, open_polygons=shapely.box(60, 60, 61, 61))
     assert none[0].size == 0 and none[1].size == 0
 
 
 def test_renumber_water_contacts():
     contacts = (np.array([0, 1, 2, 4]), np.array([1, 2, 4, 5]))
     keep = np.array([False, True, True, False, True, True])
-    (first, second), new = renumber_water_contacts(contacts, keep)
+    (first, second), new = renumber_passages(contacts, keep)
     assert new.tolist() == [-1, 0, 1, -1, 2, 3]
     assert first.tolist() == [0, 1, 2] and second.tolist() == [1, 2, 3]
     with pytest.raises(ValueError, match="boolean"):
-        renumber_water_contacts(contacts, np.array([0, 1]))
+        renumber_passages(contacts, np.array([0, 1]))
     with pytest.raises(ValueError, match="positions"):
-        renumber_water_contacts((np.array([0]), np.array([9])), keep)
+        renumber_passages((np.array([0]), np.array([9])), keep)
 
 
 def test_shapely_missing_message(monkeypatch):
@@ -501,8 +501,8 @@ def test_shapely_missing_message(monkeypatch):
 
     levels, ids = _region()
     monkeypatch.setattr(builtins, "__import__", refuse)
-    with pytest.raises(ImportError, match=r"healpix-analyse\[water\]"):
-        water_fraction_from_polygons(levels, ids, polygons=RIVER)
+    with pytest.raises(ImportError, match=r"healpix-analyse\[obstacles\]"):
+        open_fraction_from_polygons(levels, ids, open_polygons=RIVER)
 
 
 # ---------------------------------------------------------------------------
@@ -524,9 +524,9 @@ def test_no_false_contacts_across_the_antimeridian_for_water_far_away():
     lon, _ = _centres(levels, ids)
     assert (lon > 0).any() and (lon < 0).any()
     far = shapely.box(140, 5, 145, 25)
-    first, second = water_contacts_from_polygons(levels, ids, polygons=far)
+    first, second = passages_from_polygons(levels, ids, open_polygons=far)
     assert first.size == 0
-    assert water_fraction_from_polygons(levels, ids, polygons=far).max() == 0.0
+    assert open_fraction_from_polygons(levels, ids, open_polygons=far).max() == 0.0
 
 
 def test_water_on_both_sides_of_the_antimeridian_joins_and_fills_straddling_leaves():
@@ -534,10 +534,10 @@ def test_water_on_both_sides_of_the_antimeridian_joins_and_fills_straddling_leav
     lon, lat = _centres(levels, ids)
     east = shapely.box(165, 8, 180, 22)
     west = shapely.box(-180, 8, -165, 22)  # the same band, split at the antimeridian
-    fraction = water_fraction_from_polygons(levels, ids, polygons=[east, west])
+    fraction = open_fraction_from_polygons(levels, ids, open_polygons=[east, west])
     inner = (lat > 11) & (lat < 19) & (np.abs(lon) > 169)
     assert np.all(fraction[inner] == 1.0)
-    first, second = water_contacts_from_polygons(levels, ids, polygons=[east, west])
+    first, second = passages_from_polygons(levels, ids, open_polygons=[east, west])
     pairs = _edge_pairs(levels, ids)
     wet_pairs = {p for p in pairs if inner[p[0]] and inner[p[1]]}
     assert wet_pairs <= _pairs(first, second)
@@ -545,7 +545,7 @@ def test_water_on_both_sides_of_the_antimeridian_joins_and_fills_straddling_leav
     assert across  # leaves on the two sides of the antimeridian are joined
     # the river version: a river along lat 14.9 through the antimeridian
     river = [shapely.box(165, 14.895, 180, 14.905), shapely.box(-180, 14.895, -165, 14.905)]
-    f2, s2 = water_contacts_from_polygons(levels, ids, polygons=river)
+    f2, s2 = passages_from_polygons(levels, ids, open_polygons=river)
     assert any((lon[a] > 0) != (lon[b] > 0) for a, b in zip(f2, s2))
 
 
@@ -555,8 +555,8 @@ def test_leaves_straddling_the_antimeridian_are_drawn_on_their_own_side():
     near = shapely.box(168, 5, 172, 25)  # a leaf drawn the long way round would cross it
     straddle = np.abs(lon) > 177.5
     assert straddle.any()
-    assert np.all(water_fraction_from_polygons(levels, ids, polygons=near)[straddle] == 0.0)
-    first, second = water_contacts_from_polygons(levels, ids, polygons=near)
+    assert np.all(open_fraction_from_polygons(levels, ids, open_polygons=near)[straddle] == 0.0)
+    first, second = passages_from_polygons(levels, ids, open_polygons=near)
     assert first.size > 0
     assert np.all(
         (lon[first] > 160) & (lon[first] < 176) & (lon[second] > 160) & (lon[second] < 176)
@@ -573,10 +573,10 @@ def test_leaves_around_the_zero_meridian_are_not_drawn_across_the_globe():
     lon, lat = _centres(levels, ids)
     assert (lon > 0).any() and (lon < 0).any()
     assert (
-        water_contacts_from_polygons(levels, ids, polygons=shapely.box(60, 5, 70, 25))[0].size == 0
+        passages_from_polygons(levels, ids, open_polygons=shapely.box(60, 5, 70, 25))[0].size == 0
     )
     far = shapely.box(60, 5, 70, 25)
-    assert water_fraction_from_polygons(levels, ids, polygons=far).max() == 0.0
+    assert open_fraction_from_polygons(levels, ids, open_polygons=far).max() == 0.0
     # a pond inside every leaf and a far river: a leaf side drawn the long way round
     # (360 degrees of longitude) would cross the river and join the ponds
     corners = np.asarray(nested.vertices(ids.astype(np.uint64), level, ellipsoid="WGS84"))
@@ -585,23 +585,23 @@ def test_leaves_around_the_zero_meridian_are_not_drawn_across_the_globe():
         ring = corners[:, k, :].T
         ring = np.column_stack([lon[k] + ((ring[:, 0] - lon[k] + 180) % 360 - 180), ring[:, 1]])
         ponds.append(shapely.Polygon(ring).buffer(-0.2))
-    assert water_contacts_from_polygons(levels, ids, polygons=[*ponds, far])[0].size == 0
+    assert passages_from_polygons(levels, ids, open_polygons=[*ponds, far])[0].size == 0
     inner = (lat > 11) & (lat < 19) & (np.abs(lon) < 8)
     band = shapely.box(-10, 8, 10, 22)
-    first, second = water_contacts_from_polygons(levels, ids, polygons=band)
+    first, second = passages_from_polygons(levels, ids, open_polygons=band)
     wet_pairs = {p for p in _edge_pairs(levels, ids) if inner[p[0]] and inner[p[1]]}
     assert wet_pairs <= _pairs(first, second)
-    assert np.all(water_fraction_from_polygons(levels, ids, polygons=band)[inner] == 1.0)
+    assert np.all(open_fraction_from_polygons(levels, ids, open_polygons=band)[inner] == 1.0)
 
 
 def test_polygons_outside_the_longitude_range_are_refused():
     levels, ids = _region()
     with pytest.raises(ValueError, match="-180, 180"):
-        water_fraction_from_polygons(levels, ids, polygons=shapely.box(170, 5, 190, 25))
+        open_fraction_from_polygons(levels, ids, open_polygons=shapely.box(170, 5, 190, 25))
     with pytest.raises(ValueError, match="-180, 180"):
-        water_contacts_from_polygons(levels, ids, polygons=shapely.box(-200, 5, -170, 25))
+        passages_from_polygons(levels, ids, open_polygons=shapely.box(-200, 5, -170, 25))
     with pytest.raises(ValueError, match="latitude"):
-        water_fraction_from_polygons(levels, ids, polygons=shapely.box(0, 5, 10, 95))
+        open_fraction_from_polygons(levels, ids, open_polygons=shapely.box(0, 5, 10, 95))
 
 
 # ---------------------------------------------------------------------------
@@ -620,19 +620,19 @@ def _toy_graph():
 
 def test_component_largest_by_wet_area_and_by_point():
     levels, ids, wet, contacts = _toy_graph()
-    kw = {"wet_fraction": wet, "water_contacts": contacts}
-    mask = water_component(levels, ids, **kw)
+    kw = {"open_fraction": wet, "passages": contacts}
+    mask = reachable_leaves(levels, ids, **kw)
     # chain 0-1-2 has 1.7 leaf areas of water, chain 3-4 has 2.0 -> chain 3-4
     assert mask.tolist() == [False, False, False, True, True, False, False]
     lon, lat = _centres(levels, ids)
-    first = water_component(levels, ids, containing=(lon[2], lat[2]), **kw)
+    first = reachable_leaves(levels, ids, containing=(lon[2], lat[2]), **kw)
     assert first.tolist() == [True, True, True, False, False, False, False]
-    alone = water_component(levels, ids, containing=(lon[5], lat[5]), **kw)
+    alone = reachable_leaves(levels, ids, containing=(lon[5], lat[5]), **kw)
     assert alone.tolist() == [False] * 5 + [True, False]
-    with pytest.raises(ValueError, match="not water"):
-        water_component(levels, ids, containing=(lon[6], lat[6]), **kw)
+    with pytest.raises(ValueError, match="not open"):
+        reachable_leaves(levels, ids, containing=(lon[6], lat[6]), **kw)
     with pytest.raises(ValueError, match="no leaf"):
-        water_component(levels, ids, containing=(-120.0, -40.0), **kw)
+        reachable_leaves(levels, ids, containing=(-120.0, -40.0), **kw)
 
 
 def test_component_counts_leaves_with_contacts_as_water():
@@ -640,17 +640,17 @@ def test_component_counts_leaves_with_contacts_as_water():
     lon, lat = _centres(levels, ids)
     # leaf 6 has fraction 0 but a contact joins it to 5 and to the chain 3-4: it is a node
     contacts = (np.array([0, 1, 3, 4, 5]), np.array([1, 2, 4, 5, 6]))
-    mask = water_component(
-        levels, ids, wet_fraction=wet, water_contacts=contacts, containing=(lon[3], lat[3])
+    mask = reachable_leaves(
+        levels, ids, open_fraction=wet, passages=contacts, containing=(lon[3], lat[3])
     )
     assert mask.tolist() == [False, False, False, True, True, True, True]
-    # without wet_fraction only the leaves of contacts are water
-    only = water_component(levels, ids, water_contacts=contacts, containing=(lon[0], lat[0]))
+    # without open_fraction only the leaves of contacts are water
+    only = reachable_leaves(levels, ids, passages=contacts, containing=(lon[0], lat[0]))
     assert only.tolist() == [True, True, True, False, False, False, False]
-    # a leaf that is in no contact is not water when wet_fraction is not given
+    # a leaf that is in no contact is not water when open_fraction is not given
     lone = (contacts[0][:1], contacts[1][:1])
-    with pytest.raises(ValueError, match="not water"):
-        water_component(levels, ids, water_contacts=lone, containing=(lon[5], lat[5]))
+    with pytest.raises(ValueError, match="not open"):
+        reachable_leaves(levels, ids, passages=lone, containing=(lon[5], lat[5]))
 
 
 def test_component_largest_counts_area_not_leaves():
@@ -661,25 +661,23 @@ def test_component_largest_counts_area_not_leaves():
     cid = np.concatenate([[parent_of_first], ids[keep]])
     wet = np.ones(4)
     contacts = (np.array([1]), np.array([2]))  # two level-5 leaves joined; the level-4 leaf alone
-    mask = water_component(lv, cid, wet_fraction=wet, water_contacts=contacts)
+    mask = reachable_leaves(lv, cid, open_fraction=wet, passages=contacts)
     # one level-4 leaf = 4 level-5 leaves of area > two level-5 leaves
     assert mask.tolist() == [True, False, False, False]
 
 
 def test_component_validation_and_zuniq():
     levels, ids, wet, contacts = _toy_graph()
-    with pytest.raises(ValueError, match="wet_fraction"):
-        water_component(levels, ids, wet_fraction=wet[:3], water_contacts=contacts)
+    with pytest.raises(ValueError, match="open_fraction"):
+        reachable_leaves(levels, ids, open_fraction=wet[:3], passages=contacts)
     with pytest.raises(ValueError, match="positions"):
-        water_component(
-            levels, ids, wet_fraction=wet, water_contacts=(np.array([0]), np.array([99]))
-        )
+        reachable_leaves(levels, ids, open_fraction=wet, passages=(np.array([0]), np.array([99])))
     with pytest.raises(ValueError, match="neither"):
-        water_component(wet_fraction=wet, water_contacts=contacts)
+        reachable_leaves(open_fraction=wet, passages=contacts)
     zuniq = np.asarray(nested.to_zuniq(ids.astype(np.uint64), levels.astype(np.uint8)))
     np.testing.assert_array_equal(
-        water_component(zuniq=zuniq, wet_fraction=wet, water_contacts=contacts),
-        water_component(levels, ids, wet_fraction=wet, water_contacts=contacts),
+        reachable_leaves(zuniq=zuniq, open_fraction=wet, passages=contacts),
+        reachable_leaves(levels, ids, open_fraction=wet, passages=contacts),
     )
 
 
@@ -696,10 +694,10 @@ def _chain(width=0.01):
     """
     levels, ids = _region()
     river = _river(width)
-    contacts = water_contacts_from_polygons(levels, ids, polygons=river)
+    contacts = passages_from_polygons(levels, ids, open_polygons=river)
     on = np.zeros(levels.size, dtype=bool)
     on[contacts[0]] = on[contacts[1]] = True
-    contacts, _ = renumber_water_contacts(contacts, on)
+    contacts, _ = renumber_passages(contacts, on)
     levels, ids = levels[on], ids[on]
     lon, lat = _centres(levels, ids)
     order = np.argsort(lon)
@@ -731,10 +729,10 @@ def test_chain_interpolation_is_linear_in_length_and_constant_beyond():
     levels, ids, contacts, order, position = _chain()
     a, b, c = int(order[3]), int(order[10]), int(order[15])
     values = np.array([10.0, 40.0, 5.0])
-    out = interpolate_along_water(
+    out = interpolate_around_obstacles(
         levels,
         ids,
-        water_contacts=contacts,
+        passages=contacts,
         known_leaves=np.array([a, b, c]),
         known_values=values,
     )
@@ -749,10 +747,10 @@ def test_chain_interpolation_is_linear_in_length_and_constant_beyond():
 def test_interpolation_one_gauge_unconnected_and_blocked_leaves():
     levels, ids, contacts, order, position = _chain()
     n = levels.size
-    out = interpolate_along_water(
+    out = interpolate_around_obstacles(
         levels,
         ids,
-        water_contacts=contacts,
+        passages=contacts,
         known_leaves=np.array([int(order[4])]),
         known_values=np.array([7.0]),
     )
@@ -762,10 +760,10 @@ def test_interpolation_one_gauge_unconnected_and_blocked_leaves():
     cut = int(order[8])
     blocked = np.zeros(n, dtype=bool)
     blocked[cut] = True
-    out = interpolate_along_water(
+    out = interpolate_around_obstacles(
         levels,
         ids,
-        water_contacts=contacts,
+        passages=contacts,
         known_leaves=np.array([int(order[4])]),
         known_values=np.array([7.0]),
         blocked=blocked,
@@ -774,19 +772,19 @@ def test_interpolation_one_gauge_unconnected_and_blocked_leaves():
     assert np.all(np.isnan(out[order[8:]]))
     # contacts to a leaf with no link to a gauge: a second river with no gauge
     levels2, ids2 = _region()
-    first, second = water_contacts_from_polygons(
-        levels2, ids2, polygons=[_river(0.01), shapely.box(8, 22, 28, 22.01)]
+    first, second = passages_from_polygons(
+        levels2, ids2, open_polygons=[_river(0.01), shapely.box(8, 22, 28, 22.01)]
     )
     keep = np.zeros(levels2.size, dtype=bool)
     keep[first] = keep[second] = True
-    (f2, s2), new = renumber_water_contacts((first, second), keep)
+    (f2, s2), new = renumber_passages((first, second), keep)
     lv, ci = levels2[keep], ids2[keep]
     lon, lat = _centres(lv, ci)
     gauge = int(np.argmin(np.abs(lat - RIVER_LAT) + (lon - 15) ** 2 * 1e-3))
-    out = interpolate_along_water(
+    out = interpolate_around_obstacles(
         lv,
         ci,
-        water_contacts=(f2, s2),
+        passages=(f2, s2),
         known_leaves=np.array([gauge]),
         known_values=np.array([3.0]),
     )
@@ -801,15 +799,15 @@ def test_y_junction_is_continuous_and_satisfies_kirchhoff():
     up = shapely.LineString([(15, 14.9), (28, 24)]).buffer(0.005)
     down = shapely.LineString([(15, 14.9), (28, 6)]).buffer(0.005)
     polygons = [trunk, up, down]
-    contacts = water_contacts_from_polygons(levels, ids, polygons=polygons)
-    wet = water_fraction_from_polygons(levels, ids, polygons=polygons) > 0
-    contacts, new = renumber_water_contacts(contacts, wet)
+    contacts = passages_from_polygons(levels, ids, open_polygons=polygons)
+    wet = open_fraction_from_polygons(levels, ids, open_polygons=polygons) > 0
+    contacts, new = renumber_passages(contacts, wet)
     lv, ci = levels[wet], ids[wet]
     lon, lat = _centres(lv, ci)
     tips = [int(np.argmin(lon)), int(np.argmax(lat)), int(np.argmin(lat))]
     values = np.array([0.0, 100.0, 50.0])
-    out = interpolate_along_water(
-        lv, ci, water_contacts=contacts, known_leaves=np.array(tips), known_values=values
+    out = interpolate_around_obstacles(
+        lv, ci, passages=contacts, known_leaves=np.array(tips), known_values=values
     )
     assert np.all(np.isfinite(out))
     assert out.min() >= 0.0 and out.max() <= 100.0  # maximum principle
@@ -825,15 +823,15 @@ def test_y_junction_is_continuous_and_satisfies_kirchhoff():
 def test_wide_river_matches_a_linear_field_and_has_no_jumps():
     levels, ids = _region(lon=(8, 27), lat=(8, 22))
     box = shapely.box(0, 0, 40, 40)
-    contacts = water_contacts_from_polygons(levels, ids, polygons=box)
+    contacts = passages_from_polygons(levels, ids, open_polygons=box)
     lon, lat = _centres(levels, ids)
     rim = (lon < 11) | (lon > 24) | (lat < 11) | (lat > 19)
     gauges = np.flatnonzero(rim)
     field = 1.0 * lon + 2.0 * lat
-    out = interpolate_along_water(
+    out = interpolate_around_obstacles(
         levels,
         ids,
-        water_contacts=contacts,
+        passages=contacts,
         known_leaves=gauges,
         known_values=field[gauges],
     )
@@ -845,8 +843,8 @@ def test_wide_river_matches_a_linear_field_and_has_no_jumps():
     east = np.flatnonzero(lon > 24)
     known = np.concatenate([west, east])
     vals = np.concatenate([np.zeros(west.size), np.full(east.size, 100.0)])
-    out = interpolate_along_water(
-        levels, ids, water_contacts=contacts, known_leaves=known, known_values=vals
+    out = interpolate_around_obstacles(
+        levels, ids, passages=contacts, known_leaves=known, known_values=vals
     )
     a, b = contacts
     assert np.abs(out[a] - out[b]).max() < 25.0
@@ -857,15 +855,15 @@ def test_island_loop_is_smooth_and_balanced():
     levels, ids = _region()
     island = shapely.box(15, 12.5, 21, 17.5)
     water = shapely.box(5, 9, 30, 21).difference(island)
-    contacts = water_contacts_from_polygons(levels, ids, polygons=water)
-    wet = water_fraction_from_polygons(levels, ids, polygons=water)
+    contacts = passages_from_polygons(levels, ids, open_polygons=water)
+    wet = open_fraction_from_polygons(levels, ids, open_polygons=water)
     lon, lat = _centres(levels, ids)
     west = np.flatnonzero((lon < 8) & (wet > 0))
     east = np.flatnonzero((lon > 27) & (wet > 0))
     known = np.concatenate([west, east])
     vals = np.concatenate([np.zeros(west.size), np.full(east.size, 100.0)])
-    out = interpolate_along_water(
-        levels, ids, water_contacts=contacts, known_leaves=known, known_values=vals
+    out = interpolate_around_obstacles(
+        levels, ids, passages=contacts, known_leaves=known, known_values=vals
     )
     on = np.zeros(levels.size, dtype=bool)
     on[contacts[0]] = on[contacts[1]] = True
@@ -888,8 +886,8 @@ def test_complex_values_phase_wraps_through_180_and_amplitude_is_linear():
     levels, ids, contacts, order, position = _chain()
     a, b = int(order[2]), int(order[12])
     values = np.array([1.0 * np.exp(1j * np.radians(170)), 3.0 * np.exp(-1j * np.radians(170))])
-    out = interpolate_along_water(
-        levels, ids, water_contacts=contacts, known_leaves=np.array([a, b]), known_values=values
+    out = interpolate_around_obstacles(
+        levels, ids, passages=contacts, known_leaves=np.array([a, b]), known_values=values
     )
     w = (position - position[a]) / (position[b] - position[a])
     inner = order[3:12]
@@ -907,8 +905,8 @@ def test_complex_phase_is_unwrapped_along_the_chain_across_three_gauges():
     k = [int(order[1]), int(order[8]), int(order[15])]
     degrees = np.array([170.0, -170.0, -150.0])  # 170, 190, 210 once unwrapped
     values = np.exp(1j * np.radians(degrees))
-    out = interpolate_along_water(
-        levels, ids, water_contacts=contacts, known_leaves=np.array(k), known_values=values
+    out = interpolate_around_obstacles(
+        levels, ids, passages=contacts, known_leaves=np.array(k), known_values=values
     )
     expected = np.interp(position, position[k], [170.0, 190.0, 210.0])
     inner = order[1:16]
@@ -923,18 +921,18 @@ def test_complex_zero_amplitude_gauge_has_no_phase():
     levels, ids, contacts, order, position = _chain()
     a, b = int(order[2]), int(order[12])
     values = np.array([0.0 + 0j, 2.0 * np.exp(1j * np.radians(40))])
-    out = interpolate_along_water(
-        levels, ids, water_contacts=contacts, known_leaves=np.array([a, b]), known_values=values
+    out = interpolate_around_obstacles(
+        levels, ids, passages=contacts, known_leaves=np.array([a, b]), known_values=values
     )
     w = (position - position[a]) / (position[b] - position[a])
     inner = order[3:12]
     np.testing.assert_allclose(np.abs(out[inner]), 2.0 * w[inner], rtol=1e-9)
     np.testing.assert_allclose(np.angle(out[inner]), np.radians(40), atol=1e-9)
     # no phase anywhere: zero amplitude, no nan
-    both_zero = interpolate_along_water(
+    both_zero = interpolate_around_obstacles(
         levels,
         ids,
-        water_contacts=contacts,
+        passages=contacts,
         known_leaves=np.array([a, b]),
         known_values=np.zeros(2, dtype=complex),
     )
@@ -943,27 +941,27 @@ def test_complex_zero_amplitude_gauge_has_no_phase():
 
 def test_interpolation_validation_and_zuniq():
     levels, ids, contacts, order, position = _chain()
-    kw = {"water_contacts": contacts}
+    kw = {"passages": contacts}
     with pytest.raises(ValueError, match="unique"):
-        interpolate_along_water(
+        interpolate_around_obstacles(
             levels, ids, known_leaves=np.array([1, 1]), known_values=np.array([1.0, 2.0]), **kw
         )
     with pytest.raises(ValueError, match="shape"):
-        interpolate_along_water(
+        interpolate_around_obstacles(
             levels, ids, known_leaves=np.array([1, 2]), known_values=np.array([1.0]), **kw
         )
     with pytest.raises(ValueError, match="lie in"):
-        interpolate_along_water(
+        interpolate_around_obstacles(
             levels, ids, known_leaves=np.array([10_000]), known_values=np.array([1.0]), **kw
         )
     with pytest.raises(ValueError, match="non-empty"):
-        interpolate_along_water(
+        interpolate_around_obstacles(
             levels, ids, known_leaves=np.array([], dtype=int), known_values=np.array([]), **kw
         )
     blocked = np.zeros(levels.size, dtype=bool)
     blocked[1] = True
     with pytest.raises(ValueError, match="blocked"):
-        interpolate_along_water(
+        interpolate_around_obstacles(
             levels,
             ids,
             known_leaves=np.array([1]),
@@ -974,10 +972,10 @@ def test_interpolation_validation_and_zuniq():
     zuniq = np.asarray(nested.to_zuniq(ids.astype(np.uint64), levels.astype(np.uint8)))
     known = {"known_leaves": np.array([0, 5]), "known_values": np.array([1.0, 2.0])}
     np.testing.assert_array_equal(
-        interpolate_along_water(zuniq=zuniq, **known, **kw),
-        interpolate_along_water(levels, ids, **known, **kw),
+        interpolate_around_obstacles(zuniq=zuniq, **known, **kw),
+        interpolate_around_obstacles(levels, ids, **known, **kw),
     )
-    out = interpolate_along_water(levels, ids, ellipsoid="wgs84", **known, **kw)
+    out = interpolate_around_obstacles(levels, ids, ellipsoid="wgs84", **known, **kw)
     assert np.isfinite(out).all()
 
 
@@ -1018,10 +1016,10 @@ def _channel(split_lon):
     """A 4.4 km wide, 45 km long channel (level 13, level 14 east of ``split_lon``), gauges at its ends."""
     levels, ids = _fine_region(13, (3.6, 4.3), (51.33, 51.45), split_lon)
     water = shapely.box(3.62, 51.37, 4.28, 51.41)
-    wet = water_fraction_from_polygons(levels, ids, polygons=water)
-    contacts = water_contacts_from_polygons(levels, ids, polygons=water)
+    wet = open_fraction_from_polygons(levels, ids, open_polygons=water)
+    contacts = passages_from_polygons(levels, ids, open_polygons=water)
     keep = wet > 0
-    contacts, _ = renumber_water_contacts(contacts, keep)
+    contacts, _ = renumber_passages(contacts, keep)
     levels, ids, wet = levels[keep], ids[keep], wet[keep]
     lon, lat = _centres(levels, ids)
     west = int(leaves_containing(np.float64(3.63), np.float64(51.39), levels, ids))
@@ -1035,7 +1033,7 @@ def test_wide_channel_is_linear_across_a_level_change():
     levels, ids, wet, contacts, lon, west, east = _channel(split_lon=3.95)
     assert set(np.unique(levels)) == {13, 14}
     known = {"known_leaves": np.array([west, east]), "known_values": np.array([0.0, 100.0])}
-    out = interpolate_along_water(levels, ids, water_contacts=contacts, **known)
+    out = interpolate_around_obstacles(levels, ids, passages=contacts, **known)
     linear = 100 * (lon - lon[west]) / (lon[east] - lon[west])
     change = np.abs(lon - 3.95) < 0.01
     assert change.any()
@@ -1043,16 +1041,16 @@ def test_wide_channel_is_linear_across_a_level_change():
     assert np.abs(out - linear).max() < 8.0
     assert _kirchhoff_residual(levels, ids, contacts, out, known["known_leaves"]) < 1e-8
     # the wet width (a river narrower than the edge) does not spoil a wide channel
-    with_wet = interpolate_along_water(
-        levels, ids, water_contacts=contacts, wet_fraction=wet, **known
+    with_wet = interpolate_around_obstacles(
+        levels, ids, passages=contacts, open_fraction=wet, **known
     )
     assert np.abs(with_wet - linear).max() < 8.0
     # the same channel with one level: linear too
     lv, ci, _, ct, lon1, w1, e1 = _channel(split_lon=None)
-    uniform = interpolate_along_water(
+    uniform = interpolate_around_obstacles(
         lv,
         ci,
-        water_contacts=ct,
+        passages=ct,
         known_leaves=np.array([w1, e1]),
         known_values=np.array([0.0, 100.0]),
     )
@@ -1063,10 +1061,10 @@ def test_wide_channel_is_linear_across_a_level_change():
 def test_narrow_river_chain_is_linear_in_distance_across_a_level_change():
     levels, ids = _fine_region(13, (3.6, 4.3), (51.2, 51.3), 3.95)
     river = shapely.box(3.62, 51.2489, 4.28, 51.2491)  # about 22 m wide
-    wet = water_fraction_from_polygons(levels, ids, polygons=river)
-    contacts = water_contacts_from_polygons(levels, ids, polygons=river)
+    wet = open_fraction_from_polygons(levels, ids, open_polygons=river)
+    contacts = passages_from_polygons(levels, ids, open_polygons=river)
     keep = wet > 0
-    contacts, _ = renumber_water_contacts(contacts, keep)
+    contacts, _ = renumber_passages(contacts, keep)
     levels, ids, wet = levels[keep], ids[keep], wet[keep]
     assert set(np.unique(levels)) == {13, 14}
     lon, lat = _centres(levels, ids)
@@ -1075,19 +1073,19 @@ def test_narrow_river_chain_is_linear_in_distance_across_a_level_change():
     here = np.full(lon.size, 51.249)
     position = Geod(ellps="WGS84").inv(np.full(lon.size, lon.min()), here, lon, here)[2]
     values = np.array([0.0, 100.0])
-    out = interpolate_along_water(
+    out = interpolate_around_obstacles(
         levels,
         ids,
-        water_contacts=contacts,
+        passages=contacts,
         known_leaves=ends,
         known_values=values,
-        wet_fraction=wet,
+        open_fraction=wet,
     )
     expected = np.interp(position, position[ends], values)
     assert np.abs(out - expected).max() < 3.0
     # without the wet fractions the width is the shared edge: a jump at the level change
-    plain = interpolate_along_water(
-        levels, ids, water_contacts=contacts, known_leaves=ends, known_values=values
+    plain = interpolate_around_obstacles(
+        levels, ids, passages=contacts, known_leaves=ends, known_values=values
     )
     assert np.abs(plain - expected).max() > 2 * np.abs(out - expected).max()
 
@@ -1097,18 +1095,18 @@ def test_interpolation_refuses_non_finite_known_values_and_names_the_station():
     known = np.array([int(order[2]), int(order[6]), int(order[10])])
     for bad in (np.nan, np.inf):
         with pytest.raises(ValueError, match=rf"station 1 \(leaf {known[1]}\)"):
-            interpolate_along_water(
+            interpolate_around_obstacles(
                 levels,
                 ids,
-                water_contacts=contacts,
+                passages=contacts,
                 known_leaves=known,
                 known_values=np.array([1.0, bad, 3.0]),
             )
     with pytest.raises(ValueError, match="station 2"):
-        interpolate_along_water(
+        interpolate_around_obstacles(
             levels,
             ids,
-            water_contacts=contacts,
+            passages=contacts,
             known_leaves=known,
             known_values=np.array([1.0, 2.0, complex(1.0, np.nan)]),
         )
@@ -1116,44 +1114,44 @@ def test_interpolation_refuses_non_finite_known_values_and_names_the_station():
 
 def test_station_on_a_leaf_that_is_not_water_warns_and_names_it():
     levels, ids = _region()
-    contacts = water_contacts_from_polygons(levels, ids, polygons=_river(0.01))
+    contacts = passages_from_polygons(levels, ids, open_polygons=_river(0.01))
     on = np.zeros(levels.size, dtype=bool)
     on[contacts[0]] = on[contacts[1]] = True
     order = np.flatnonzero(on)
     land = int(np.flatnonzero(~on)[0])
     good = int(order[5])
     with pytest.warns(UserWarning, match=rf"station\(s\) 1 \(leaf {land}\)") as record:
-        out = interpolate_along_water(
+        out = interpolate_around_obstacles(
             levels,
             ids,
-            water_contacts=contacts,
+            passages=contacts,
             known_leaves=np.array([good, land]),
             known_values=np.array([1.0, 2.0]),
         )
-    assert "nearest water leaf" in str(record[0].message)
+    assert "nearest open leaf" in str(record[0].message)
     assert out[land] == 2.0 and np.isnan(out[np.flatnonzero(~on)[1]])
     np.testing.assert_allclose(out[order], 1.0, rtol=1e-12)  # the land station influences nothing
-    # a wet_fraction of 0 is also not water
+    # an open_fraction of 0 is also not water
     wet = np.ones(levels.size)
     wet[good] = 0.0
     with pytest.warns(UserWarning, match="station"):
-        interpolate_along_water(
+        interpolate_around_obstacles(
             levels,
             ids,
-            water_contacts=contacts,
+            passages=contacts,
             known_leaves=np.array([good]),
             known_values=np.array([1.0]),
-            wet_fraction=wet,
+            open_fraction=wet,
         )
     # on water: no warning
     import warnings
 
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        interpolate_along_water(
+        interpolate_around_obstacles(
             levels,
             ids,
-            water_contacts=contacts,
+            passages=contacts,
             known_leaves=np.array([good]),
             known_values=np.array([1.0]),
         )
@@ -1167,24 +1165,24 @@ def test_complex_interpolation_factorises_once_and_matches_the_two_real_fields(m
     amplitude = np.array([1.0, 3.0, 2.0])
     phase = np.radians([10.0, 40.0, 25.0])
     values = amplitude * np.exp(1j * phase)
-    kw = {"water_contacts": contacts, "known_leaves": known}
+    kw = {"passages": contacts, "known_leaves": known}
     calls = []
     real_splu = sla.splu
     monkeypatch.setattr(sla, "splu", lambda *a, **k: calls.append(1) or real_splu(*a, **k))
-    out = interpolate_along_water(levels, ids, known_values=values, **kw)
+    out = interpolate_around_obstacles(levels, ids, known_values=values, **kw)
     assert len(calls) == 1  # one factorisation for the amplitude and the phase
     monkeypatch.undo()
-    amp = interpolate_along_water(levels, ids, known_values=amplitude, **kw)
-    ph = interpolate_along_water(levels, ids, known_values=phase, **kw)
+    amp = interpolate_around_obstacles(levels, ids, known_values=amplitude, **kw)
+    ph = interpolate_around_obstacles(levels, ids, known_values=phase, **kw)
     np.testing.assert_allclose(out, amp * np.exp(1j * ph), rtol=1e-12, atol=1e-12)
     # a zero amplitude has no phase: different fixed sets, two factorisations, same results
     values0 = np.array([0.0, 3.0 * np.exp(1j * phase[1]), 2.0 * np.exp(1j * phase[2])])
-    out0 = interpolate_along_water(levels, ids, known_values=values0, **kw)
-    amp0 = interpolate_along_water(levels, ids, known_values=np.abs(values0), **kw)
-    ph0 = interpolate_along_water(
+    out0 = interpolate_around_obstacles(levels, ids, known_values=values0, **kw)
+    amp0 = interpolate_around_obstacles(levels, ids, known_values=np.abs(values0), **kw)
+    ph0 = interpolate_around_obstacles(
         levels,
         ids,
-        water_contacts=contacts,
+        passages=contacts,
         known_leaves=known[1:],
         known_values=phase[1:],
     )
@@ -1209,17 +1207,69 @@ def test_realistic_scale_33_m_river_keeps_every_crossed_leaf_wet_and_connected()
             for x, y in shapely.segmentize(line, 0.0001).coords
         ]
     )
-    wet = water_fraction_from_polygons(levels, ids, polygons=river)
-    contacts = water_contacts_from_polygons(levels, ids, polygons=river)
+    wet = open_fraction_from_polygons(levels, ids, open_polygons=river)
+    contacts = passages_from_polygons(levels, ids, open_polygons=river)
     walk = np.array(shapely.segmentize(line, 0.0003).coords)
     crossed = np.unique(
         leaves_containing(walk[:, 0].astype(np.float64), walk[:, 1].astype(np.float64), levels, ids)
     )
     assert crossed.size > 10 and crossed.min() >= 0
     assert np.all(wet[crossed] > 0)
-    mask = water_component(levels, ids, wet_fraction=wet, water_contacts=contacts)
+    mask = reachable_leaves(levels, ids, open_fraction=wet, passages=contacts)
     assert mask[crossed].all()
     # in one component: the largest component holds every crossed leaf
-    assert water_component(
-        levels, ids, wet_fraction=wet, water_contacts=contacts, containing=tuple(walk[0])
+    assert reachable_leaves(
+        levels, ids, open_fraction=wet, passages=contacts, containing=tuple(walk[0])
     )[crossed].all()
+
+
+def test_obstacle_polygons_are_the_complement_of_open_polygons():
+    """``obstacle_polygons`` gives the same fractions and passages as the
+    open area drawn as its complement on the whole sphere."""
+    levels, ids = _region()
+    land = shapely.box(8, 6, 18, 16)
+    sea = shapely.box(-180, -90, 180, 90).difference(land)
+    for refine in (2, 4):
+        np.testing.assert_allclose(
+            open_fraction_from_polygons(levels, ids, obstacle_polygons=land, refine=refine),
+            open_fraction_from_polygons(levels, ids, open_polygons=sea, refine=refine),
+            rtol=0,
+            atol=1e-12,
+        )
+    a = passages_from_polygons(levels, ids, obstacle_polygons=[land])
+    b = passages_from_polygons(levels, ids, open_polygons=sea)
+    for u, v in zip(a, b):
+        np.testing.assert_array_equal(u, v)
+
+
+def test_open_and_obstacle_polygons_are_exclusive():
+    levels, ids = _region()
+    box = shapely.box(5, 5, 20, 20)
+    with pytest.raises(ValueError, match="exactly one"):
+        open_fraction_from_polygons(levels, ids, open_polygons=box, obstacle_polygons=box)
+    with pytest.raises(ValueError, match="exactly one"):
+        passages_from_polygons(levels, ids, open_polygons=box, obstacle_polygons=box)
+    with pytest.raises(ValueError, match="whole sphere"):
+        open_fraction_from_polygons(levels, ids, obstacle_polygons=shapely.box(-180, -90, 180, 90))
+    with pytest.raises(TypeError, match="obstacle_polygons"):
+        open_fraction_from_polygons(levels, ids, obstacle_polygons=[1, 2])
+
+
+def test_fine_is_obstacle_is_the_negation_of_fine_is_open():
+    levels = np.array([3, 3, 4, 4, 4, 4], dtype=np.int64)
+    ids = np.array([0, 1, 8, 9, 10, 11], dtype=np.int64)
+    fine_level = 6
+    rng = np.random.default_rng(0)
+    fine_ids = np.arange(3 * 4 ** (fine_level - 3), dtype=np.int64)
+    is_open = rng.random(fine_ids.size) < 0.4
+    a = open_fraction_from_cells(levels, ids, fine_ids, fine_level, is_open)
+    b = open_fraction_from_cells(levels, ids, fine_ids, fine_level, fine_is_obstacle=~is_open)
+    np.testing.assert_array_equal(a, b)
+    with pytest.raises(ValueError, match="exactly one"):
+        open_fraction_from_cells(
+            levels, ids, fine_ids, fine_level, is_open, fine_is_obstacle=~is_open
+        )
+    with pytest.raises(ValueError, match="fine_is_obstacle"):
+        open_fraction_from_cells(
+            levels, ids, fine_ids, fine_level, fine_is_obstacle=is_open.astype(int)
+        )

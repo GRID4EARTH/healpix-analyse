@@ -1,4 +1,4 @@
-"""Tests of ``multiorder_water_distances`` and
+"""Tests of ``multiorder_obstacle_distances`` and
 ``multiorder_filter_operator_from_distances``.
 
 The claim under test: the distances computed once at the largest radius, then
@@ -34,7 +34,7 @@ from healpix_analyse import (
     apply_filter_operator,
     multiorder_filter_operator,
     multiorder_filter_operator_from_distances,
-    multiorder_water_distances,
+    multiorder_obstacle_distances,
     transpose_filter_operator,
 )
 from healpix_analyse.multiorder_filter import leaf_adjacency
@@ -75,11 +75,13 @@ def test_operators_from_distances_equal_direct_builds(correction, normalization,
     kw = {
         "correction": correction,
         "blocked": blocked,
-        "wet_fraction": wet,
-        "water_contacts": contacts,
+        "open_fraction": wet,
+        "passages": contacts,
         "shortest_path": shortest_path,
     }
-    distances = multiorder_water_distances(levels, ids, max_distance_m=truncate * max(SIGMAS), **kw)
+    distances = multiorder_obstacle_distances(
+        levels, ids, max_distance_m=truncate * max(SIGMAS), **kw
+    )
     assert distances.ellipsoid == "WGS84"
     for sigma in SIGMAS:
         direct = multiorder_filter_operator(
@@ -98,12 +100,12 @@ def test_area_weights_false_and_sphere_are_carried_by_the_object():
     levels, ids, blocked, wet, _ = _scene()
     kw = {
         "blocked": blocked,
-        "wet_fraction": wet,
+        "open_fraction": wet,
         "area_weights": False,
         "ellipsoid": "sphere",
         "correction": "lattice",
     }
-    distances = multiorder_water_distances(levels, ids, max_distance_m=4.0 * SIGMAS[-1], **kw)
+    distances = multiorder_obstacle_distances(levels, ids, max_distance_m=4.0 * SIGMAS[-1], **kw)
     assert distances.ellipsoid == "sphere"
     assert np.all(distances.leaf_weight == 1.0)
     _same(
@@ -125,7 +127,7 @@ def test_lattice_with_holes_cut_down_equals_direct(seed, shortest_path):
     u, v = _plane(levels, ids)
     blocked = (np.abs(u - v) < 0.8) & (np.abs(u + v) < 6.0)
     kw = {"correction": "lattice", "blocked": blocked, "shortest_path": shortest_path}
-    distances = multiorder_water_distances(levels, ids, max_distance_m=12.0 * CELL, **kw)
+    distances = multiorder_obstacle_distances(levels, ids, max_distance_m=12.0 * CELL, **kw)
     assert np.isfinite(distances.rim_reach).any()  # holes are within reach
     for sigma in (0.5 * CELL, 1.0 * CELL, 2.0 * CELL, 3.0 * CELL):
         _same(
@@ -142,7 +144,7 @@ def test_long_hole_is_a_barrier_only_for_the_radii_it_is_longer_than():
     levels, ids, u, v, blocked = _wall_scene(20, 16.0)
     kw = {"correction": "lattice", "blocked": blocked}
     small, large = 2.0 * CELL, 6.0 * CELL
-    distances = multiorder_water_distances(levels, ids, max_distance_m=4.0 * large, **kw)
+    distances = multiorder_obstacle_distances(levels, ids, max_distance_m=4.0 * large, **kw)
     left = int(np.argmin(np.hypot(u + 1.0, v)))
     right = int(np.argmin(np.hypot(u - 1.0, v)))
     # the stored pair is there ...
@@ -164,7 +166,7 @@ def test_long_hole_is_a_barrier_only_for_the_radii_it_is_longer_than():
 
 def test_the_radius_must_fit_in_the_stored_distance():
     levels, ids = _uniform(3)
-    distances = multiorder_water_distances(levels, ids, max_distance_m=3.0 * CELL)
+    distances = multiorder_obstacle_distances(levels, ids, max_distance_m=3.0 * CELL)
     multiorder_filter_operator_from_distances(
         distances, sigma_m=0.75 * CELL, truncate=4.0
     )  # exactly the maximum: allowed
@@ -177,26 +179,26 @@ def test_the_radius_must_fit_in_the_stored_distance():
             distances, sigma_m=CELL, normalization="full_disc"
         )
     with pytest.raises(ValueError, match="max_distance_m"):
-        multiorder_water_distances(levels, ids, max_distance_m=0.0)
+        multiorder_obstacle_distances(levels, ids, max_distance_m=0.0)
     with pytest.raises(ValueError, match="correction"):
-        multiorder_water_distances(levels, ids, max_distance_m=CELL, correction="x")
+        multiorder_obstacle_distances(levels, ids, max_distance_m=CELL, correction="x")
     with pytest.raises(ValueError, match="shortest_path"):
-        multiorder_water_distances(levels, ids, max_distance_m=CELL, shortest_path="networkx")
+        multiorder_obstacle_distances(levels, ids, max_distance_m=CELL, shortest_path="networkx")
 
 
 def test_shortest_path_auto_follows_scipy():
     levels, ids, blocked, wet, _ = _scene()
-    kw = {"max_distance_m": 3.0 * CELL, "blocked": blocked, "wet_fraction": wet}
-    auto = multiorder_water_distances(levels, ids, shortest_path="auto", **kw)
+    kw = {"max_distance_m": 3.0 * CELL, "blocked": blocked, "open_fraction": wet}
+    auto = multiorder_obstacle_distances(levels, ids, shortest_path="auto", **kw)
     try:
         import scipy  # noqa: F401
     except ImportError:
-        want = multiorder_water_distances(levels, ids, shortest_path="builtin", **kw)
+        want = multiorder_obstacle_distances(levels, ids, shortest_path="builtin", **kw)
         assert np.array_equal(auto.distance, want.distance)
         return
-    want = multiorder_water_distances(levels, ids, shortest_path="scipy", **kw)
+    want = multiorder_obstacle_distances(levels, ids, shortest_path="scipy", **kw)
     assert np.array_equal(auto.distance, want.distance)
-    built = multiorder_water_distances(levels, ids, shortest_path="builtin", **kw)
+    built = multiorder_obstacle_distances(levels, ids, shortest_path="builtin", **kw)
     assert np.array_equal(auto.source, built.source)  # the same pairs
     np.testing.assert_allclose(auto.distance, built.distance, rtol=1e-12)
 
@@ -204,14 +206,14 @@ def test_shortest_path_auto_follows_scipy():
 @pytest.mark.parametrize("correction", ["none", "lattice"])
 def test_save_and_load_round_trip(tmp_path, correction):
     levels, ids, blocked, wet, contacts = _scene()
-    distances = multiorder_water_distances(
+    distances = multiorder_obstacle_distances(
         levels,
         ids,
         max_distance_m=4.0 * SIGMAS[1],
         correction=correction,
         blocked=blocked,
-        wet_fraction=wet,
-        water_contacts=contacts,
+        open_fraction=wet,
+        passages=contacts,
     )
     path = tmp_path / "distances.npz"
     distances.save(path)
@@ -237,10 +239,10 @@ def test_save_and_load_round_trip(tmp_path, correction):
 
 def test_the_object_is_read_only():
     levels, ids = _uniform(3)
-    distances = multiorder_water_distances(
+    distances = multiorder_obstacle_distances(
         levels, ids, max_distance_m=2.0 * CELL, correction="lattice"
     )
-    for name in ("target", "source", "distance", "water_path", "rim_reach"):
+    for name in ("target", "source", "distance", "open_path", "rim_reach"):
         with pytest.raises(ValueError):
             getattr(distances, name)[0] = 0
     with pytest.raises(AttributeError):  # frozen
@@ -253,7 +255,9 @@ def test_the_object_is_read_only():
 
 def test_distances_from_one_leaf_against_the_brute_force_path():
     levels, ids, blocked, _, _ = _scene()
-    distances = multiorder_water_distances(levels, ids, max_distance_m=5.0 * CELL, blocked=blocked)
+    distances = multiorder_obstacle_distances(
+        levels, ids, max_distance_m=5.0 * CELL, blocked=blocked
+    )
     graph = _reference_graph(levels, ids, blocked)
     for leaf in (0, ids.size // 3, ids.size - 1):
         sources, metres = distances.distances_from(leaf)
@@ -274,7 +278,7 @@ def test_distances_from_one_leaf_against_the_brute_force_path():
 def test_transpose_of_a_multiorder_operator_is_the_backward_pass():
     levels, ids, blocked, wet, _ = _scene()
     op = multiorder_filter_operator(
-        levels, ids, sigma_m=SIGMAS[1], blocked=blocked, wet_fraction=wet
+        levels, ids, sigma_m=SIGMAS[1], blocked=blocked, open_fraction=wet
     )
     top = transpose_filter_operator(op)
     rng = np.random.default_rng(0)
@@ -310,7 +314,9 @@ def test_wgs84_and_sphere_differ_only_through_the_centres():
     radius = 4.0 * CELL
     tables = {}
     for name in ("WGS84", "sphere"):
-        distances = multiorder_water_distances(levels, ids, max_distance_m=radius, ellipsoid=name)
+        distances = multiorder_obstacle_distances(
+            levels, ids, max_distance_m=radius, ellipsoid=name
+        )
         assert distances.ellipsoid == name
         tables[name] = _pair_table(distances)
         # a one-hop pair: the geodesic between the centres, with this ellipsoid
@@ -343,9 +349,9 @@ def test_wgs84_and_sphere_differ_only_through_the_centres():
 
 def test_what_was_used_is_recorded():
     levels, ids = _uniform(3)
-    auto = multiorder_water_distances(levels, ids, max_distance_m=2.0 * CELL)
+    auto = multiorder_obstacle_distances(levels, ids, max_distance_m=2.0 * CELL)
     assert auto.shortest_path in ("builtin", "scipy")
-    built = multiorder_water_distances(
+    built = multiorder_obstacle_distances(
         levels,
         ids,
         max_distance_m=2.0 * CELL,
@@ -358,7 +364,7 @@ def test_what_was_used_is_recorded():
 
 def test_matches_tells_the_leaf_set_and_its_order():
     levels, ids = _mixed(4)
-    distances = multiorder_water_distances(levels, ids, max_distance_m=CELL)
+    distances = multiorder_obstacle_distances(levels, ids, max_distance_m=CELL)
     assert distances.matches(levels, ids)
     assert distances.matches(levels.tolist(), ids.tolist())
     assert not distances.matches(levels[::-1], ids[::-1])  # another order
@@ -370,7 +376,7 @@ def test_matches_tells_the_leaf_set_and_its_order():
 
 def _saved(tmp_path, correction="lattice"):
     levels, ids = _uniform(3)
-    distances = multiorder_water_distances(
+    distances = multiorder_obstacle_distances(
         levels, ids, max_distance_m=2.0 * CELL, correction=correction
     )
     path = tmp_path / "d.npz"
@@ -396,7 +402,7 @@ def test_load_refuses_a_file_without_a_required_array(tmp_path, name):
         MultiorderDistances.load(path)
 
 
-@pytest.mark.parametrize("name", ["water_path", "free_path", "rim_reach"])
+@pytest.mark.parametrize("name", ["open_path", "free_path", "rim_reach"])
 def test_load_refuses_a_lattice_file_without_its_arrays(tmp_path, name):
     path = _saved(tmp_path, "lattice")
     _rewrite(path, drop=(name,))
@@ -457,13 +463,11 @@ def test_the_contact_warning_points_at_the_caller(through):
     levels, ids = _uniform(3)
     bad = (np.array([0]), np.array([ids.size - 1]))  # not neighbours
     build = {
-        "operator": lambda: multiorder_filter_operator(
-            levels, ids, sigma_m=CELL, water_contacts=bad
-        ),
-        "distances": lambda: multiorder_water_distances(
-            levels, ids, max_distance_m=4.0 * CELL, water_contacts=bad
+        "operator": lambda: multiorder_filter_operator(levels, ids, sigma_m=CELL, passages=bad),
+        "distances": lambda: multiorder_obstacle_distances(
+            levels, ids, max_distance_m=4.0 * CELL, passages=bad
         ),
     }[through]
-    with pytest.warns(UserWarning, match="water_contacts") as record:
+    with pytest.warns(UserWarning, match="passages") as record:
         build()
     assert re.search(r"test_multiorder_distances\.py$", record[0].filename)

@@ -46,9 +46,9 @@ scipy = [
   "scipy>=1.11",
 ]
 
-# Water polygons -- water_fraction_from_polygons, water_contacts_from_polygons
-# (water_component also needs scipy)
-water = [
+# Obstacle polygons -- open_fraction_from_polygons, passages_from_polygons
+# (reachable_leaves also needs scipy)
+obstacles = [
   "shapely>=2",
   "scipy>=1.11",
 ]

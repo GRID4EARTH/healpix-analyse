@@ -11,7 +11,7 @@ and leaves listed in the optional boolean `blocked` are land inside the set.
 
 `zuniq=` (the `healpix_geo` ZUNIQ codes, a one-dimensional unsigned array of
 unique values) can be given instead of `levels` and `cell_ids`, to
-`multiorder_filter_operator`, `multiorder_water_distances` and the tools
+`multiorder_filter_operator`, `multiorder_obstacle_distances` and the tools
 below; give exactly one of the two forms. The operator is the same and follows
 the order of the input.
 
@@ -76,12 +76,12 @@ state = apply_filter_operator(state, *op)  # probability per leaf, conserved
   extra); it is only imported then, and the default `"builtin"` needs no
   SciPy. `shortest_path="auto"` takes SciPy when it can be imported and the
   built-in search otherwise; it is the default of
-  `multiorder_water_distances`, while `multiorder_filter_operator` keeps
+  `multiorder_obstacle_distances`, while `multiorder_filter_operator` keeps
   `"builtin"` so that nothing depends on an optional package unless asked. The
   two give the same pairs and distances equal to rounding (relative `1e-12` in
   the tests), not always to the last bit; SciPy was 4 to 5 times faster on the
   leaf sets measured below.
-- **Weights.** A leaf of level `l` has the area `4**-l`, and `wet_fraction`
+- **Weights.** A leaf of level `l` has the area `4**-l`, and `open_fraction`
   (optional, per leaf, in `(0, 1]`) multiplies it for leaves that are mostly
   land. `normalization="source"` makes the weights that leave one leaf sum to
   one, so the total of a signal of masses (one value per leaf) is conserved
@@ -90,11 +90,12 @@ state = apply_filter_operator(state, *op)  # probability per leaf, conserved
   `normalization="present"` makes the weights that reach a leaf sum to one, with
   the source areas as weights: it averages a signal of densities over area. With
   `area_weights=False` every leaf counts the same.
-- **Leaves larger than the water.** Two leaves may touch while the water they
-  hold does not meet (a river a few hundred metres wide in leaves of 200 m,
+- **Leaves larger than the open area.** Two leaves may touch while the open
+  areas they hold do not meet (a river a few hundred metres wide in leaves of 200 m,
   with an embankment between two meanders). The leaf graph alone cannot know,
-  and it shortens the path across such a spot. `water_contacts=(first, second)`
-  restricts the graph to pairs that the caller knows to be joined by water.
+  and it shortens the path across such a spot. `passages=(first, second)`
+  restricts the graph to pairs that the caller knows to be joined through the
+  open area.
 - Tested against a brute-force reference that expands every leaf to its finest
   descendants and runs an unbounded Dijkstra: strait, island, closed bay,
   diagonal chain, a diagonal hole, conservation with `"source"`, and the
@@ -119,29 +120,29 @@ the operator of each width from the result:
 from healpix_analyse import (
     apply_filter_operator,
     multiorder_filter_operator_from_distances,
-    multiorder_water_distances,
+    multiorder_obstacle_distances,
     transpose_filter_operator,
 )
 
-distances = multiorder_water_distances(
-    levels, cell_ids,
-    max_distance_m=4.0 * sigma_max,        # truncate * the largest sigma_m
-    correction="lattice", blocked=dry,     # the options of the operator
+distances = multiorder_obstacle_distances(
+    levels,
+    cell_ids,
+    max_distance_m=4.0 * sigma_max,  # truncate * the largest sigma_m
+    correction="lattice",
+    blocked=dry,  # the options of the operator
 )
-distances.save("distances.npz")            # numpy.savez, no pickle
+distances.save("distances.npz")  # numpy.savez, no pickle
 # distances = MultiorderDistances.load("distances.npz")
 
-for sigma in sigmas:                       # each at most sigma_max
+for sigma in sigmas:  # each at most sigma_max
     op = multiorder_filter_operator_from_distances(distances, sigma_m=sigma)
     forward = apply_filter_operator(state, *op)
-    backward = apply_filter_operator(
-        weights_in, *transpose_filter_operator(op)    # A.T @ values
-    )
+    backward = apply_filter_operator(weights_in, *transpose_filter_operator(op))  # A.T @ values
 ```
 
 - **What is fixed and what is free.** The leaves, `correction`, `blocked`,
-  `area_weights`, `wet_fraction`, `water_contacts`, `ellipsoid` and
-  `shortest_path` are given to `multiorder_water_distances`; `sigma_m`,
+  `area_weights`, `open_fraction`, `passages`, `ellipsoid` and
+  `shortest_path` are given to `multiorder_obstacle_distances`; `sigma_m`,
   `truncate` and `normalization` are given per operator, with
   `truncate * sigma_m <= max_distance_m` (otherwise a `ValueError`). The cost
   and the size of the distances grow with `max_distance_m` squared, so do not
@@ -150,7 +151,7 @@ for sigma in sigmas:                       # each at most sigma_max
 - **Same operator as a direct build.** The operator has the same pairs in the
   same order and bit-identical weights as `multiorder_filter_operator` for the
   same arguments (tested for both corrections, both normalizations, with
-  `blocked`, `wet_fraction` and `water_contacts`, on WGS84 and on the sphere).
+  `blocked`, `open_fraction` and `passages`, on WGS84 and on the sphere).
   The reason is that the weights are computed from the same distances with the
   same operations. With `shortest_path="scipy"` against `"builtin"` the two
   routes agree to rounding, as before.
@@ -207,7 +208,7 @@ for sigma in sigmas:                       # each at most sigma_max
   with 9638 leaves, a hole and a blocked strip near 45 degrees north, three
   widths of 2, 3 and 4 cells, `truncate=4`, one thread, one machine. "Direct"
   is three calls of `multiorder_filter_operator`; "reuse" is one
-  `multiorder_water_distances` at the widest radius (4 x 4 cells) and three
+  `multiorder_obstacle_distances` at the widest radius (4 x 4 cells) and three
   operators from it. Times are wall-clock seconds; memory is the peak resident
   set of the whole process in MiB (`getrusage`, scene setup included).
 
@@ -233,16 +234,20 @@ square metres on `ellipsoid` (default `"WGS84"`).
 
 ```python
 from healpix_analyse import (
-    balance_leaves, leaf_adjacency, leaf_area, leaf_spacing,
-    leaves_containing, validate_leaves,
+    balance_leaves,
+    leaf_adjacency,
+    leaf_area,
+    leaf_spacing,
+    leaves_containing,
+    validate_leaves,
 )
 
-validate_leaves(levels, cell_ids)           # None, or ValueError naming the leaves
-levels, cell_ids = balance_leaves(levels, cell_ids)   # split until 2:1 balanced
+validate_leaves(levels, cell_ids)  # None, or ValueError naming the leaves
+levels, cell_ids = balance_leaves(levels, cell_ids)  # split until 2:1 balanced
 first, second, edge = leaf_adjacency(levels, cell_ids)
 index = leaves_containing(lon, lat, levels, cell_ids)  # -1: no leaf
-spacing = leaf_spacing(levels, cell_ids)    # m to the nearest adjacent centre
-area = leaf_area(levels)                    # m2 per leaf
+spacing = leaf_spacing(levels, cell_ids)  # m to the nearest adjacent centre
+area = leaf_area(levels)  # m2 per leaf
 ```
 
 - `validate_leaves` raises on a duplicate, on a leaf inside another leaf, and on
@@ -284,10 +289,13 @@ from healpix_analyse import force_cells, optimal_leaves, refine_leaves
 
 # the tree that minimises sum(cost) + penalty * number_of_leaves
 levels, cell_ids = optimal_leaves(
-    cost,                      # cost(levels, cell_ids) -> array >= 0, EXTENSIVE (sums over area):
-                               # SSE = variance * number of sub-cells, not the variance itself
-    region=cells_at_level_8, min_level=8, max_level=15, penalty=15.0,
-    can_split=None,            # optional: False stops the descent in a cell
+    cost,  # cost(levels, cell_ids) -> array >= 0, EXTENSIVE (sums over area):
+    # SSE = variance * number of sub-cells, not the variance itself
+    region=cells_at_level_8,
+    min_level=8,
+    max_level=15,
+    penalty=15.0,
+    can_split=None,  # optional: False stops the descent in a cell
 )
 
 # a rule: split(levels, cell_ids) -> bool array, applied until nothing splits
@@ -335,19 +343,23 @@ model at level 10 read at each leaf:
 
 ```python
 from healpix_analyse import (
-    aggregate_to_leaves, field_to_leaves, raster_to_leaves, source_ids_for_leaves,
+    aggregate_to_leaves,
+    field_to_leaves,
+    raster_to_leaves,
+    source_ids_for_leaves,
 )
 
-stats = aggregate_to_leaves(depth, 14, depth_ids, levels, cell_ids,
-                            thresholds={"deeper_20": 20.0}, valid=is_water)
+stats = aggregate_to_leaves(
+    depth, 14, depth_ids, levels, cell_ids, thresholds={"deeper_20": 20.0}, valid=is_water
+)
 # stats["mean"], ["min"], ["max"], ["std"], ["count"], ["deeper_20"], ["valid_fraction"]
-stats = raster_to_leaves(raster, lon, lat, levels, cell_ids, valid=is_water,
-                         fallback="nearest")
+stats = raster_to_leaves(raster, lon, lat, levels, cell_ids, valid=is_water, fallback="nearest")
 # parent cell, else the nearest cell centre that is valid at that time
-res = field_to_leaves(temperature, 10, field_ids, levels, cell_ids,
-                      fallback="nearest", max_distance_m=20e3)
-res.values        # (time, n_leaves); res.distance_m, res.source_index: same shape
-needed = source_ids_for_leaves(10, levels, cell_ids)   # subset a lazy field first
+res = field_to_leaves(
+    temperature, 10, field_ids, levels, cell_ids, fallback="nearest", max_distance_m=20e3
+)
+res.values  # (time, n_leaves); res.distance_m, res.source_index: same shape
+needed = source_ids_for_leaves(10, levels, cell_ids)  # subset a lazy field first
 ```
 
 Leaves at or above the source level aggregate the source cells inside them;
@@ -374,36 +386,51 @@ with the coarsest source level not coarser than the leaves; only the mean can
 come from a coarser level (min, max, std, shares and `valid_fraction` are exact
 only from the finest). Timings: see the changelog.
 
-## Water on leaves
+## Obstacles on leaves
 
-`wet_fraction` and `water_contacts` come from water polygons (`shapely`, in
-longitude and latitude degrees within `[-180, 180]`; install the `water` extra)
-or from a fine HEALPix water mask. Everything is on `ellipsoid` (default
-`"WGS84"`), in metres. The functions are in `healpix_analyse.water` and take
-`polygons=` as a keyword.
+An *obstacle* is a place that cannot be crossed: land for a marine animal,
+water for a land animal, a mountain range for a vehicle. The rest is *open*.
+`open_fraction` and `passages` come from polygons of the open area
+(`open_polygons=`) or of the obstacles (`obstacle_polygons=`, the open area is
+then their complement), in longitude and latitude degrees within
+`[-180, 180]` (`shapely`; install the `obstacles` extra), or from a fine
+HEALPix mask (`fine_is_open=` or `fine_is_obstacle=`). Everything is on
+`ellipsoid` (default `"WGS84"`), in metres. The functions are in
+`healpix_analyse.obstacles`. The example below follows a fish: water is open,
+land is the obstacle.
 
 ```python
 from healpix_analyse import (
-    interpolate_along_water, multiorder_water_distances, renumber_water_contacts,
-    water_component, water_contacts_from_polygons, water_fraction_from_mask,
-    water_fraction_from_polygons,
+    interpolate_around_obstacles,
+    multiorder_obstacle_distances,
+    renumber_passages,
+    reachable_leaves,
+    passages_from_polygons,
+    open_fraction_from_cells,
+    open_fraction_from_polygons,
 )
 
-wet = water_fraction_from_polygons(levels, cell_ids, polygons=polygons, refine=4)
-# or: water_fraction_from_mask(levels, cell_ids, fine_ids, fine_level, fine_is_water)
-contacts = water_contacts_from_polygons(levels, cell_ids, polygons=polygons)
-network = water_component(
-    levels, cell_ids, wet_fraction=wet, water_contacts=contacts, containing=(lon, lat)
+wet = open_fraction_from_polygons(levels, cell_ids, open_polygons=polygons, refine=4)
+# or: open_fraction_from_cells(levels, cell_ids, fine_ids, fine_level, fine_is_open)
+contacts = passages_from_polygons(levels, cell_ids, open_polygons=polygons)
+network = reachable_leaves(
+    levels, cell_ids, open_fraction=wet, passages=contacts, containing=(lon, lat)
 )  # the water body that holds the point; lakes and other basins drop out
-contacts, new = renumber_water_contacts(contacts, network)   # numbering of levels[network]
-d = multiorder_water_distances(
-    levels[network], cell_ids[network], max_distance_m=2e5,
-    wet_fraction=wet[network], water_contacts=contacts,
+contacts, new = renumber_passages(contacts, network)  # numbering of levels[network]
+d = multiorder_obstacle_distances(
+    levels[network],
+    cell_ids[network],
+    max_distance_m=2e5,
+    open_fraction=wet[network],
+    passages=contacts,
 )
-values = interpolate_along_water(
-    levels[network], cell_ids[network], water_contacts=contacts,
-    known_leaves=new[gauge_leaves], known_values=gauge_values,
-    wet_fraction=wet[network],
+values = interpolate_around_obstacles(
+    levels[network],
+    cell_ids[network],
+    passages=contacts,
+    known_leaves=new[gauge_leaves],
+    known_values=gauge_values,
+    open_fraction=wet[network],
 )
 ```
 
@@ -420,22 +447,22 @@ values = interpolate_along_water(
   land are not joined, and two water bodies that touch at a land vertex stay
   apart: an end of the edge is shortened by `end_margin` unless it lies strictly
   inside the water, so a river that covers a vertex is not cut. The result is the
-  `water_contacts` of the distance functions (positions, `first < second`); the
+  `passages` of the distance functions (positions, `first < second`); the
   positions refer to the leaves given, so renumber them with
-  `renumber_water_contacts` when you keep a subset, and the gauges with `new`.
+  `renumber_passages` when you keep a subset, and the gauges with `new`.
 - Polygon edges are straight in longitude and latitude: densify long edges
   (`shapely.segmentize`) so that they follow the parallel or geodesic that they
   stand for. Leaves across the antimeridian meet the water on the other side;
   give a polygon that crosses it as two polygons. Leaves that touch a pole are
   not handled reliably (opposite leaves at a pole meet only at a corner, so a
   meridional channel through the pole splits into two components).
-- `interpolate_along_water` solves the graph Laplacian on the contacts with
+- `interpolate_around_obstacles` solves the graph Laplacian on the contacts with
   conductance `width / length` (finite volumes: `length` is the centre-to-centre
   geodesic in metres, `width` the edge that the two leaves share, cut to the
-  wet width `wet_fraction * side` of a river narrower than the edge) and the
+  wet width `open_fraction * side` of a river narrower than the edge) and the
   gauges fixed. The result does not depend on the sizes of the leaves (a
   straight channel is linear in distance across a level change), only on the
-  water graph, the centres and the sampled `wet_fraction`. Linear in length on a
+  water graph, the centres and the sampled `open_fraction`. Linear in length on a
   chain of leaves, the gauge value beyond the last
   gauge, smooth (a maximum principle, no jump between neighbours) on water wider
   than a leaf, at junctions and around islands; `nan` where no gauge is

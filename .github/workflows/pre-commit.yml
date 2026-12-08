@@ -4,9 +4,11 @@ on:
   push:
     branches:
       - main
+      - FISH
   pull_request:
     branches:
       - main
+      - FISH
 
 permissions:
   contents: read

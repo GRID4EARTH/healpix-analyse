@@ -13,6 +13,7 @@ extend-exclude = [
 [default.extend-identifiers]
 # numpy and short variable names used in the code
 arange = "arange"
+writeable = "writeable" # numpy ndarray.flags.writeable
 
 [default.extend-words]
 gam = "gam"           # gamma

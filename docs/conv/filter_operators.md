@@ -83,10 +83,10 @@ CSR path of `HealPixConv` does:
 ```python
 from healpix_analyse import apply_filter_operator, filter_operator_csr
 
-fwd = filter_operator_csr(op)                    # built once (torch CSR)
-bwd = filter_operator_csr(op, transpose=True)    # A.T, its own CSR
+fwd = filter_operator_csr(op)  # built once (torch CSR)
+bwd = filter_operator_csr(op, transpose=True)  # A.T, its own CSR
 for step in range(n_steps):
-    state = fwd.apply(state)                     # forward step, same as apply_filter_operator(state, fwd)
+    state = fwd.apply(state)  # forward step, same as apply_filter_operator(state, fwd)
 # ... and in the backward pass:
 #     back = bwd.apply(back)                     # applies A.T
 ```

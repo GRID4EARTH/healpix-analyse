@@ -60,7 +60,7 @@ pytest = "*"
 pytest-cov = "*"
 # reference values in tests/test_components.py and tests/test_topology.py
 healpy = ">=1.16"
-# tests/test_water.py (extra `water` in pyproject.toml)
+# tests/test_obstacles.py (extra `obstacles` in pyproject.toml)
 shapely = ">=2"
 scipy = ">=1.11"
 

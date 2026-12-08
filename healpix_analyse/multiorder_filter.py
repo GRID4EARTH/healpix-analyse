@@ -2,9 +2,10 @@
 
 The cells are *leaves* of a quad-tree: every leaf has its own refinement
 level, leaves do not overlap, and a place that is not covered by any leaf is
-land (or simply outside the domain).  The operator spreads weight through
-water: the kernel sees the length of the shortest path over neighbouring
-leaves, never a straight line over land.
+an obstacle, for example land (or simply outside the domain).  The operator
+spreads weight around the obstacles: the kernel sees the length of the
+shortest path over neighbouring leaves, never a straight line across an
+obstacle.
 
 Graph
 -----
@@ -32,7 +33,7 @@ and blocked leaves both force detours, and the metrication error of the
 lattice (a path along cells is longer than the straight line, by up to
 10 % within 30 degrees of the equator and up to 40 % elsewhere) stays.
 ``correction="lattice"`` is the correction of ``blocked_cells``: the
-path through water ``D`` is divided by the path ``D0`` over the same graph
+path around the obstacles ``D`` is divided by the path ``D0`` over the same graph
 with the blocked leaves made passable (the corner rule still applies to
 ``D0``), and multiplied by the straight geodesic, so that ``d`` is exactly
 the straight distance wherever blocked leaves do not matter.  Only blocked
@@ -50,8 +51,8 @@ a hole that forces a detour longer than three radii acts as a barrier.  Use
 
 Several widths
 --------------
-The search through water is the expensive part and does not depend on
-``sigma_m`` except through its radius.  :func:`multiorder_water_distances`
+The search around the obstacles is the expensive part and does not depend on
+``sigma_m`` except through its radius.  :func:`multiorder_obstacle_distances`
 runs it once, up to a maximum distance, and
 :func:`multiorder_filter_operator_from_distances` makes the operator of any
 ``sigma_m`` whose radius ``truncate * sigma_m`` fits in it, with the weights
@@ -454,63 +455,59 @@ def _builtin_paths(adjacency, targets, limit):
         )
 
 
-def _validate_water_contacts(water_contacts, n):
+def _validate_passages(passages, n):
     """Return the listed pairs as two int64 arrays, or raise ``ValueError``."""
     try:
-        first, second = water_contacts
+        first, second = passages
     except (TypeError, ValueError):
-        raise ValueError("'water_contacts' must be a pair (first, second) of arrays.") from None
+        raise ValueError("'passages' must be a pair (first, second) of arrays.") from None
     first, second = np.asarray(first), np.asarray(second)
     if first.ndim != 1 or second.ndim != 1 or first.shape != second.shape:
-        raise ValueError(
-            "'water_contacts' must be two one-dimensional arrays of the " "same length."
-        )
+        raise ValueError("'passages' must be two one-dimensional arrays of the " "same length.")
     if first.size == 0:
         empty = np.empty(0, dtype=np.int64)
         return empty, empty
     if not (np.issubdtype(first.dtype, np.integer) and np.issubdtype(second.dtype, np.integer)):
-        raise ValueError("'water_contacts' must hold integer positions.")
+        raise ValueError("'passages' must hold integer positions.")
     first, second = first.astype(np.int64), second.astype(np.int64)
     low = min(first.min(), second.min())
     high = max(first.max(), second.max())
     if low < 0 or high >= n:
-        raise ValueError(
-            "'water_contacts' positions must lie in [0, n) with n the number " "of leaves."
-        )
+        raise ValueError("'passages' positions must lie in [0, n) with n the number " "of leaves.")
     return first, second
 
 
-def _water_search(
+def _obstacle_search(
     levels,
     cell_ids,
     radius,
     correction,
     blocked_mask,
-    water_contacts,
+    passages,
     ellipsoid,
     shortest_path="builtin",
     warn_stacklevel=3,
 ):
-    """Pairs within ``radius`` through water, with what the cut needs.
+    """Pairs within ``radius`` around the obstacles, with what the cut needs.
 
-    Returns ``(target, source, distance, water, free, rim_reach)``: the
-    positions of the pairs, their distance ``d`` (the path through water
+    Returns ``(target, source, distance, around, free, rim_reach)``: the
+    positions of the pairs, their distance ``d`` (the path around the obstacles
     ``D`` for ``correction="none"``, ``straight * D / D0`` for ``"lattice"``)
     sorted by ``(target, source)``, then, for ``"lattice"`` only, ``D`` and
     ``D0`` of each pair and, per leaf, the distance from it to the nearest
     leaf with an uncovered neighbouring place (``inf`` if none lies within
-    ``_SEARCH_FACTOR * radius``).  ``water``, ``free`` and ``rim_reach`` are
+    ``_SEARCH_FACTOR * radius``).  ``around``, ``free`` and ``rim_reach`` are
     ``None`` for ``"none"``.
     """
     n = levels.size
     first, second, edge, rim = _leaf_contacts_validated(levels, cell_ids)
-    if water_contacts is not None:
-        listed = water_contacts  # already validated: int64 arrays in [0, n)
+    if passages is not None:
+        listed = passages  # already validated: int64 arrays in [0, n)
         listed_key = np.minimum(*listed) * n + np.maximum(*listed)
         known = np.isin(listed_key, first * n + second)
         if not known.all():
             warnings.warn(
-                f"{int((~known).sum())} pair(s) of 'water_contacts' are not "
+                f"{int((~known).sum())} pair(s) of 'passages' are not "
                 "geometric neighbours and are ignored.",
                 UserWarning,
                 stacklevel=warn_stacklevel,
@@ -529,24 +526,24 @@ def _water_search(
     limit = radius * _SEARCH_FACTOR if lattice else radius
     targets = np.flatnonzero(~blocked_mask)
     if shortest_path == "builtin":
-        water_lists = _Graph(n, first[ok], second[ok], length[ok]).lists()
+        open_lists = _Graph(n, first[ok], second[ok], length[ok]).lists()
         free_lists = (
             _Graph(n, first[ok_free], second[ok_free], length[ok_free]).lists() if lattice else None
         )
 
     def searches(at, at_limit):
-        """Water and free runs (the free ones only with ``lattice``)."""
+        """Runs around the obstacles and free runs (the free ones only with ``lattice``)."""
         if shortest_path == "scipy":
-            water = _scipy_paths(n, first[ok], second[ok], length[ok], at, at_limit)
+            around = _scipy_paths(n, first[ok], second[ok], length[ok], at, at_limit)
             free = (
                 _scipy_paths(n, first[ok_free], second[ok_free], length[ok_free], at, at_limit)
                 if lattice
                 else [None] * at.size
             )
         else:
-            water = _builtin_paths(water_lists, at, at_limit)
+            around = _builtin_paths(open_lists, at, at_limit)
             free = _builtin_paths(free_lists, at, at_limit) if lattice else [None] * at.size
-        return water, free
+        return around, free
 
     rows_l: list[np.ndarray] = []
     cols_l: list[np.ndarray] = []
@@ -555,8 +552,8 @@ def _water_search(
     retry: list[int] = []
     rim_reach = np.full(n, np.inf)
 
-    def collect(water_runs, free_runs, may_retry):
-        for (target, src, dist), free_run in zip(water_runs, free_runs):
+    def collect(open_runs, free_runs, may_retry):
+        for (target, src, dist), free_run in zip(open_runs, free_runs):
             if lattice:
                 _, src_f, dist_f = free_run
                 if may_retry and rim[src_f].any():
@@ -583,7 +580,7 @@ def _water_search(
     empty = np.empty(0)
     rows_a = np.concatenate(rows_l) if rows_l else empty.astype(np.int64)
     columns_a = np.concatenate(cols_l) if cols_l else empty.astype(np.int64)
-    d_water = np.concatenate(dw_l) if dw_l else empty
+    d_open = np.concatenate(dw_l) if dw_l else empty
     for chunks in (rows_l, cols_l, dw_l):
         chunks.clear()  # free the pieces: the concatenations hold the data
     if lattice:
@@ -591,10 +588,10 @@ def _water_search(
         df_l.clear()
         straight = _wgs84_distance(lon[rows_a], lat[rows_a], lon[columns_a], lat[columns_a])
         with np.errstate(invalid="ignore", divide="ignore"):
-            distance_a = np.where(rows_a == columns_a, 0.0, straight * d_water / d_free)
+            distance_a = np.where(rows_a == columns_a, 0.0, straight * d_open / d_free)
         del straight
     else:
-        distance_a = d_water  # the path itself: no second copy
+        distance_a = d_open  # the path itself: no second copy
     keep = distance_a <= radius
     if not keep.all():
         rows_a, columns_a, distance_a = (
@@ -603,18 +600,18 @@ def _water_search(
             distance_a[keep],
         )
         if lattice:
-            d_water, d_free = d_water[keep], d_free[keep]
+            d_open, d_free = d_open[keep], d_free[keep]
     del keep
     order = np.lexsort((columns_a, rows_a))
     rows_a, columns_a, distance_a = rows_a[order], columns_a[order], distance_a[order]
     if not lattice:
         return rows_a, columns_a, distance_a, None, None, None
-    return rows_a, columns_a, distance_a, d_water[order], d_free[order], rim_reach
+    return rows_a, columns_a, distance_a, d_open[order], d_free[order], rim_reach
 
 
-def _water_pairs(levels, cell_ids, *args, **kwargs):
-    """Pairs ``(target, source, distance)`` within ``radius`` through water."""
-    return _water_search(levels, _as_int64_ids(cell_ids), *args, **kwargs)[:3]
+def _open_pairs(levels, cell_ids, *args, **kwargs):
+    """Pairs ``(target, source, distance)`` within ``radius`` around the obstacles."""
+    return _obstacle_search(levels, _as_int64_ids(cell_ids), *args, **kwargs)[:3]
 
 
 _DISTANCES_FORMAT = 1
@@ -646,14 +643,14 @@ def _package_version() -> str:
 
 _PAIR_ARRAYS = ("target", "source", "distance")
 _LEAF_ARRAYS = ("levels", "cell_ids", "leaf_weight", "blocked")
-_LATTICE_ARRAYS = ("water_path", "free_path", "rim_reach")
+_LATTICE_ARRAYS = ("open_path", "free_path", "rim_reach")
 
 
 @dataclass(frozen=True, eq=False)
 class MultiorderDistances:
-    """Distances through water between the leaves of a mixed-level set.
+    """Distances around the obstacles between the leaves of a mixed-level set.
 
-    Made by :func:`multiorder_water_distances` (or read back with
+    Made by :func:`multiorder_obstacle_distances` (or read back with
     :meth:`load`); read by :func:`multiorder_filter_operator_from_distances`
     and by :meth:`distances_from`.  The object is frozen and its arrays are
     read-only; do not build one by hand or change a copy with
@@ -675,17 +672,17 @@ class MultiorderDistances:
         Positions of the two leaves of each pair, in the input order.
     distance
         Distance ``d`` of each pair in metres: the length of the shortest
-        path through water, divided by the free path and multiplied by the
+        path around the obstacles, divided by the free path and multiplied by the
         straight geodesic with ``correction="lattice"``.
     leaf_weight
         Per leaf, the weight that enters the kernel: its area ``4**-level``
-        times ``wet_fraction`` (both only with ``area_weights``; ones
+        times ``open_fraction`` (both only with ``area_weights``; ones
         otherwise).
     blocked
         Boolean per leaf.
-    water_path, free_path
+    open_path, free_path
         Only with ``correction="lattice"`` (``None`` otherwise): the path
-        through water ``D`` and the free path ``D0`` of each pair, in metres.
+        around the obstacles ``D`` and the free path ``D0`` of each pair, in metres.
     rim_reach
         Only with ``correction="lattice"`` (``None`` otherwise): per leaf, the
         distance in metres on the free graph from the leaf to the nearest
@@ -707,13 +704,13 @@ class MultiorderDistances:
     a hole or the edge of the set lies within ``1.5 * R`` of the target
     (``rim_reach``), ``3 * R``.  Both limits for ``R`` are at most those for the
     larger radius, so everything a direct build at ``R`` can see is in this
-    object; and ``water_path``, ``free_path`` and ``rim_reach`` are kept so that
+    object; and ``open_path``, ``free_path`` and ``rim_reach`` are kept so that
     the operator for ``R`` applies the limits of ``R`` and not those of
     ``max_distance_m``.  Without them the larger search would keep pairs that a
     build at ``R`` drops (a detour around a hole longer than three radii of
     ``R`` but shorter than three of ``max_distance_m``, which is then no
     barrier) and the operator would depend on ``max_distance_m``.  The cost is
-    two more arrays of pairs (``water_path``, ``free_path``) and one per leaf
+    two more arrays of pairs (``open_path``, ``free_path``) and one per leaf
     (``rim_reach``) for ``"lattice"``, and the search of the largest radius
     reaches up to ``3 * max_distance_m`` around holes.
 
@@ -733,7 +730,7 @@ class MultiorderDistances:
     distance: np.ndarray
     leaf_weight: np.ndarray
     blocked: np.ndarray
-    water_path: np.ndarray | None
+    open_path: np.ndarray | None
     free_path: np.ndarray | None
     rim_reach: np.ndarray | None
     max_distance_m: float
@@ -790,7 +787,7 @@ class MultiorderDistances:
         )
 
     def distances_from(self, leaf: int) -> tuple[np.ndarray, np.ndarray]:
-        """Distance through water from one leaf to the leaves within reach.
+        """Distance around the obstacles from one leaf to the leaves within reach.
 
         Parameters
         ----------
@@ -805,9 +802,9 @@ class MultiorderDistances:
             the distance ``d`` to each, in metres (the one the kernel
             sees).  Empty for a blocked leaf.  With ``correction="lattice"``
             the value across an absent hole is the corrected straight
-            distance, not the length of a path through water; use
+            distance, not the length of a path around the obstacles; use
             ``correction="none"`` to have the path.  Use it to interpolate a
-            field along the water, for instance with weights ``exp(-d / L)``.
+            field around the obstacles, for instance with weights ``exp(-d / L)``.
         """
         leaf = int(leaf)
         if not 0 <= leaf < self.n_leaves:
@@ -913,18 +910,18 @@ def _validate_blocked(blocked, n: int) -> np.ndarray:
     return blocked_mask
 
 
-def _validate_wet_fraction(wet_fraction, n: int) -> np.ndarray | None:
-    if wet_fraction is None:
+def _validate_open_fraction(open_fraction, n: int) -> np.ndarray | None:
+    if open_fraction is None:
         return None
-    wet = np.asarray(wet_fraction, dtype=np.float64)
-    if wet.shape != (n,) or not np.all((wet > 0.0) & (wet <= 1.0)):
+    share = np.asarray(open_fraction, dtype=np.float64)
+    if share.shape != (n,) or not np.all((share > 0.0) & (share <= 1.0)):
         raise ValueError(
-            "'wet_fraction' must be a finite array over the leaves with " "values in (0, 1]."
+            "'open_fraction' must be a finite array over the leaves with " "values in (0, 1]."
         )
-    return wet
+    return share
 
 
-def multiorder_water_distances(
+def multiorder_obstacle_distances(
     levels: np.ndarray | None = None,
     cell_ids: np.ndarray | None = None,
     *,
@@ -934,18 +931,18 @@ def multiorder_water_distances(
     blocked: np.ndarray | None = None,
     shortest_path: str = "auto",
     area_weights: bool = True,
-    wet_fraction: np.ndarray | None = None,
-    water_contacts: tuple[np.ndarray, np.ndarray] | None = None,
+    open_fraction: np.ndarray | None = None,
+    passages: tuple[np.ndarray, np.ndarray] | None = None,
     ellipsoid: str = "WGS84",
 ) -> MultiorderDistances:
-    """Compute the distances through water once, up to ``max_distance_m``.
+    """Compute the distances around the obstacles once, up to ``max_distance_m``.
 
     This is the expensive part of :func:`multiorder_filter_operator`: a
     shortest-path search from every non-blocked leaf.  Do it once for the
     widest kernel and make the operator of every width from the result with
     :func:`multiorder_filter_operator_from_distances`.  The name keeps the
-    ``multiorder_`` prefix of the module and its word "water" for the
-    shortest path through leaves that hold water.
+    ``multiorder_`` prefix of the module; "obstacle" because the shortest
+    path goes around the places that cannot be crossed.
 
     Parameters
     ----------
@@ -955,7 +952,7 @@ def multiorder_water_distances(
         Largest distance kept, in metres.  An operator for ``sigma_m`` and
         ``truncate`` needs ``truncate * sigma_m <= max_distance_m``.  The
         cost and the size grow with its square.
-    correction, blocked, area_weights, wet_fraction, water_contacts, ellipsoid
+    correction, blocked, area_weights, open_fraction, passages, ellipsoid
         As in :func:`multiorder_filter_operator`.  They are fixed here: the
         operators made from the result use them.
     shortest_path
@@ -976,7 +973,7 @@ def multiorder_water_distances(
         follows the order of the leaves given here (see
         :meth:`MultiorderDistances.matches`).
     """
-    return _water_distances(
+    return _obstacle_distances(
         levels,
         cell_ids,
         zuniq=zuniq,
@@ -985,13 +982,13 @@ def multiorder_water_distances(
         blocked=blocked,
         shortest_path=shortest_path,
         area_weights=area_weights,
-        wet_fraction=wet_fraction,
-        water_contacts=water_contacts,
+        open_fraction=open_fraction,
+        passages=passages,
         ellipsoid=ellipsoid,
     )
 
 
-def _water_distances(
+def _obstacle_distances(
     levels,
     cell_ids,
     *,
@@ -1001,14 +998,14 @@ def _water_distances(
     blocked,
     shortest_path,
     area_weights,
-    wet_fraction,
-    water_contacts,
+    open_fraction,
+    passages,
     ellipsoid,
 ) -> MultiorderDistances:
-    """Body of :func:`multiorder_water_distances`.
+    """Body of :func:`multiorder_obstacle_distances`.
 
     Called by it and by :func:`multiorder_filter_operator`, one frame below
-    each, so that the warning of ``_water_search`` (``warn_stacklevel=4``:
+    each, so that the warning of ``_obstacle_search`` (``warn_stacklevel=4``:
     search, here, public caller, its caller) points at the user's code in both.
     """
     ellipsoid = canonicalize_ellipsoid(ellipsoid)
@@ -1019,24 +1016,24 @@ def _water_distances(
     levels, cell_ids = _resolve_leaves(levels, cell_ids, zuniq)
     n = levels.size
     blocked_mask = _validate_blocked(blocked, n)
-    wet = _validate_wet_fraction(wet_fraction, n)
-    if water_contacts is not None:
-        water_contacts = _validate_water_contacts(water_contacts, n)
+    share = _validate_open_fraction(open_fraction, n)
+    if passages is not None:
+        passages = _validate_passages(passages, n)
 
-    rows, columns, distance, water, free, rim_reach = _water_search(
+    rows, columns, distance, around, free, rim_reach = _obstacle_search(
         levels,
         cell_ids,
         float(max_distance_m),
         correction,
         blocked_mask,
-        water_contacts,
+        passages,
         ellipsoid,
         shortest_path,
         warn_stacklevel=4,
     )
     area = 4.0 ** (-levels.astype(np.float64)) if area_weights else np.ones(n)
-    if wet is not None and area_weights:
-        area = area * wet
+    if share is not None and area_weights:
+        area = area * share
     return MultiorderDistances(
         levels=levels,
         cell_ids=cell_ids,
@@ -1045,7 +1042,7 @@ def _water_distances(
         distance=distance,
         leaf_weight=area,
         blocked=blocked_mask.copy(),
-        water_path=water,
+        open_path=around,
         free_path=free,
         rim_reach=rim_reach,
         max_distance_m=float(max_distance_m),
@@ -1064,7 +1061,7 @@ def _pairs_within(distances: MultiorderDistances, radius: float):
         reach = distances.rim_reach[distances.target]
         near_hole = reach <= radius * _SEARCH_FACTOR
         limit = np.where(near_hole, radius * _HOLE_SEARCH_FACTOR, radius * _SEARCH_FACTOR)
-        keep &= (distances.water_path <= limit) & (distances.free_path <= limit)
+        keep &= (distances.open_path <= limit) & (distances.free_path <= limit)
     return distances.target[keep], distances.source[keep], distances.distance[keep]
 
 
@@ -1080,7 +1077,7 @@ def multiorder_filter_operator_from_distances(
     The operator is the one :func:`multiorder_filter_operator` builds for the
     same leaves, ``sigma_m``, ``truncate`` and ``normalization`` and the
     settings stored in ``distances`` (``correction``, ``blocked``,
-    ``area_weights``, ``wet_fraction``, ``water_contacts``, ``ellipsoid``):
+    ``area_weights``, ``open_fraction``, ``passages``, ``ellipsoid``):
     the same pairs in the same order, with weights that are bit-identical
     (the same floating-point operations on the same numbers).  That holds
     with holes in the set as well, see :class:`MultiorderDistances`.
@@ -1088,7 +1085,7 @@ def multiorder_filter_operator_from_distances(
     Parameters
     ----------
     distances
-        From :func:`multiorder_water_distances` or
+        From :func:`multiorder_obstacle_distances` or
         :meth:`MultiorderDistances.load`.
     sigma_m, truncate, normalization
         As in :func:`multiorder_filter_operator`.  ``ValueError`` when
@@ -1124,6 +1121,20 @@ def multiorder_filter_operator_from_distances(
     return FilterOperator(row_offsets, columns_a, weights, n)
 
 
+def _renamed(new, old, new_name, old_name):
+    """The value of a keyword renamed in 2026.12 (``old_name`` -> ``new_name``)."""
+    if old is None:
+        return new
+    if new is not None:
+        raise TypeError(f"give '{new_name}' only; '{old_name}' is its former name.")
+    warnings.warn(
+        f"'{old_name}' is renamed '{new_name}' and will be removed in a future release.",
+        DeprecationWarning,
+        stacklevel=3,
+    )
+    return old
+
+
 def multiorder_filter_operator(
     levels: np.ndarray | None = None,
     cell_ids: np.ndarray | None = None,
@@ -1136,9 +1147,11 @@ def multiorder_filter_operator(
     blocked: np.ndarray | None = None,
     shortest_path: str = "builtin",
     area_weights: bool = True,
+    open_fraction: np.ndarray | None = None,
+    passages: tuple[np.ndarray, np.ndarray] | None = None,
+    ellipsoid: str = "WGS84",
     wet_fraction: np.ndarray | None = None,
     water_contacts: tuple[np.ndarray, np.ndarray] | None = None,
-    ellipsoid: str = "WGS84",
 ) -> FilterOperator:
     """Return a Gaussian filter operator on a mixed-level set of leaves.
 
@@ -1156,8 +1169,8 @@ def multiorder_filter_operator(
         otherwise).  The operator is identical for both forms and follows the
         order of the input.
     sigma_m
-        Standard deviation of the Gaussian, in metres of distance through
-        water.
+        Standard deviation of the Gaussian, in metres of distance around
+        the obstacles.
     truncate
         The kernel is cut at ``truncate * sigma_m``.
     normalization
@@ -1189,23 +1202,26 @@ def multiorder_filter_operator(
         Use the area of the leaves (``4**-level``) in the weights.  With
         ``False`` every leaf counts the same, which makes a coarse leaf as
         heavy as a fine one.
-    wet_fraction
+    open_fraction
         Optional array over the leaves with the share of each leaf that is
-        water, in ``(0, 1]``; the area weight of a leaf is multiplied by it
-        (a leaf that is mostly land, such as a river cell, counts for the
-        water it holds).  Validated whenever given, but used only with
+        open (not an obstacle), in ``(0, 1]``; the area weight of a leaf is
+        multiplied by it (a leaf that is mostly obstacle, such as a river
+        cell in land, counts for the open area it holds).  Validated whenever given, but used only with
         ``area_weights``.
-    water_contacts
+    passages
         Optional ``(first, second)``: two one-dimensional integer arrays of
         equal length, with values in ``[0, n)``, listing pairs of leaves that
-        the caller knows to be joined by water.  Two leaves touch in the graph
+        the caller knows to be joined through the open area.  Two leaves touch in the graph
         only when they touch geometrically *and* the pair is listed, and every
         listed pair counts as an edge contact.  A pair that is not a geometric
         contact is ignored with a ``UserWarning``.  Use it when the leaves are
-        larger than the water they hold (a river a few cells wide), where two
-        leaves that touch may hold water that does not meet.
+        larger than the open area they hold (a river a few cells wide), where
+        two leaves that touch may hold open areas that do not meet.
     ellipsoid
         Ellipsoid of the centres and of the geodesic lengths.
+    wet_fraction, water_contacts
+        Former names of ``open_fraction`` and ``passages`` (until 2026.12),
+        still accepted with a ``DeprecationWarning``.
 
     Returns
     -------
@@ -1215,7 +1231,7 @@ def multiorder_filter_operator(
 
     Notes
     -----
-    This is :func:`multiorder_water_distances` with
+    This is :func:`multiorder_obstacle_distances` with
     ``max_distance_m=truncate * sigma_m`` followed by
     :func:`multiorder_filter_operator_from_distances`.  To build operators of
     several widths on one leaf set, call those two directly and search only
@@ -1224,7 +1240,7 @@ def multiorder_filter_operator(
     normalization = _validate_normalization(normalization, _NORMALIZATIONS)
     _validate_positive_finite(sigma_m, name="sigma_m")
     _validate_positive_finite(truncate, name="truncate")
-    distances = _water_distances(
+    distances = _obstacle_distances(
         levels,
         cell_ids,
         zuniq=zuniq,
@@ -1233,8 +1249,8 @@ def multiorder_filter_operator(
         blocked=blocked,
         shortest_path=shortest_path,
         area_weights=area_weights,
-        wet_fraction=wet_fraction,
-        water_contacts=water_contacts,
+        open_fraction=_renamed(open_fraction, wet_fraction, "open_fraction", "wet_fraction"),
+        passages=_renamed(passages, water_contacts, "passages", "water_contacts"),
         ellipsoid=ellipsoid,
     )
     return multiorder_filter_operator_from_distances(
