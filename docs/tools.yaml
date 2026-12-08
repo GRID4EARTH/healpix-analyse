@@ -338,12 +338,12 @@ tools:
   title: Multi-order (mixed-level) filtering
   family: A
   page: conv/multiorder_filter
-  symbols: [multiorder_filter_operator, multiorder_water_distances, multiorder_filter_operator_from_distances, MultiorderDistances]
+  symbols: [multiorder_filter_operator, multiorder_obstacle_distances, multiorder_filter_operator_from_distances, MultiorderDistances]
   summary: >-
     Build a Gaussian filter operator on leaves of different levels (a 2:1
     balanced multi-order set), with distance through water and total
     conservation by default. The search through water can be done once
-    (multiorder_water_distances) and reused for the operator of every width
+    (multiorder_obstacle_distances) and reused for the operator of every width
     (multiorder_filter_operator_from_distances), with the distance from one
     leaf to its neighbours in water and save and load.
   tasks:
@@ -360,7 +360,7 @@ tools:
   pros:
     - "Mixed levels in one operator; `normalization=\"source\"` (default) conserves the total exactly."
     - Optional land mask (`blocked`), wet fraction and water contacts.
-    - "Distances computed once give the operator of every width, bit-identical to a direct build (`multiorder_water_distances`, `multiorder_filter_operator_from_distances`)."
+    - "Distances computed once give the operator of every width, bit-identical to a direct build (`multiorder_obstacle_distances`, `multiorder_filter_operator_from_distances`)."
     - "The default shortest path (`\"builtin\"`) needs no SciPy."
   cons:
     - The leaves must be 2:1 balanced (touching leaves differ by at most one level); a ValueError is raised otherwise.
@@ -455,34 +455,35 @@ tools:
       page: conv/multiorder_filter
   optional_deps: none
 
-- id: water_leaves
-  title: Water on leaves (leaf-set building)
+- id: obstacle_leaves
+  title: Obstacles on leaves (leaf-set building)
   family: A
-  page: conv/multiorder_filter#water-on-leaves
-  symbols: [water_fraction_from_polygons, water_fraction_from_mask, water_contacts_from_polygons, renumber_water_contacts, water_component, interpolate_along_water]
+  page: conv/multiorder_filter#obstacles-on-leaves
+  symbols: [open_fraction_from_polygons, open_fraction_from_cells, passages_from_polygons, renumber_passages, reachable_leaves, interpolate_around_obstacles]
   summary: >-
-    Derive the wet_fraction and water_contacts of multiorder_water_distances
-    from water polygons (shapely) or a fine HEALPix water mask, keep the
-    connected water network that holds a point, and interpolate values known at
-    a few leaves (gauges, tidal constants) over the water graph (harmonic
-    interpolation, linear along a river).
+    Derive the open_fraction and passages of multiorder_obstacle_distances
+    from polygons of the open area or of the obstacles (shapely) or from a fine
+    HEALPix mask, keep the leaves reachable from a point, and interpolate values
+    known at a few leaves (gauges, tidal constants) around the obstacles
+    (harmonic interpolation, linear along a river). Example: water is open and
+    land is the obstacle for a fish.
   tasks:
     - get the share of each leaf that is water from polygons or from a fine mask
     - join the leaves that a river narrower than a leaf crosses
     - keep the water body that holds a point and drop lakes and other basins
     - spread river-gauge values (real or complex) over the water
     - renumber contacts after keeping a subset of the leaves
-  keywords: [water fraction, water contacts, river, coast, shapely, connected component, interpolation along river, tidal constants]
+  keywords: [obstacle, open fraction, passages, land barrier, water fraction, water contacts, river, coast, shapely, connected component, interpolation along river, tidal constants]
   domain: leaves as (levels, cell_ids) or zuniq; polygons in lon/lat degrees within [-180, 180] (split at the antimeridian)
   ordering: NESTED ids at each leaf's level; the order of the input is kept
   ellipsoid: '"WGS84" by default (HEALPix grid and areas); metres'
   io: NumPy arrays in, NumPy arrays out; shapely geometries for polygons
   differentiable: not applicable
   gpu: no
-  nan: interpolate_along_water gives nan for a leaf that is not connected to any known leaf through the contacts (and for blocked leaves); a nan or infinite known value raises a ValueError
+  nan: interpolate_around_obstacles gives nan for a leaf that is not connected to any known leaf through the contacts (and for blocked leaves); a nan or infinite known value raises a ValueError
   cost: >-
-    water_fraction_from_polygons does 4**refine point-in-polygon tests per
-    leaf; interpolate_along_water is one sparse solve over the water leaves.
+    open_fraction_from_polygons does 4**refine point-in-polygon tests per
+    leaf; interpolate_around_obstacles is one sparse solve over the water leaves.
     Not timed on large sets.
   pros:
     - Fractions are shares of area on the ellipsoid (equal-area sub-cells), and a leaf that water meets is never 0.
@@ -492,9 +493,9 @@ tools:
     - Polygon edges are straight in lon/lat (densify them); leaves that touch a pole are not handled reliably.
   use_instead:
     - when: the distances through water are needed
-      use: multiorder_water_distances
+      use: multiorder_obstacle_distances
       page: conv/multiorder_filter
-  optional_deps: "shapely for the two polygon functions (pip install 'healpix-analyse[water]'); SciPy for water_component"
+  optional_deps: "shapely for the two polygon functions (pip install 'healpix-analyse[obstacles]'); SciPy for reachable_leaves"
 
 - id: filter_cache
   title: Filter caches

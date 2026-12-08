@@ -215,7 +215,7 @@ from healpix_analyse.multiorder_filter import (
     leaf_adjacency,
     multiorder_filter_operator,
     multiorder_filter_operator_from_distances,
-    multiorder_water_distances,
+    multiorder_obstacle_distances,
 )
 
 # ---------------------------------------------------------------------------
@@ -231,6 +231,14 @@ from healpix_analyse.neighbour_reduce import (
     median_filter,
     min_filter,
     neighbour_reduce,
+)
+from healpix_analyse.obstacles import (
+    interpolate_around_obstacles,
+    open_fraction_from_cells,
+    open_fraction_from_polygons,
+    passages_from_polygons,
+    reachable_leaves,
+    renumber_passages,
 )
 from healpix_analyse.patches import HealPixPatches
 from healpix_analyse.positional_encoding import (
@@ -259,14 +267,6 @@ from healpix_analyse.resample import (
     resample_to_latlon_grid,
 )
 from healpix_analyse.up import HealPixUp
-from healpix_analyse.water import (
-    interpolate_along_water,
-    renumber_water_contacts,
-    water_component,
-    water_contacts_from_polygons,
-    water_fraction_from_mask,
-    water_fraction_from_polygons,
-)
 
 # ---------------------------------------------------------------------------
 # Wavelet power spectrum (NaN- and mask-aware, differentiable)
@@ -384,7 +384,7 @@ __all__ = [
     "transpose_filter_operator",
     "gaussian_filter_operator",
     "multiorder_filter_operator",
-    "multiorder_water_distances",
+    "multiorder_obstacle_distances",
     "multiorder_filter_operator_from_distances",
     "MultiorderDistances",
     "leaf_adjacency",
@@ -401,12 +401,12 @@ __all__ = [
     "optimal_leaves",
     "refine_leaves",
     "force_cells",
-    "interpolate_along_water",
-    "renumber_water_contacts",
-    "water_component",
-    "water_contacts_from_polygons",
-    "water_fraction_from_mask",
-    "water_fraction_from_polygons",
+    "interpolate_around_obstacles",
+    "renumber_passages",
+    "reachable_leaves",
+    "passages_from_polygons",
+    "open_fraction_from_cells",
+    "open_fraction_from_polygons",
     "radial_filter_operator",
     "configure_radial_filter_cache",
     "radial_filter_cache_info",

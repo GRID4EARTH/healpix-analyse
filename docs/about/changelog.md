@@ -63,17 +63,17 @@
   centre) and `leaf_area` (square metres per leaf), all with
   `ellipsoid="WGS84"` as default where it applies.
 - `zuniq=` in place of `levels, cell_ids` for `multiorder_filter_operator`,
-  `multiorder_water_distances`, `leaf_adjacency` and the tools above; the
+  `multiorder_obstacle_distances`, `leaf_adjacency` and the tools above; the
   operator is identical and keeps the caller's order.
-- `multiorder_water_distances` and `multiorder_filter_operator_from_distances`:
-  the search through water of `multiorder_filter_operator` is done once, up to
+- `multiorder_obstacle_distances` and `multiorder_filter_operator_from_distances`:
+  the search around the obstacles of `multiorder_filter_operator` is done once, up to
   a maximum distance, and the operator of every `sigma_m` with
   `truncate * sigma_m` within it is made from the result, with the same pairs
   and bit-identical weights as a direct build, also with
   `correction="lattice"` around holes (the stored paths and the distance to the
   nearest hole let the cut apply the search limits of the smaller radius).
   The result, `MultiorderDistances` (a frozen dataclass), is read-only, can be
-  saved and loaded (`numpy.savez`, no pickle) and gives the distance in water
+  saved and loaded (`numpy.savez`, no pickle) and gives the distance around the obstacles
   from one leaf to the leaves within reach (`distances_from`).
   `multiorder_filter_operator` is now these two functions called in turn.
 - `transpose_filter_operator`: the `FilterOperator` of the transposed matrix,
@@ -81,25 +81,29 @@
 - `shortest_path="auto"` for the multi-order functions: SciPy when it can be
   imported, the built-in search otherwise. The default of
   `multiorder_filter_operator` stays `"builtin"`; that of
-  `multiorder_water_distances` is `"auto"`. SciPy was 4 to 5 times faster.
-- Water on leaves ("leaf-set building", module `healpix_analyse.water`, own
-  tests in `tests/test_water.py`): `water_fraction_from_polygons` (share of
-  each leaf inside water polygons, midpoint rule on equal-area sub-cells on the
-  ellipsoid; a leaf that the water meets is never 0, a river narrower than a
-  sub-cell gets a floor of half a sub-cell) and `water_fraction_from_mask` (from
-  a fine HEALPix water mask) give `wet_fraction`; `water_contacts_from_polygons`
-  gives `water_contacts` (edge-adjacent leaves whose shared edge meets water
-  that enters both leaves, so a river narrower than a leaf joins the leaves it
-  crosses and a vertex touched on land joins nothing; antimeridian-safe);
-  `renumber_water_contacts` renumbers contacts after keeping a subset of the
-  leaves; `water_component` keeps the connected water network that holds a point
-  (or the largest); `interpolate_along_water` spreads values known at a few
-  leaves over the water graph as the harmonic field (conductance width/length), which
-  is linear in length on a chain, constant beyond the last gauge and smooth on
-  wide water, junctions and islands (complex values as amplitude and unwrapped
-  phase). Polygons are longitude/latitude shapely geometries within
-  [-180, 180]. New optional extra `water` (`shapely`, `scipy`); the polygon
-  functions raise an ImportError that says so.
+  `multiorder_obstacle_distances` is `"auto"`. SciPy was 4 to 5 times faster.
+- Obstacles on leaves ("leaf-set building", module `healpix_analyse.obstacles`,
+  own tests in `tests/test_obstacles.py`). An obstacle is a place that cannot
+  be crossed (land for a marine animal, water for a land animal); the rest is
+  open. `open_fraction_from_polygons` (share of each leaf in the open area,
+  given as `open_polygons=` or as its complement `obstacle_polygons=`; midpoint
+  rule on equal-area sub-cells on the ellipsoid; a leaf that the open area meets
+  is never 0, an open strip narrower than a sub-cell gets a floor of half a
+  sub-cell) and `open_fraction_from_cells` (from a fine HEALPix mask,
+  `fine_is_open=` or `fine_is_obstacle=`) give `open_fraction`;
+  `passages_from_polygons` gives `passages` (edge-adjacent leaves whose shared
+  edge meets the open area that enters both leaves, so a river narrower than a
+  leaf joins the leaves it crosses and a vertex touched on an obstacle joins
+  nothing; antimeridian-safe); `renumber_passages` renumbers passages after
+  keeping a subset of the leaves; `reachable_leaves` keeps the leaves reachable
+  from a point (or the largest connected set); `interpolate_around_obstacles`
+  spreads values known at a few leaves over the passage graph as the harmonic
+  field (conductance width/length), which is linear in length on a chain,
+  constant beyond the last gauge and smooth on wide open areas, junctions and
+  islands (complex values as amplitude and unwrapped phase). Polygons are
+  longitude/latitude shapely geometries within [-180, 180]. New optional extra
+  `obstacles` (`shapely`, `scipy`); the polygon functions raise an ImportError
+  that says so.
 - `HealPixGCN` and `HealPixGAT`: graph layers on the true HEALPix neighbour
   graph, new page "Graph layers".
   - The graph is each cell and its 8 NESTED neighbours (7 at the 8 special
@@ -123,15 +127,19 @@
     edge-list reference in float64.
 
 ### Changed
-- `interpolate_along_water` (review fixes): the conductance of a contact is now
-  `width / length` (shared edge on the ellipsoid, cut to the wet width of a river
-  narrower than the edge; new optional `wet_fraction=`) instead of `1 / length`,
+- `multiorder_filter_operator`: `wet_fraction` and `water_contacts` are renamed
+  `open_fraction` and `passages`, as in the new obstacle functions (the module
+  is for any place that cannot be crossed, not only land for water). The old
+  names still work, with a `DeprecationWarning`.
+- `interpolate_around_obstacles` (review fixes): the conductance of a contact is now
+  `width / length` (shared edge on the ellipsoid, cut to the open width of a river
+  narrower than the edge; new optional `open_fraction=`) instead of `1 / length`,
   so a channel crossing a level change is linear in distance (mid-channel value
   66 became 50 in a 45 km test) and the result no longer depends on leaf size; a
   `nan` or infinite known value raises a `ValueError` that names the station; a
-  known leaf with no water contact gives a `UserWarning`; the amplitude and the
+  known leaf with no passage gives a `UserWarning`; the amplitude and the
   phase of complex values share one sparse factorisation (`splu`). The docstring
-  of `water_fraction_from_polygons` now says to pass the wet subset, not the
+  of `open_fraction_from_polygons` now says to pass the open subset, not the
   whole set with `blocked`.
 - The duplicate, overlap and 2:1 error messages of the multi-order functions
   now name the first leaves at fault in input order (level, id, position).
@@ -140,7 +148,7 @@
   `leaf_spacing(ellipsoid="sphere")` measures on the sphere (up to about 0.5 %
   apart).
 - `multiorder_filter_operator` is now built from
-  `multiorder_water_distances` and `multiorder_filter_operator_from_distances`;
+  `multiorder_obstacle_distances` and `multiorder_filter_operator_from_distances`;
   its results are unchanged.
 
 - `HealPixConv` and `HealPixConvTranspose` on CPU in float32 and float64 (#131).
@@ -163,7 +171,7 @@
     `build_csr_geometry` builds the matrices.
 
 ### Fixed
-- Private leaf-contact path (`_water_pairs`, `_leaf_contacts_validated`), used by
+- Private leaf-contact path (`_open_pairs`, `_leaf_contacts_validated`), used by
   `benchmarks/multiorder_compare_shad.py` and the opt-in real-data tests: raw
   uint64 cell ids were turned into float64 (`4 * ids + np.arange(4)`, and the
   NUNIQ key at levels 25-28), which raised `TypeError: cell_ids must contain

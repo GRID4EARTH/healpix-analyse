@@ -77,12 +77,12 @@ def compare(folder, sigma_day=SIGMA_DAY, verbose=True):
     from scipy.sparse.csgraph import dijkstra
 
     from healpix_analyse import multiorder_filter_operator
-    from healpix_analyse.multiorder_filter import _water_pairs, leaf_adjacency
+    from healpix_analyse.multiorder_filter import _open_pairs, leaf_adjacency
 
     leaf, graph = load(folder)
     levels = leaf["levels"].astype(np.int64)
     ids = leaf["cell_ids"].astype(np.int64)
-    wet = leaf["wet_fraction"]
+    wet = leaf["open_fraction"]
     n = levels.size
     first, second = graph["first"].astype(np.int64), graph["second"].astype(np.int64)
     length = graph["length_km"]
@@ -110,7 +110,7 @@ def compare(folder, sigma_day=SIGMA_DAY, verbose=True):
         ("every geometric contact", None),
         ("prototype (water) contacts", (first, second)),
     ):
-        rows, cols, d = _water_pairs(
+        rows, cols, d = _open_pairs(
             levels,
             ids,
             8 * sigma_km * 1000,
@@ -135,8 +135,8 @@ def compare(folder, sigma_day=SIGMA_DAY, verbose=True):
             sigma_m=sigma_km * 1000,
             truncate=TRUNCATE,
             normalization="source",
-            wet_fraction=wet,
-            water_contacts=contacts,
+            open_fraction=wet,
+            passages=contacts,
         )
         m = np.zeros((n, n))
         r = np.repeat(np.arange(n), np.diff(op.row_offsets))

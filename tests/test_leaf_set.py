@@ -22,7 +22,7 @@ from healpix_analyse import (
     leaf_spacing,
     leaves_containing,
     multiorder_filter_operator,
-    multiorder_water_distances,
+    multiorder_obstacle_distances,
     validate_leaves,
 )
 from healpix_analyse._ellipsoid import authalic_radius
@@ -78,8 +78,8 @@ def test_zuniq_and_nested_give_the_same_operator_in_the_callers_order():
     for x, y in zip(a[:3], b[:3]):
         np.testing.assert_array_equal(x, y)
     assert a.n_columns == b.n_columns == ids.size
-    d_a = multiorder_water_distances(levels, ids, max_distance_m=40_000.0)
-    d_b = multiorder_water_distances(zuniq=_zuniq(levels, ids), max_distance_m=40_000.0)
+    d_a = multiorder_obstacle_distances(levels, ids, max_distance_m=40_000.0)
+    d_b = multiorder_obstacle_distances(zuniq=_zuniq(levels, ids), max_distance_m=40_000.0)
     np.testing.assert_array_equal(d_a.levels, d_b.levels)
     np.testing.assert_array_equal(d_a.cell_ids, d_b.cell_ids)
     np.testing.assert_array_equal(d_a.distance, d_b.distance)
@@ -115,7 +115,7 @@ def test_exactly_one_form_is_accepted():
     with pytest.raises(ValueError, match="got neither"):
         multiorder_filter_operator(sigma_m=1000.0)
     with pytest.raises(ValueError, match="'cell_ids' is missing"):
-        multiorder_water_distances(levels, max_distance_m=1000.0)
+        multiorder_obstacle_distances(levels, max_distance_m=1000.0)
     with pytest.raises(ValueError, match="'levels' is missing"):
         leaf_adjacency(cell_ids=ids)
     with pytest.raises(ValueError, match="not both"):
