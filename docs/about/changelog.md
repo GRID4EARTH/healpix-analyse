@@ -102,8 +102,12 @@
   constant beyond the last gauge and smooth on wide open areas, junctions and
   islands (complex values as amplitude and unwrapped phase). Polygons are
   longitude/latitude shapely geometries within [-180, 180]. New optional extra
-  `obstacles` (`shapely`, `scipy`); the polygon functions raise an ImportError
-  that says so.
+  `obstacles` (`shapely`); the polygon functions raise an ImportError that says
+  so. SciPy is optional: connected components and the nearest-gauge search are
+  NumPy; the harmonic solve uses `scipy.sparse.linalg.splu` when SciPy is
+  installed, else a dense Cholesky (torch) up to 4000 free leaves and a
+  preconditioned conjugate gradient above (exact to 1e-13, but up to several
+  hundred times slower on long rivers, with a `UserWarning`).
 - `HealPixGCN` and `HealPixGAT`: graph layers on the true HEALPix neighbour
   graph, new page "Graph layers".
   - The graph is each cell and its 8 NESTED neighbours (7 at the 8 special
@@ -127,6 +131,11 @@
     edge-list reference in float64.
 
 ### Changed
+- SciPy is no longer needed by the leaf-set functions: `reachable_leaves` and
+  the phase unwrapping of `interpolate_around_obstacles` use NumPy (union-find,
+  heap Dijkstra); `field_to_leaves` and `raster_to_leaves` use SciPy's k-d tree
+  when installed and otherwise an exact NumPy hash-grid search (slower on large
+  sets, with a `UserWarning` above 10^5 points).
 - `multiorder_filter_operator`: `wet_fraction` and `water_contacts` are renamed
   `open_fraction` and `passages`, as in the new obstacle functions (the module
   is for any place that cannot be crossed, not only land for water). The old

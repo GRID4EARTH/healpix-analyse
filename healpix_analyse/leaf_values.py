@@ -279,14 +279,125 @@ def _ecef(lon, lat, geod) -> np.ndarray:
     )
 
 
-def _kdtree(xyz):
+class _PointIndex:
+    """Exact k-nearest search by chord length on points in 3-D (a hash grid).
+
+    The points are binned in cubes of side ``h``.  A query looks at the
+    ``(2r + 1)**3`` cubes around the cube of each target and accepts its ``k``
+    nearest when the ``k``-th lies within ``r * h`` (every point outside the
+    block is farther than that), doubling ``r`` for the targets that are not
+    settled; past ``r = 8`` the remaining targets are compared with every
+    point.  ``h`` is chosen so that a cube holds a few points.
+    """
+
+    _MAX_R = 8
+    _CHUNK = 2_000_000  # candidate pairs per step
+
+    def __init__(self, xyz):
+        xyz = np.asarray(xyz, dtype=np.float64)
+        self.xyz = xyz
+        n = xyz.shape[0]
+        self.low = xyz.min(axis=0)
+        ext = xyz.max(axis=0) - self.low
+        area = ext[0] * ext[1] + ext[1] * ext[2] + ext[0] * ext[2]
+        self.h = max(float(np.sqrt(max(area, 1e-300) / n * 8.0)), 1e-6)
+        cube = np.floor((xyz - self.low) / self.h).astype(np.int64)
+        self.dims = cube.max(axis=0) + 1
+        key = self._key(cube)
+        self.order = np.argsort(key, kind="stable")
+        self.keys, self.start, counts = np.unique(
+            key[self.order], return_index=True, return_counts=True
+        )
+        self.stop = self.start + counts
+
+    def _key(self, cube):
+        return (cube[:, 0] * int(self.dims[1]) + cube[:, 1]) * int(self.dims[2]) + cube[:, 2]
+
+    def _take(self, tgt, pts, d2, size, k):
+        """Rows of the ``k`` nearest per target from (target, point, d2) triples."""
+        sort = np.lexsort((pts, d2, tgt))
+        tgt, pts, d2 = tgt[sort], pts[sort], d2[sort]
+        n_per = np.bincount(tgt, minlength=size)
+        first = np.cumsum(n_per) - n_per
+        ok = n_per >= k
+        kth = np.full(size, np.inf)
+        kth[ok] = d2[first[ok] + k - 1]
+        rows = np.zeros((size, k), dtype=np.int64)
+        rows[ok] = pts[first[ok][:, None] + np.arange(k)[None, :]]
+        return ok, kth, rows
+
+    def query(self, targets, k):
+        """Indices ``[m, k]`` of the ``k`` nearest points (by chord) of each target."""
+        targets = np.asarray(targets, dtype=np.float64)
+        m, n = targets.shape[0], self.xyz.shape[0]
+        k = int(min(k, n))
+        out = np.empty((m, k), dtype=np.int64)
+        cube = np.floor((targets - self.low) / self.h).astype(np.int64)
+        pending = np.arange(m)
+        r = 1
+        while pending.size and r <= self._MAX_R:
+            off = np.arange(-r, r + 1)
+            offsets = np.stack(np.meshgrid(off, off, off, indexing="ij"), -1).reshape(-1, 3)
+            step = max(1, self._CHUNK // (offsets.shape[0] * 8))
+            settled = np.zeros(pending.size, dtype=bool)
+            for lo in range(0, pending.size, step):
+                block = pending[lo : lo + step]
+                cells = (cube[block][:, None, :] + offsets[None, :, :]).reshape(-1, 3)
+                inside = np.all((cells >= 0) & (cells < self.dims), axis=1)
+                owner = np.repeat(np.arange(block.size), offsets.shape[0])[inside]
+                key = self._key(cells[inside])
+                at = np.searchsorted(self.keys, key)
+                hit = (at < self.keys.size) & (self.keys[np.minimum(at, self.keys.size - 1)] == key)
+                owner, at = owner[hit], at[hit]
+                a, b = self.start[at], self.stop[at]
+                count = b - a
+                tgt = np.repeat(owner, count)
+                pos = np.repeat(a - np.cumsum(count) + count, count) + np.arange(count.sum())
+                pts = self.order[pos]
+                d2 = np.sum((self.xyz[pts] - targets[block][tgt]) ** 2, axis=1)
+                ok, kth, rows = self._take(tgt, pts, d2, block.size, k)
+                ok &= kth <= (r * self.h) ** 2
+                out[block[ok]] = rows[ok]
+                settled[lo : lo + block.size] = ok
+            pending = pending[~settled]
+            r *= 2
+        step = max(1, self._CHUNK // n)
+        for lo in range(0, pending.size, step):  # far targets: every point
+            block = pending[lo : lo + step]
+            d2 = np.sum((self.xyz[None, :, :] - targets[block][:, None, :]) ** 2, axis=2)
+            if k < n:
+                near = np.argpartition(d2, k - 1, axis=1)[:, :k]
+            else:
+                near = np.tile(np.arange(n), (block.size, 1))
+            dk = np.take_along_axis(d2, near, axis=1)
+            out[block] = np.take_along_axis(near, np.argsort(dk, axis=1, kind="stable"), axis=1)
+        return out
+
+
+def _point_index(xyz):
+    """A k-nearest index on ``xyz``: SciPy's ``cKDTree`` when installed, else
+    :class:`_PointIndex` (exact, NumPy only, much slower on large sets)."""
     try:
         from scipy.spatial import cKDTree
-    except ImportError as exc:  # pragma: no cover
-        raise ImportError(
-            "The nearest-neighbour search needs SciPy: pip install 'healpix-analyse[scipy]'."
-        ) from exc
-    return cKDTree(xyz)
+    except ImportError:
+        if len(xyz) > 100_000:
+            warnings.warn(
+                f"nearest search on {len(xyz)} points without SciPy: the NumPy index used "
+                "instead is exact but slow (pip install scipy).",
+                UserWarning,
+                stacklevel=3,
+            )
+        return _PointIndex(xyz)
+
+    class _Tree:
+        def __init__(self, pts):
+            self.tree = cKDTree(pts)
+
+        def query(self, targets, k):
+            _, idx = self.tree.query(targets, k=k, workers=-1)
+            return np.asarray(idx).reshape(len(targets), k)
+
+    return _Tree(xyz)
 
 
 def _nearest_from_trees(parts, src_lon, src_lat, dst_xyz, dst_lon, dst_lat, geod, candidates):
@@ -309,7 +420,7 @@ def _nearest_from_trees(parts, src_lon, src_lat, dst_xyz, dst_lon, dst_lat, geod
     found = []
     for cells, tree in parts:
         k = int(min(max(int(candidates), 1), cells.size))
-        _, cand = tree.query(dst_xyz, k=k, workers=-1)
+        cand = tree.query(dst_xyz, k)
         found.append(cells[cand.reshape(n, k)])
     cand = np.concatenate(found, axis=1)
     k = cand.shape[1]
@@ -721,7 +832,7 @@ def raster_to_leaves(
             if usable.size == 0:
                 raise ValueError("The raster has no finite pixel centre.")
             geod = Geod(ellps=ellipsoid)
-            tree = _kdtree(_ecef(lon[usable], lat[usable], geod))
+            tree = _point_index(_ecef(lon[usable], lat[usable], geod))
             idx, d = _nearest_from_trees(
                 [(usable, tree)], lon, lat, _ecef(clon, clat, geod), clon, clat, geod, candidates
             )
@@ -855,7 +966,7 @@ def field_to_leaves(
     candidates
         Candidates per leaf (>= 1) proposed by a k-d tree on ellipsoidal
         Cartesian coordinates before the exact geodesic comparison; see the
-        bound in the notes.  Needs SciPy (``healpix-analyse[scipy]``).
+        bound in the notes.
 
     Returns
     -------
@@ -1000,7 +1111,7 @@ def field_to_leaves(
         inverse = inverse.ravel()
         del packs, packed, rows_void
         base_cells = np.flatnonzero(base)
-        base_tree = _kdtree(cell_xyz[base_cells]) if base_cells.size else None
+        base_tree = _point_index(cell_xyz[base_cells]) if base_cells.size else None
         for g, row0 in enumerate(first):
             rows = np.flatnonzero(inverse == g)
             cells = np.flatnonzero(usable_rows(slice(int(row0), int(row0) + 1))[0])
@@ -1010,7 +1121,7 @@ def field_to_leaves(
             parts = [(base_cells, base_tree)] if base_cells.size else []
             extra = cells[~base[cells]]
             if extra.size:
-                parts.append((extra, _kdtree(cell_xyz[extra])))
+                parts.append((extra, _point_index(cell_xyz[extra])))
             chosen, d = _nearest_from_trees(
                 parts,
                 cell_lon,

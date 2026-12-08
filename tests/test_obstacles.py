@@ -1273,3 +1273,88 @@ def test_fine_is_obstacle_is_the_negation_of_fine_is_open():
         open_fraction_from_cells(
             levels, ids, fine_ids, fine_level, fine_is_obstacle=is_open.astype(int)
         )
+
+
+@pytest.mark.parametrize("path", ["dense", "cg"])
+def test_interpolation_without_scipy_matches_splu(monkeypatch, path):
+    """Without SciPy the harmonic field is the same: dense Cholesky (torch) for a
+    small system, the preconditioned conjugate gradient (with a warning) above."""
+    import sys
+
+    import healpix_analyse.obstacles as obstacles
+
+    levels, ids = _region(lon=(8, 27), lat=(8, 22))
+    contacts = passages_from_polygons(levels, ids, open_polygons=shapely.box(0, 0, 40, 40))
+    lon, lat = _centres(levels, ids)
+    gauges = np.flatnonzero((lon < 10) | (lon > 25))
+    values = np.stack([np.sin(lat[gauges]), lon[gauges]], axis=1)
+    kw = {"passages": contacts, "known_leaves": gauges}
+    expected = [
+        interpolate_around_obstacles(levels, ids, known_values=values[:, j], **kw) for j in (0, 1)
+    ]
+    monkeypatch.setitem(sys.modules, "scipy.sparse.linalg", None)
+    if path == "cg":
+        monkeypatch.setattr(obstacles, "_DENSE_MAX", 0)
+        with pytest.warns(UserWarning, match="without SciPy"):
+            got = interpolate_around_obstacles(levels, ids, known_values=values[:, 0], **kw)
+        np.testing.assert_allclose(got, expected[0], rtol=1e-9, atol=1e-11)
+        # several right-hand sides at once (amplitude and phase)
+        solve = obstacles._factorised_solver(
+            levels.size, *_weighted_graph(levels, ids, contacts), gauges
+        )
+        both = solve(values)
+        for j in (0, 1):
+            np.testing.assert_allclose(both[:, j], expected[j], rtol=1e-9, atol=1e-11)
+    else:
+        got = interpolate_around_obstacles(levels, ids, known_values=values[:, 0], **kw)
+        np.testing.assert_allclose(got, expected[0], rtol=1e-11, atol=1e-12)
+
+
+def _weighted_graph(levels, ids, contacts):
+    """(first, second, weight) as interpolate_around_obstacles builds them."""
+    import healpix_analyse.obstacles as obstacles
+
+    first, second = contacts
+    lon, lat = obstacles._centres(levels, ids, "WGS84")
+    length = obstacles._geodesic_m(lon[first], lat[first], lon[second], lat[second], "WGS84")
+    width = obstacles._contact_widths(levels, ids, first, second, None, "WGS84")
+    return first, second, width / length
+
+
+def test_components_and_nearest_source_on_a_small_graph():
+    from healpix_analyse.obstacles import _components, _nearest_source
+
+    # two chains 0-1-2-3 and 5-6, an isolated node 4
+    first = np.array([0, 2, 1, 5])
+    second = np.array([1, 3, 2, 6])
+    count, label = _components(7, first, second)
+    assert count == 3
+    np.testing.assert_array_equal(label, [0, 0, 0, 0, 1, 2, 2])
+    length = np.array([1.0, 1.0, 5.0, 1.0])
+    owner = _nearest_source(7, first, second, length, np.array([0, 3]))
+    # node 1 is 1 from source 0; node 2 is 1 from source 3 (6 from source 0)
+    np.testing.assert_array_equal(owner, [0, 0, 3, 3, -1, -1, -1])
+
+
+@pytest.mark.parametrize("k", [1, 4])
+def test_point_index_matches_brute_force(k):
+    from healpix_analyse.leaf_values import _PointIndex
+
+    rng = np.random.default_rng(3)
+    lon, lat = rng.uniform(-5, 5, 4000), rng.uniform(40, 50, 4000)
+    geod = Geod(ellps="WGS84")
+    xyz = _ecef_points(lon, lat, geod)
+    # targets inside, at the edge and far outside the points
+    tl = np.concatenate([rng.uniform(-5, 5, 300), [20.0, -60.0, 0.0]])
+    ta = np.concatenate([rng.uniform(40, 50, 300), [45.0, 10.0, -30.0]])
+    targets = _ecef_points(tl, ta, geod)
+    got = _PointIndex(xyz).query(targets, k)
+    d = np.linalg.norm(xyz[None, :, :] - targets[:, None, :], axis=2)
+    expected = np.sort(d, axis=1)[:, :k]
+    np.testing.assert_allclose(np.take_along_axis(d, got, axis=1), expected, rtol=0, atol=1e-6)
+
+
+def _ecef_points(lon, lat, geod):
+    from healpix_analyse.leaf_values import _ecef
+
+    return _ecef(lon, lat, geod)

@@ -378,8 +378,9 @@ pixel whose centre is nearest to the leaf centre *whatever its validity*, then
 there), so a `(time, depth, cells)` model that is NaN below the seabed is
 searched among the cells usable at that depth. `"nearest"` means the nearest
 cell *centre*, not the containing cell; `distance_m` lets the caller refuse far
-matches (`max_distance_m` does it). The nearest search needs SciPy
-(`pip install healpix-analyse[scipy]`).
+matches (`max_distance_m` does it). The nearest search uses SciPy's
+k-d tree when SciPy is installed (`pip install healpix-analyse[scipy]`), else
+an exact NumPy index that is much slower on large sets (with a warning).
 
 For a source at several levels, call `aggregate_to_leaves` per group of leaves
 with the coarsest source level not coarser than the leaves; only the mean can

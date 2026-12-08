@@ -495,7 +495,7 @@ tools:
     - when: the distances through water are needed
       use: multiorder_obstacle_distances
       page: conv/multiorder_filter
-  optional_deps: "shapely for the two polygon functions (pip install 'healpix-analyse[obstacles]'); SciPy for reachable_leaves"
+  optional_deps: "shapely for the two polygon functions (pip install 'healpix-analyse[obstacles]'); SciPy optional: interpolate_around_obstacles factorises with splu when installed, else an exact but slower NumPy/torch solver (with a warning on large networks)"
 
 - id: filter_cache
   title: Filter caches
