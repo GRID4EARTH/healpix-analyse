@@ -259,7 +259,8 @@ def optimal_leaves(
     descendants, and they are not evaluated.  This is exact (up to the
     floating-point rounding of ``3 * penalty``, not an approximation) and is
     applied top-down, level by level, together with ``can_split``.  ``cost``
-    is therefore called once for every cell of the *candidate tree* ``N`` (not
+    is therefore called once for every cell of the *candidate tree* ``N``
+    (except forced cells coarser than their forced level, which split anyway; not
     for all ``n_region * (4**(L + 1) - 1) / 3`` cells of the full tree, with
     ``L = max_level - min_level``), in chunks of ``chunk_size``.  Time is
     ``O(N)`` numpy operations plus the ``cost`` calls, and memory about 35

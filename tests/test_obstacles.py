@@ -1358,3 +1358,22 @@ def _ecef_points(lon, lat, geod):
     from healpix_analyse.leaf_values import _ecef
 
     return _ecef(lon, lat, geod)
+
+
+def test_point_index_on_a_curve_and_far_away():
+    """Points along one parallel (each cube holds many points) and targets far
+    from all of them: still the exact k nearest."""
+    from healpix_analyse.leaf_values import _PointIndex
+
+    geod = Geod(ellps="WGS84")
+    lon = np.linspace(-20, 20, 20000)
+    xyz = _ecef_points(lon, np.full(lon.size, 45.0), geod)
+    rng = np.random.default_rng(4)
+    tl = np.concatenate([rng.uniform(-25, 25, 200), rng.uniform(100, 150, 50)])
+    ta = np.concatenate([rng.uniform(40, 50, 200), rng.uniform(-60, 60, 50)])
+    targets = _ecef_points(tl, ta, geod)
+    for k in (1, 6):
+        got = _PointIndex(xyz).query(targets, k)
+        d = np.linalg.norm(xyz[None, :, :] - targets[:, None, :], axis=2)
+        expected = np.sort(d, axis=1)[:, :k]
+        np.testing.assert_allclose(np.take_along_axis(d, got, axis=1), expected, rtol=0, atol=1e-6)

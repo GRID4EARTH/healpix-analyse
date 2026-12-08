@@ -42,8 +42,9 @@ Memory
 ------
 Covered cells are gathered and cast leaf block by leaf block (at most
 ``2**20`` cells for :func:`aggregate_to_leaves` and :func:`raster_to_leaves`,
-``2**22`` values for :func:`field_to_leaves`), so the peak is the input plus a
-few block-sized arrays, not several copies of the input.
+``2**22`` values for :func:`field_to_leaves`; a single leaf that covers more
+cells than that is a block of its own), so the peak is the input plus a few
+block-sized arrays, not several copies of the input.
 """
 
 from __future__ import annotations
@@ -325,13 +326,48 @@ class _PointIndex:
         rows[ok] = pts[first[ok][:, None] + np.arange(k)[None, :]]
         return ok, kth, rows
 
+    def _block_bound(self, cube, r, targets):
+        """Squared lower bound of the distance from each target to any point
+        outside the searched block of cubes ``cube +- r`` (``inf``: none)."""
+        lo = self.low + (cube - r) * self.h
+        hi = self.low + (cube + r + 1) * self.h
+        grid_hi = self.low + self.dims * self.h
+        below = np.where(lo > self.low, targets - lo, np.inf)  # points under the block
+        above = np.where(hi < grid_hi, hi - targets, np.inf)  # points over the block
+        bound = np.minimum(below, above).min(axis=1)
+        return np.where(bound > 0, bound, 0.0) ** 2
+
+    def _scan(self, block, cube, offsets, targets, k):
+        """(settled mask, rows) for ``block`` searched over ``cube + offsets``;
+        halves the block when it would make more than ``4 * _CHUNK`` pairs."""
+        cells = (cube[block][:, None, :] + offsets[None, :, :]).reshape(-1, 3)
+        inside = np.all((cells >= 0) & (cells < self.dims), axis=1)
+        owner = np.repeat(np.arange(block.size), offsets.shape[0])[inside]
+        key = self._key(cells[inside])
+        at = np.searchsorted(self.keys, key)
+        hit = (at < self.keys.size) & (self.keys[np.minimum(at, self.keys.size - 1)] == key)
+        owner, at = owner[hit], at[hit]
+        a, b = self.start[at], self.stop[at]
+        count = b - a
+        if count.sum() > 4 * self._CHUNK and block.size > 1:
+            half = block.size // 2
+            ok1, rows1 = self._scan(block[:half], cube, offsets, targets, k)
+            ok2, rows2 = self._scan(block[half:], cube, offsets, targets, k)
+            return np.concatenate([ok1, ok2]), np.concatenate([rows1, rows2])
+        tgt = np.repeat(owner, count)
+        pos = np.repeat(a - np.cumsum(count) + count, count) + np.arange(count.sum())
+        pts = self.order[pos]
+        d2 = np.sum((self.xyz[pts] - targets[block][tgt]) ** 2, axis=1)
+        return self._take(tgt, pts, d2, block.size, k)[::2]
+
     def query(self, targets, k):
         """Indices ``[m, k]`` of the ``k`` nearest points (by chord) of each target."""
         targets = np.asarray(targets, dtype=np.float64)
         m, n = targets.shape[0], self.xyz.shape[0]
         k = int(min(k, n))
         out = np.empty((m, k), dtype=np.int64)
-        cube = np.floor((targets - self.low) / self.h).astype(np.int64)
+        # a target outside the grid starts from the nearest cube of the grid
+        cube = np.clip(np.floor((targets - self.low) / self.h).astype(np.int64), 0, self.dims - 1)
         pending = np.arange(m)
         r = 1
         while pending.size and r <= self._MAX_R:
@@ -341,36 +377,41 @@ class _PointIndex:
             settled = np.zeros(pending.size, dtype=bool)
             for lo in range(0, pending.size, step):
                 block = pending[lo : lo + step]
-                cells = (cube[block][:, None, :] + offsets[None, :, :]).reshape(-1, 3)
-                inside = np.all((cells >= 0) & (cells < self.dims), axis=1)
-                owner = np.repeat(np.arange(block.size), offsets.shape[0])[inside]
-                key = self._key(cells[inside])
-                at = np.searchsorted(self.keys, key)
-                hit = (at < self.keys.size) & (self.keys[np.minimum(at, self.keys.size - 1)] == key)
-                owner, at = owner[hit], at[hit]
-                a, b = self.start[at], self.stop[at]
-                count = b - a
-                tgt = np.repeat(owner, count)
-                pos = np.repeat(a - np.cumsum(count) + count, count) + np.arange(count.sum())
-                pts = self.order[pos]
-                d2 = np.sum((self.xyz[pts] - targets[block][tgt]) ** 2, axis=1)
-                ok, kth, rows = self._take(tgt, pts, d2, block.size, k)
-                ok &= kth <= (r * self.h) ** 2
+                ok, rows = self._scan(block, cube, offsets, targets, k)
+                d2 = np.sum((self.xyz[rows] - targets[block][:, None, :]) ** 2, axis=2)
+                kth = np.where(ok, d2[:, -1], np.inf)
+                ok &= kth <= self._block_bound(cube[block], r, targets[block])
                 out[block[ok]] = rows[ok]
                 settled[lo : lo + block.size] = ok
             pending = pending[~settled]
             r *= 2
-        step = max(1, self._CHUNK // n)
-        for lo in range(0, pending.size, step):  # far targets: every point
-            block = pending[lo : lo + step]
-            d2 = np.sum((self.xyz[None, :, :] - targets[block][:, None, :]) ** 2, axis=2)
-            if k < n:
-                near = np.argpartition(d2, k - 1, axis=1)[:, :k]
-            else:
-                near = np.tile(np.arange(n), (block.size, 1))
-            dk = np.take_along_axis(d2, near, axis=1)
-            out[block] = np.take_along_axis(near, np.argsort(dk, axis=1, kind="stable"), axis=1)
+        self._brute(pending, targets, k, out)
         return out
+
+    def _brute(self, pending, targets, k, out):
+        """Targets far from every point: all points, by blocked matrix products.
+
+        ``|t - p|**2 = |t|**2 + |p|**2 - 2 t.p`` selects ``k + 8`` candidates
+        (BLAS, fast but with rounding of about 1e-3 m**2 at the Earth's radius);
+        their exact squared distances then give the ``k`` nearest.
+        """
+        if not pending.size:
+            return
+        n = self.xyz.shape[0]
+        extra = min(n, k + 8)
+        p2 = np.sum(self.xyz**2, axis=1)
+        step = max(1, self._CHUNK // n)
+        for lo in range(0, pending.size, step):
+            block = pending[lo : lo + step]
+            t = targets[block]
+            approx = p2[None, :] - 2.0 * (t @ self.xyz.T)
+            if extra < n:
+                cand = np.argpartition(approx, extra - 1, axis=1)[:, :extra]
+            else:
+                cand = np.tile(np.arange(n), (block.size, 1))
+            d2 = np.sum((self.xyz[cand] - t[:, None, :]) ** 2, axis=2)
+            order = np.lexsort((cand, d2), axis=-1)[:, :k]
+            out[block] = np.take_along_axis(cand, order, axis=1)
 
 
 def _point_index(xyz):
@@ -656,7 +697,8 @@ def aggregate_to_leaves(
 
     Cost: one sort of the source ids (skipped if already sorted), two binary
     searches per leaf and one pass over the covered source cells in blocks of
-    at most ``2**20`` cells, vectorised with ``bincount`` and ``reduceat``.
+    at most ``2**20`` cells (one leaf larger than that is a block of its
+    own), vectorised with ``bincount`` and ``reduceat``.
     The sort dominates for a shuffled source (see the timings in the changelog).
     """
     stats = _check_stats(stats)
