@@ -35,7 +35,7 @@ A HEALPix grid at level `L` has `12 · 4**L` cells; `nside = 2**L`.
 | keyword `cell_ids=None` at construction; `None` = whole sphere | `HealPixDown`, `HealPixUp`, `HealPixDecomp` (2nd positional), `LargeConv`, `gaussian_plan`, `HealPixConv`, `HealPixDivCurl` (2nd positional), `build_healpix_adjacency` |
 | `in_cell_ids` / `out_cell_ids` | `HealPixResampler`, `resample_healpix` |
 | required, positional after the values | `neighbour_reduce` and its aliases, `radial_filter`, `gaussian_filter`, `directional_filter`, `gradient` and its variants, `connected_components`, `remove_small_components` |
-| required, first positional | `LocalFFT`, `local_fft`, the filter operators (`gaussian_filter_operator`, `radial_filter_operator`); `multiorder_filter_operator(levels, cell_ids, ...)` |
+| required, first positional | `LocalFFT`, `local_fft`, the filter operators (`gaussian_filter_operator`, `radial_filter_operator`); `multiorder_filter_operator(levels, cell_ids, ...)`, `multiorder_obstacle_distances`, `leaf_adjacency`, `validate_leaves`, `balance_leaves`, `leaf_spacing` (each also takes `zuniq=` instead of `levels` and `cell_ids`, as the only argument for the leaves); `leaves_containing(lon, lat, levels, cell_ids)` |
 | other positions | `HealPixGeoFFT(level, cell_ids, kernel)`, `geo_fft_convolve(x, cell_ids, level, kernel)`, `HealPixFFTConv(..., cell_ids=...)` (keyword, required) |
 | at **call** time | `HealPixWideConv(...)(x, cell_ids)` |
 | a list of active cells instead of values | `binary_dilation`, `binary_erosion` |
@@ -54,7 +54,7 @@ filters, `gradient`, the components) also take `domain`: a subset of
 | `level` | `HealPixDown` (input level, at least 1), `HealPixUp` (coarse input level), `HealPixDecomp`, `LargeConv`, `gaussian_plan`, `down_up_blur`, `HealPixConv`, `HealPixFFTConv`, `HealPixGeoFFT`, `geo_fft_convolve`, `HealPixWideConv`, `LocalFFT`, `local_fft`, `HealPixDivCurl`, `HEALPixSHT`, `build_healpix_adjacency`, DINO (`level` and `parent_level`) |
 | `refinement_level` | `neighbour_reduce` family, `radial_filter` family, `gaussian_filter` family, `directional_filter`, `gradient` family, components, morphology |
 | `in_level` / `out_level` | `HealPixResampler`, `resample_healpix` |
-| `levels` (one per cell) | `multiorder_filter_operator` |
+| `levels` (one per cell) | `multiorder_filter_operator`, `multiorder_obstacle_distances`, the leaf-set tools (`validate_leaves`, `balance_leaves`, `leaves_containing`, `leaf_spacing`, `leaf_area`); `zuniq=` (ZUNIQ codes) can replace `levels` and `cell_ids` |
 | `depth` | `get_interp_val`, `get_interp_weights` |
 | taken from a `HealPixDecomp` | `HealPixMultiScaleDivCurl`, `HealPixKernelPyramid`, `HealPixPyramidConv` |
 
@@ -65,7 +65,7 @@ differ by module:
 
 | Default | Tools |
 |---|---|
-| `"WGS84"` | `HealPixDown`, `HealPixUp`, `HealPixDecomp`, `HealPixResampler`, `resample_healpix`, `LargeConv`, `gaussian_plan`, `down_up_blur`, `HealPixConv`, `neighbour_reduce` family, `radial_filter` and `gaussian_filter` families, `directional_filter`, `multiorder_filter_operator`, `healpix_cell_area`, `component_area`, `remove_small_components`, `binary_dilation`, `binary_erosion` |
+| `"WGS84"` | `HealPixDown`, `HealPixUp`, `HealPixDecomp`, `HealPixResampler`, `resample_healpix`, `LargeConv`, `gaussian_plan`, `down_up_blur`, `HealPixConv`, `neighbour_reduce` family, `radial_filter` and `gaussian_filter` families, `directional_filter`, `multiorder_filter_operator`, `multiorder_obstacle_distances`, `leaves_containing`, `leaf_spacing`, `leaf_area`, `healpix_cell_area`, `component_area`, `remove_small_components`, `binary_dilation`, `binary_erosion` |
 | `"sphere"` | `HEALPixSHT`, `LocalFFT`, `HealPixFFTConv`, `HealPixGeoFFT`, `HealPixWideConv`, `HealPixKernelPyramid`, `HealPixDivCurl`, `get_interp_val` / `get_interp_weights`, the `validation` helpers |
 | inherited from the `HealPixDecomp` (so `"WGS84"` by default) | `HealPixMultiScaleDivCurl` |
 | hard-coded `"WGS84"`, no argument | `gradient`, `gradient_magnitude`, `directional_derivative` |

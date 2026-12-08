@@ -290,8 +290,8 @@ tools:
   title: Filter operators and the land barrier
   family: A
   page: conv/filter_operators
-  symbols: [gaussian_filter_operator, radial_filter_operator, apply_filter_operator, FilterOperator]
-  use: [gaussian_filter_operator, apply_filter_operator]
+  symbols: [gaussian_filter_operator, radial_filter_operator, apply_filter_operator, transpose_filter_operator, FilterOperator, filter_operator_csr, FilterOperatorCSR]
+  use: [gaussian_filter_operator, apply_filter_operator, filter_operator_csr]
   also: [blocked_cells]
   summary: >-
     Build the sparse weights of a Gaussian or radial filter once (CSR
@@ -338,25 +338,29 @@ tools:
   title: Multi-order (mixed-level) filtering
   family: A
   page: conv/multiorder_filter
-  symbols: [multiorder_filter_operator]
+  symbols: [multiorder_filter_operator, multiorder_obstacle_distances, multiorder_filter_operator_from_distances, MultiorderDistances]
   summary: >-
     Build a Gaussian filter operator on leaves of different levels (a 2:1
     balanced multi-order set), with distance through water and total
-    conservation by default.
+    conservation by default. The search through water can be done once
+    (multiorder_obstacle_distances) and reused for the operator of every width
+    (multiorder_filter_operator_from_distances), with the distance from one
+    leaf to its neighbours in water and save and load.
   tasks:
     - smooth a field held on cells of different levels (multi-order, adaptive refinement)
   keywords: [multi-order, MOC, mixed resolution, adaptive mesh, river, estuary, total conservation]
-  domain: a set of leaves given as (levels, cell_ids), 2:1 balanced (checked)
+  domain: a set of leaves given as (levels, cell_ids) or as zuniq, 2:1 balanced (checked)
   ordering: NESTED ids at each leaf's level
   ellipsoid: '"WGS84" (not validated; edge lengths always use WGS84)'
   io: returns a NumPy FilterOperator over the leaves in input order; apply it with apply_filter_operator
   differentiable: the build is NumPy only; the application is differentiable in the values
   gpu: application only
   nan: through apply_filter_operator
-  cost: to be measured in general; the docs give one example (22 765 leaves, builtin and SciPy shortest paths)
+  cost: to be measured in general; the docs give examples (22 765 leaves, builtin and SciPy shortest paths; 15 789 and 19 028 leaves of a user set; reuse of the distances for several widths)
   pros:
     - "Mixed levels in one operator; `normalization=\"source\"` (default) conserves the total exactly."
     - Optional land mask (`blocked`), wet fraction and water contacts.
+    - "Distances computed once give the operator of every width, bit-identical to a direct build (`multiorder_obstacle_distances`, `multiorder_filter_operator_from_distances`)."
     - "The default shortest path (`\"builtin\"`) needs no SciPy."
   cons:
     - The leaves must be 2:1 balanced (touching leaves differ by at most one level); a ValueError is raised otherwise.
@@ -365,7 +369,133 @@ tools:
     - when: all cells have the same level
       use: gaussian_filter_operator
       page: conv/filter_operators
-  optional_deps: "SciPy only for shortest_path=\"scipy\""
+  optional_deps: "SciPy only for shortest_path=\"scipy\" (\"auto\" uses it when it can be imported)"
+
+- id: leaf_set
+  title: Leaf-set tools (mixed-level cells)
+  family: A
+  page: conv/multiorder_filter#leaf-set-tools
+  symbols: [validate_leaves, balance_leaves, leaf_adjacency, leaves_containing, leaf_spacing, leaf_area]
+  summary: >-
+    Check, repair and query a set of leaves of different levels (given as
+    NESTED levels and cell_ids or as ZUNIQ codes): validate duplicates,
+    overlap and 2:1 balance, split leaves to make a set balanced, list the
+    touching pairs, find the leaf that contains each point, and give the
+    spacing between leaf centres and the area of each leaf in metres.
+  tasks:
+    - check that a leaf set is valid input for multiorder_filter_operator
+    - make an unbalanced leaf set 2:1 balanced by splitting leaves
+    - find the leaf that contains a point (lon, lat)
+    - compare a kernel width with the spacing of the leaves
+    - get the area of each leaf in square metres
+  keywords: [leaf set, multi-order, 2:1 balance, zuniq, adjacency, point location, leaf spacing, cell area]
+  domain: a set of leaves given as (levels, cell_ids) or as zuniq, not overlapping
+  ordering: NESTED ids at each leaf's level, or ZUNIQ codes; the order of the input is kept (balance_leaves sorts by ZUNIQ)
+  ellipsoid: '"WGS84" by default (leaves_containing, leaf_spacing, leaf_area); "sphere" and other names known to healpix-geo and pyproj'
+  io: NumPy arrays in, NumPy arrays out (validate_leaves returns None)
+  differentiable: not applicable
+  gpu: no
+  nan: leaves_containing gives -1 for a point that is not finite
+  cost: >-
+    Vectorised in NumPy; leaves_containing is O(K * P * log N) for K levels,
+    P points and N leaves. Measured on one thread on shuffled coastal sets
+    (balance_leaves / validate_leaves / leaf_adjacency): about 20 000 leaves
+    0.10 s / 0.23 s / 0.25 s; 85 000 leaves 0.9 s / 1.3 s / 1.1 s; 173 000
+    leaves 2.2 s / 2.8 s / 2.7 s.
+  pros:
+    - Messages name the first offending leaves.
+    - balance_leaves never merges and is idempotent.
+  cons:
+    - The neighbour search behind the checks, leaf_adjacency and leaf_spacing looks leaves up in a Python dictionary; the timings above are the largest measured.
+  use_instead:
+    - when: the leaves are to be smoothed
+      use: multiorder_filter_operator
+      page: conv/multiorder_filter
+  optional_deps: none
+
+- id: leaf_refine
+  title: Leaf-set builders (optimal tree, rule-based refinement)
+  family: A
+  page: conv/multiorder_filter#building-a-leaf-set
+  symbols: [optimal_leaves, refine_leaves, force_cells]
+  summary: >-
+    Build a 2:1 balanced set of leaves of different levels for a region: the
+    quad-tree that minimises a caller-supplied cost plus a price per leaf, or
+    the result of splitting the leaves chosen by a caller-supplied rule, with
+    cells that must stay at a minimum level.
+  tasks:
+    - make a depth-adaptive grid from a per-cell error
+    - refine cells near a coast, a river or inside boxes
+    - keep cells known to be water at a minimum level
+  keywords: [adaptive mesh, optimal quadtree, dynamic programming, refinement, multi-order, leaf set, 2:1 balance]
+  domain: a region given as NESTED ids at min_level or as zuniq; the start leaves as (levels, cell_ids) or zuniq
+  ordering: NESTED ids, or ZUNIQ codes; output sorted by ZUNIQ code
+  ellipsoid: no geometry inside; the cost or rule of the caller sets it (use "WGS84")
+  io: NumPy arrays in, NumPy arrays out
+  differentiable: not applicable
+  gpu: no
+  nan: a non-finite or negative cost raises
+  cost: >-
+    optimal_leaves evaluates the cost once per cell of the candidate tree
+    (cells with cost <= 3 * penalty are not split; exact up to rounding), about
+    35 bytes per candidate cell; 119 level-8 cells to level 15: 3.7 to 31
+    thousand of 2.6 million cells; the full tree of 247 level-8 cells to level
+    15 (5.4 million cells) takes 0.2 s for the DP. With balancing, time and
+    memory are dominated by balance_leaves beyond about 1e5 leaves (noise cost,
+    247 level-8 cells to level 15: DP 0.4 s, whole call 11 s; a faster balance
+    is a follow-up).
+  pros:
+    - Exact pruning, no approximation.
+    - Result balanced and validated by validate_leaves.
+  cons:
+    - Balancing splits leaves after the optimum, so the balanced set is not optimal.
+  use_instead:
+    - when: the leaves exist and only need checking
+      use: validate_leaves
+      page: conv/multiorder_filter
+  optional_deps: none
+
+- id: obstacle_leaves
+  title: Obstacles on leaves (leaf-set building)
+  family: A
+  page: conv/multiorder_filter#obstacles-on-leaves
+  symbols: [open_fraction_from_polygons, open_fraction_from_cells, passages_from_polygons, renumber_passages, reachable_leaves, interpolate_around_obstacles]
+  summary: >-
+    Derive the open_fraction and passages of multiorder_obstacle_distances
+    from polygons of the open area or of the obstacles (shapely) or from a fine
+    HEALPix mask, keep the leaves reachable from a point, and interpolate values
+    known at a few leaves (gauges, tidal constants) around the obstacles
+    (harmonic interpolation, linear along a river). Example: water is open and
+    land is the obstacle for a fish.
+  tasks:
+    - get the share of each leaf that is water from polygons or from a fine mask
+    - join the leaves that a river narrower than a leaf crosses
+    - keep the water body that holds a point and drop lakes and other basins
+    - spread river-gauge values (real or complex) over the water
+    - renumber contacts after keeping a subset of the leaves
+  keywords: [obstacle, open fraction, passages, land barrier, water fraction, water contacts, river, coast, shapely, connected component, interpolation along river, tidal constants]
+  domain: leaves as (levels, cell_ids) or zuniq; polygons in lon/lat degrees within [-180, 180] (split at the antimeridian)
+  ordering: NESTED ids at each leaf's level; the order of the input is kept
+  ellipsoid: '"WGS84" by default (HEALPix grid and areas); metres'
+  io: NumPy arrays in, NumPy arrays out; shapely geometries for polygons
+  differentiable: not applicable
+  gpu: no
+  nan: interpolate_around_obstacles gives nan for a leaf that is not connected to any known leaf through the contacts (and for blocked leaves); a nan or infinite known value raises a ValueError
+  cost: >-
+    open_fraction_from_polygons does 4**refine point-in-polygon tests per
+    leaf; interpolate_around_obstacles is one sparse solve over the water leaves.
+    Not timed on large sets.
+  pros:
+    - Fractions are shares of area on the ellipsoid (equal-area sub-cells), and a leaf that water meets is never 0.
+    - Contacts follow the shared edge, so a narrow river joins leaves and two leaves touching on land are not joined.
+  cons:
+    - Fractions are sampled, with an error of about 2**-refine per boundary crossing a leaf; a river much narrower than a sub-cell gets a floor of half a sub-cell.
+    - Polygon edges are straight in lon/lat (densify them); leaves that touch a pole are not handled reliably.
+  use_instead:
+    - when: the distances through water are needed
+      use: multiorder_obstacle_distances
+      page: conv/multiorder_filter
+  optional_deps: "shapely for the two polygon functions (pip install 'healpix-analyse[obstacles]'); SciPy optional: interpolate_around_obstacles factorises with splu when installed, else an exact but slower NumPy/torch solver (with a warning on large networks)"
 
 - id: filter_cache
   title: Filter caches
@@ -1960,3 +2090,42 @@ tools:
       use: the tools of family A
       page: conv/index
   optional_deps: SciPy
+
+- id: leaf_values
+  title: Values onto leaves (mixed-level cells)
+  family: A
+  page: conv/multiorder_filter#values-onto-leaves
+  symbols: [aggregate_to_leaves, raster_to_leaves, field_to_leaves, source_ids_for_leaves, FieldOnLeaves]
+  summary: >-
+    Put gridded values on a set of leaves of different levels: per-leaf
+    statistics (count, mean, std, min, max, shares beyond a threshold, valid
+    fraction) of a field on HEALPix at one level or of a lat/lon raster, and
+    the value of a single-level field at each leaf (containing cell or
+    nearest valid cell with its distance in metres).
+  tasks:
+    - bathymetry statistics per leaf from a map on HEALPix
+    - ocean-model temperature per leaf, with a time axis
+    - lat/lon raster statistics per leaf
+    - nearest valid cell of a field to each leaf, with the distance in metres
+  keywords: [leaf set, multi-order, aggregation, bathymetry, per-leaf statistics, nearest valid cell, raster, zuniq]
+  domain: leaves given as (levels, cell_ids) or zuniq, not overlapping; source on HEALPix at one NESTED level or a lat/lon raster
+  ordering: NESTED ids; results in the order of the leaves
+  ellipsoid: '"WGS84" by default (raster_to_leaves, field_to_leaves)'
+  io: NumPy arrays in, NumPy arrays (dict, or FieldOnLeaves) out
+  differentiable: not applicable
+  optional_deps: "SciPy for the nearest rule and the fallbacks (k-d tree)"
+  gpu: no
+  nan: NaN values and cells outside valid are not counted; leaves with no counted cell give count 0 and NaN
+  cost: >-
+    Vectorised in blocks (sort, binary search, bincount, reduceat); 10^7 source
+    cells and 20,000 leaves in 0.4 s with sorted source ids and 4.1 s shuffled.
+    The nearest rule and the fallbacks need SciPy (k-d tree).
+  pros:
+    - Generic, no study-specific code; geodesic distances in metres.
+  cons:
+    - raster_to_leaves samples pixel centres; leaves smaller than a pixel may get none (fallback="nearest" fills only those, and by default only within one pixel diagonal of a pixel centre).
+    - min, max, std, shares and valid_fraction are exact only from the finest source level.
+  use_instead:
+    - when: the leaves are to be smoothed
+      use: multiorder_filter_operator
+      page: conv/multiorder_filter

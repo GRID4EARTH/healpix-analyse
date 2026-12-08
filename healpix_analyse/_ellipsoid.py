@@ -24,7 +24,13 @@ from __future__ import annotations
 import numpy as np
 from healpix_geo._healpix_geo_python import resolve_ellipsoid
 
-__all__ = ["canonicalize_ellipsoid", "authalic_scale", "authalic_radius"]
+__all__ = [
+    "canonicalize_ellipsoid",
+    "authalic_scale",
+    "authalic_radius",
+    "geod_of",
+    "geodesic_m",
+]
 
 
 def canonicalize_ellipsoid(ellipsoid):
@@ -120,3 +126,49 @@ def authalic_radius(ellipsoid):
     e = np.sqrt(e2)
     qp = (1 - e2) * (1 / (1 - e2) - np.log((1 - e) / (1 + e)) / (2 * e))
     return float(a * np.sqrt(qp / 2.0))
+
+
+def geod_of(ellipsoid):
+    """``pyproj.Geod`` of the ellipsoid that ``healpix_geo`` calls ``ellipsoid``.
+
+    Built from ``healpix_geo``'s own parameters (semi-major axis and inverse
+    flattening, or the radius of a sphere), not from PROJ's table of names,
+    so that the geodesics use exactly the ellipsoid of the HEALPix grid.
+    Raises ``ValueError`` for a name ``healpix_geo`` does not know.
+    """
+    from pyproj import Geod
+
+    name = canonicalize_ellipsoid(ellipsoid) if isinstance(ellipsoid, str) else ellipsoid
+    try:
+        params = resolve_ellipsoid(name) if isinstance(name, str) else dict(name)
+    except Exception as exc:
+        raise ValueError(f"unknown ellipsoid: {ellipsoid!r}") from exc
+    if "radius" in params:
+        return Geod(a=float(params["radius"]), f=0.0)
+    inv_f = params.get("inverse_flattening")
+    if inv_f is None or not np.isfinite(inv_f) or inv_f == 0:
+        return Geod(a=float(params["semimajor_axis"]), f=0.0)
+    return Geod(a=float(params["semimajor_axis"]), rf=float(inv_f))
+
+
+def geodesic_m(lon1, lat1, lon2, lat2, ellipsoid):
+    """Geodesic length in metres between points on ``ellipsoid`` (any case).
+
+    WGS84 goes through the threaded exact WGS84 solver of the package; other
+    ellipsoids through :func:`geod_of`.
+    """
+    if not isinstance(ellipsoid, str):
+        raise TypeError("'ellipsoid' must be a string (for example 'WGS84' or 'sphere').")
+    name = canonicalize_ellipsoid(ellipsoid)
+    if name == "WGS84":
+        from healpix_analyse._neighbourhood import _wgs84_distance
+
+        return _wgs84_distance(lon1, lat1, lon2, lat2)
+    return np.asarray(
+        geod_of(name).inv(
+            np.asarray(lon1, dtype=np.float64),
+            np.asarray(lat1, dtype=np.float64),
+            np.asarray(lon2, dtype=np.float64),
+            np.asarray(lat2, dtype=np.float64),
+        )[2]
+    )

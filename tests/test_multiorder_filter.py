@@ -15,10 +15,21 @@ definition.
 
 from __future__ import annotations
 
-import heapq
-
 import numpy as np
 import pytest
+from _scenes import (
+    CELL,
+    LEVEL,
+    _dense,
+    _mixed,
+    _patch,
+    _plane,
+    _reference_distance,
+    _reference_graph,
+    _reference_pairs,
+    _uniform,
+    _wall_scene,
+)
 from healpix_geo import nested
 from pyproj import Geod
 
@@ -28,59 +39,9 @@ from healpix_analyse import (
     multiorder_filter_operator,
 )
 from healpix_analyse.multiorder_filter import leaf_adjacency
-from healpix_analyse.radial_filter import _cell_size_m
 
 _WGS84 = Geod(ellps="WGS84")
-LEVEL = 8
-CELL = _cell_size_m(LEVEL)
 SIGMA = 2.0 * CELL
-EARTH = 6_371_007.1809
-
-
-def _patch(k: int) -> np.ndarray:
-    centre = np.asarray(
-        nested.lonlat_to_healpix(np.array([10.0]), np.array([45.0]), LEVEL, ellipsoid="WGS84"),
-        dtype=np.uint64,
-    )
-    ring = np.asarray(nested.kth_neighbourhood(centre, LEVEL, k))[0]
-    return ring[ring >= 0].astype(np.int64)
-
-
-def _plane(levels, ids):
-    """Tangent-plane coordinates of the centres, in level-8 cells."""
-    lon = np.empty(ids.size)
-    lat = np.empty(ids.size)
-    for level in np.unique(levels):
-        m = levels == level
-        x, y = nested.healpix_to_lonlat(ids[m], int(level), ellipsoid="WGS84")
-        lon[m], lat[m] = np.asarray(x), np.asarray(y)
-    u = np.radians(lon - 10.0) * np.cos(np.radians(45.0)) * EARTH / CELL
-    v = np.radians(lat - 45.0) * EARTH / CELL
-    return u, v
-
-
-def _mixed(k: int = 10):
-    base = _patch(k)
-    levels = np.full(base.size, LEVEL)
-    u, _ = _plane(levels, base)
-    split = u > 0
-    children = (base[split, None] * 4 + np.arange(4)).ravel()
-    ids = np.concatenate((base[~split], children))
-    lev = np.concatenate((np.full((~split).sum(), LEVEL), np.full(children.size, LEVEL + 1)))
-    return lev, ids
-
-
-def _uniform(k: int = 10):
-    ids = _patch(k)
-    return np.full(ids.size, LEVEL), ids
-
-
-def _dense(op):
-    n = op.n_columns
-    rows = np.repeat(np.arange(op.row_offsets.size - 1), np.diff(op.row_offsets))
-    matrix = np.zeros((op.row_offsets.size - 1, n))
-    np.add.at(matrix, (rows, op.column_indices), op.weights)
-    return matrix
 
 
 def _operator(levels, ids, **kw):
@@ -89,74 +50,6 @@ def _operator(levels, ids, **kw):
 
 
 # ---------------------------------------------------------------- reference
-
-
-def _reference_pairs(levels, ids):
-    """Touching leaves by level-9 descendants: ``{(a, b): is_edge}``."""
-    top = int(levels.max())
-    owner = {}
-    for i, (level, cell) in enumerate(zip(levels.tolist(), ids.tolist())):
-        step = 4 ** (top - level)
-        for d in range(cell * step, (cell + 1) * step):
-            owner[d] = i
-    desc = np.array(sorted(owner), dtype=np.int64)
-    allneigh = np.asarray(nested.neighbours(desc, top, connectivity="all"))
-    edgeneigh = np.asarray(nested.neighbours(desc, top, connectivity="edge"))
-    pairs = {}
-    for d, row, erow in zip(desc.tolist(), allneigh, edgeneigh):
-        a = owner[d]
-        edge_set = {int(c) for c in erow if c >= 0}
-        for c in row:
-            c = int(c)
-            if c < 0 or c not in owner or owner[c] == a:
-                continue
-            key = tuple(sorted((a, owner[c])))
-            pairs[key] = pairs.get(key, False) or (c in edge_set)
-    return pairs
-
-
-def _reference_graph(levels, ids, blocked, corner_rule=True):
-    """Adjacency lists ``[(neighbour, length_m), ...]`` through water."""
-    n = ids.size
-    pairs = _reference_pairs(levels, ids)
-    lon = np.empty(n)
-    lat = np.empty(n)
-    for level in np.unique(levels):
-        m = levels == level
-        x, y = nested.healpix_to_lonlat(ids[m], int(level), ellipsoid="WGS84")
-        lon[m], lat[m] = np.asarray(x), np.asarray(y)
-    touching = [set() for _ in range(n)]
-    for a, b in pairs:
-        if not blocked[a] and not blocked[b]:
-            touching[a].add(b)
-            touching[b].add(a)
-    adjacency = [[] for _ in range(n)]
-    for (a, b), is_edge in pairs.items():
-        if blocked[a] or blocked[b]:
-            continue
-        if corner_rule and not is_edge and not (touching[a] & touching[b]):
-            continue
-        length = _WGS84.inv(lon[a], lat[a], lon[b], lat[b])[2]
-        adjacency[a].append((b, length))
-        adjacency[b].append((a, length))
-    return adjacency
-
-
-def _reference_distance(adjacency, source):
-    """Unbounded Dijkstra distance (m) from ``source`` through water."""
-    n = len(adjacency)
-    best = np.full(n, np.inf)
-    best[source] = 0.0
-    heap = [(0.0, source)]
-    while heap:
-        d, a = heapq.heappop(heap)
-        if d > best[a]:
-            continue
-        for b, length in adjacency[a]:
-            if d + length < best[b]:
-                best[b] = d + length
-                heapq.heappush(heap, (d + length, b))
-    return best
 
 
 def _reference_operator(levels, ids, normalization, blocked=None, area=True, wet=None):
@@ -314,6 +207,30 @@ def test_adjacency_matches_the_descendant_reference():
     assert got == _reference_pairs(levels, ids)
 
 
+@pytest.mark.parametrize("level", [8, 26])
+def test_water_pairs_accept_uint64_cell_ids(level):
+    """The private contact path (used by the benchmark and the real-data tests)
+    gets raw uint64 ids: they must be cast, not turned into float64 (which
+    raised a TypeError, and loses ids above 2**53, i.e. level 26)."""
+    from healpix_analyse.multiorder_filter import _open_pairs
+    from healpix_analyse.radial_filter import _cell_size_m
+
+    centre = np.asarray(
+        nested.lonlat_to_healpix(np.array([10.0]), np.array([45.0]), level, ellipsoid="WGS84"),
+        dtype=np.uint64,
+    )
+    ring = np.asarray(nested.kth_neighbourhood(centre, level, 2))[0]
+    ids = np.sort(ring[ring >= 0].astype(np.int64))
+    levels = np.full(ids.size, level, dtype=np.int64)
+    no_block = np.zeros(ids.size, bool)
+    radius = 2.5 * _cell_size_m(level)
+    want = _open_pairs(levels, ids, radius, "none", no_block, None, "WGS84")
+    got = _open_pairs(levels, ids.astype(np.uint64), radius, "none", no_block, None, "WGS84")
+    assert want[0].size > ids.size  # a real graph, not only the diagonal
+    for a, b in zip(got, want):
+        np.testing.assert_array_equal(a, b)
+
+
 # ------------------------------------------------------------ scenes (land)
 
 
@@ -435,29 +352,45 @@ def test_a_target_weight_grows_with_its_area():
     assert not np.allclose(with_area, without)
 
 
-def test_wet_fraction_scales_the_area_weight():
+def test_open_fraction_scales_the_area_weight():
     levels, ids = _mixed(8)
     wet = np.random.default_rng(5).uniform(0.2, 1.0, ids.size)
     for normalization in ("present", "source"):
-        operator = _operator(levels, ids, normalization=normalization, wet_fraction=wet)
+        operator = _operator(levels, ids, normalization=normalization, open_fraction=wet)
         expected = _reference_operator(levels, ids, normalization, wet=wet)
         np.testing.assert_allclose(_dense(operator), expected, rtol=1e-10, atol=1e-14)
-    with pytest.raises(ValueError, match="wet_fraction"):
-        _operator(levels, ids, wet_fraction=np.zeros(ids.size))
+    with pytest.raises(ValueError, match="open_fraction"):
+        _operator(levels, ids, open_fraction=np.zeros(ids.size))
 
 
-def test_water_contacts_restrict_the_graph():
+def test_former_names_wet_fraction_and_water_contacts():
+    """The keywords of 2026.11 still work, with a DeprecationWarning."""
+    levels, ids = _mixed(8)
+    share = np.random.default_rng(6).uniform(0.2, 1.0, ids.size)
+    first, second, _ = leaf_adjacency(levels, ids)
+    new = _dense(_operator(levels, ids, open_fraction=share, passages=(first, second)))
+    with pytest.warns(DeprecationWarning, match="wet_fraction"):
+        old = _operator(levels, ids, wet_fraction=share, passages=(first, second))
+    np.testing.assert_array_equal(_dense(old), new)
+    with pytest.warns(DeprecationWarning, match="water_contacts"):
+        old = _operator(levels, ids, open_fraction=share, water_contacts=(first, second))
+    np.testing.assert_array_equal(_dense(old), new)
+    with pytest.raises(TypeError, match="open_fraction"):
+        _operator(levels, ids, open_fraction=share, wet_fraction=share)
+
+
+def test_passages_restrict_the_graph():
     levels, ids = _mixed(10)
     u, _ = _plane(levels, ids)
     first, second, _ = leaf_adjacency(levels, ids)
     across = (u[first] < 0) != (u[second] < 0)
     contacts = (first[~across], second[~across])
-    dense = _dense(_operator(levels, ids, water_contacts=contacts))
+    dense = _dense(_operator(levels, ids, passages=contacts))
     west, east = u < 0, u >= 0
     assert dense[np.ix_(west, east)].sum() == 0.0
     assert dense[np.ix_(east, west)].sum() == 0.0
     # with every contact listed nothing changes
-    every = _dense(_operator(levels, ids, water_contacts=(first, second)))
+    every = _dense(_operator(levels, ids, passages=(first, second)))
     np.testing.assert_array_equal(every, _dense(_operator(levels, ids)))
 
 
@@ -513,7 +446,7 @@ def test_scipy_and_builtin_paths_give_the_same_operator(correction, with_contact
     if with_contacts:
         first, second, _ = leaf_adjacency(levels, ids)
         drop = (np.abs(v[first] - 4.0) < 0.5) & (np.abs(v[second] - 4.0) < 0.5)
-        kw["water_contacts"] = (first[~drop], second[~drop])
+        kw["passages"] = (first[~drop], second[~drop])
     a = _operator(levels, ids, blocked=blocked, correction=correction, **kw)
     b = _operator(levels, ids, blocked=blocked, correction=correction, shortest_path="scipy", **kw)
     np.testing.assert_allclose(_dense(a), _dense(b), rtol=1e-12, atol=1e-15)
@@ -650,7 +583,7 @@ def test_extreme_levels_single_leaf_and_empty_contacts():
     assert op.weights.size == 0 and np.all(op.row_offsets == 0)
     # no listed water contact: every leaf stays alone
     empty = (np.empty(0, int), np.empty(0, int))
-    dense = _dense(_operator(levels, ids, water_contacts=empty))
+    dense = _dense(_operator(levels, ids, passages=empty))
     np.testing.assert_allclose(dense, np.eye(ids.size))
 
 
@@ -659,28 +592,28 @@ def test_water_contacts_are_validated():
     n = ids.size
     first, second, _ = leaf_adjacency(levels, ids)
     for bad in ([-1], [n]):
-        with pytest.raises(ValueError, match="water_contacts"):
-            _operator(levels, ids, water_contacts=(np.array(bad), np.array([0])))
-    with pytest.raises(ValueError, match="water_contacts"):
-        _operator(levels, ids, water_contacts=([0, 1], [1]))
-    with pytest.raises(ValueError, match="water_contacts"):
-        _operator(levels, ids, water_contacts=(np.zeros((2, 2), int), np.zeros((2, 2), int)))
-    with pytest.raises(ValueError, match="water_contacts"):
-        _operator(levels, ids, water_contacts=([0.5], [1.5]))
-    with pytest.raises(ValueError, match="water_contacts"):
-        _operator(levels, ids, water_contacts=first)
+        with pytest.raises(ValueError, match="passages"):
+            _operator(levels, ids, passages=(np.array(bad), np.array([0])))
+    with pytest.raises(ValueError, match="passages"):
+        _operator(levels, ids, passages=([0, 1], [1]))
+    with pytest.raises(ValueError, match="passages"):
+        _operator(levels, ids, passages=(np.zeros((2, 2), int), np.zeros((2, 2), int)))
+    with pytest.raises(ValueError, match="passages"):
+        _operator(levels, ids, passages=([0.5], [1.5]))
+    with pytest.raises(ValueError, match="passages"):
+        _operator(levels, ids, passages=first)
     # a listed pair that is not a geometric contact is reported
     far = np.flatnonzero(
         ~np.isin(np.arange(n), np.concatenate((first[first == 0], second[first == 0])))
     )[-1]
     with pytest.warns(UserWarning, match="not geometric neighbours"):
-        _operator(levels, ids, water_contacts=(np.array([0]), np.array([far])))
+        _operator(levels, ids, passages=(np.array([0]), np.array([far])))
     # a valid list does not warn
     import warnings
 
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        _operator(levels, ids, water_contacts=(first, second))
+        _operator(levels, ids, passages=(first, second))
 
 
 def test_blocked_must_be_boolean():
@@ -696,15 +629,15 @@ def test_wet_fraction_is_validated_whenever_given(area_weights):
     levels, ids = _uniform(3)
     n = ids.size
     for bad in (np.zeros(n), np.full(n, 1.5), np.full(n, np.nan), np.ones(n + 1)):
-        with pytest.raises(ValueError, match="wet_fraction"):
-            _operator(levels, ids, wet_fraction=bad, area_weights=area_weights)
-    _operator(levels, ids, wet_fraction=np.full(n, 0.5), area_weights=area_weights)
+        with pytest.raises(ValueError, match="open_fraction"):
+            _operator(levels, ids, open_fraction=bad, area_weights=area_weights)
+    _operator(levels, ids, open_fraction=np.full(n, 0.5), area_weights=area_weights)
 
 
 def test_diagonal_hole_is_no_barrier_in_lattice_mode():
     # two leaves meet at a corner and both leaves next to them are absent: the
     # lattice correction gives the straight distance, "none" the detour
-    from healpix_analyse.multiorder_filter import _centres, _water_pairs
+    from healpix_analyse.multiorder_filter import _centres, _open_pairs
 
     levels, ids = _uniform(4)
     first, second, edge = leaf_adjacency(levels, ids)
@@ -731,7 +664,7 @@ def test_diagonal_hole_is_no_barrier_in_lattice_mode():
     no_block = np.zeros(ids2.size, bool)
     out = {}
     for mode in ("none", "lattice"):
-        rows, cols, dist = _water_pairs(levels2, ids2, 6.0 * CELL, mode, no_block, None, "WGS84")
+        rows, cols, dist = _open_pairs(levels2, ids2, 6.0 * CELL, mode, no_block, None, "WGS84")
         hit = (rows == ia) & (cols == ib)
         assert hit.sum() == 1
         out[mode] = float(dist[hit][0])
@@ -739,17 +672,6 @@ def test_diagonal_hole_is_no_barrier_in_lattice_mode():
     straight = _WGS84.inv(lon[ia], lat[ia], lon[ib], lat[ib])[2]
     assert out["lattice"] == pytest.approx(straight, rel=1e-6)
     assert out["none"] > 1.5 * straight
-
-
-def _wall_scene(k, half_length):
-    """One level, a wall of absent leaves (``|u| <= 0.6``, ``|v| <= half_length``)
-    and a small blocked patch at ``u = 6``."""
-    levels, ids = _uniform(k)
-    u, v = _plane(levels, ids)
-    keep = ~((np.abs(u) <= 0.6) & (np.abs(v) <= half_length))
-    levels, ids, u, v = levels[keep], ids[keep], u[keep], v[keep]
-    blocked = (np.abs(u - 6.0) <= 0.6) & (np.abs(v) <= 1.0)
-    return levels, ids, u, v, blocked
 
 
 def test_short_wall_of_absent_leaves_matches_brute_force_and_one_level():

@@ -46,6 +46,12 @@ scipy = [
   "scipy>=1.11",
 ]
 
+# Obstacle polygons -- open_fraction_from_polygons, passages_from_polygons
+# (scipy is optional: a faster interpolate_around_obstacles)
+obstacles = [
+  "shapely>=2",
+]
+
 benchmark = [
   "scipy>=1.11",
 ]

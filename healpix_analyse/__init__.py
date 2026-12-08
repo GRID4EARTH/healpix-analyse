@@ -170,6 +170,21 @@ from healpix_analyse.kernel_pyramid import (
     kernel_lorentzian,
 )
 from healpix_analyse.large_conv import GaussianPlan, LargeConv, down_up_blur, gaussian_plan
+from healpix_analyse.leaf_refine import force_cells, optimal_leaves, refine_leaves
+from healpix_analyse.leaf_set import (
+    balance_leaves,
+    leaf_area,
+    leaf_spacing,
+    leaves_containing,
+    validate_leaves,
+)
+from healpix_analyse.leaf_values import (
+    FieldOnLeaves,
+    aggregate_to_leaves,
+    field_to_leaves,
+    raster_to_leaves,
+    source_ids_for_leaves,
+)
 
 # ---------------------------------------------------------------------------
 # AI layers: masked normalisation, pooling and positional encodings (#109)
@@ -195,7 +210,13 @@ from healpix_analyse.minkowski import (
     minkowski_functionals_healpix,
 )
 from healpix_analyse.morphology import binary_dilation, binary_erosion
-from healpix_analyse.multiorder_filter import multiorder_filter_operator
+from healpix_analyse.multiorder_filter import (
+    MultiorderDistances,
+    leaf_adjacency,
+    multiorder_filter_operator,
+    multiorder_filter_operator_from_distances,
+    multiorder_obstacle_distances,
+)
 
 # ---------------------------------------------------------------------------
 # HEALPix physical-radius neighbourhood reductions
@@ -211,6 +232,14 @@ from healpix_analyse.neighbour_reduce import (
     min_filter,
     neighbour_reduce,
 )
+from healpix_analyse.obstacles import (
+    interpolate_around_obstacles,
+    open_fraction_from_cells,
+    open_fraction_from_polygons,
+    passages_from_polygons,
+    reachable_leaves,
+    renumber_passages,
+)
 from healpix_analyse.patches import HealPixPatches
 from healpix_analyse.positional_encoding import (
     HealPixPositionalEncoding,
@@ -221,13 +250,16 @@ from healpix_analyse.positional_encoding import (
 from healpix_analyse.pyramid_conv import HealPixPyramidConv
 from healpix_analyse.radial_filter import (
     FilterOperator,
+    FilterOperatorCSR,
     apply_filter_operator,
     configure_radial_filter_cache,
+    filter_operator_csr,
     gaussian_filter,
     gaussian_filter_operator,
     radial_filter,
     radial_filter_cache_info,
     radial_filter_operator,
+    transpose_filter_operator,
 )
 from healpix_analyse.resample import (
     HealPixResampler,
@@ -346,9 +378,35 @@ __all__ = [
     "radial_filter",
     "gaussian_filter",
     "FilterOperator",
+    "FilterOperatorCSR",
     "apply_filter_operator",
+    "filter_operator_csr",
+    "transpose_filter_operator",
     "gaussian_filter_operator",
     "multiorder_filter_operator",
+    "multiorder_obstacle_distances",
+    "multiorder_filter_operator_from_distances",
+    "MultiorderDistances",
+    "leaf_adjacency",
+    "validate_leaves",
+    "balance_leaves",
+    "leaves_containing",
+    "leaf_spacing",
+    "leaf_area",
+    "aggregate_to_leaves",
+    "raster_to_leaves",
+    "field_to_leaves",
+    "source_ids_for_leaves",
+    "FieldOnLeaves",
+    "optimal_leaves",
+    "refine_leaves",
+    "force_cells",
+    "interpolate_around_obstacles",
+    "renumber_passages",
+    "reachable_leaves",
+    "passages_from_polygons",
+    "open_fraction_from_cells",
+    "open_fraction_from_polygons",
     "radial_filter_operator",
     "configure_radial_filter_cache",
     "radial_filter_cache_info",

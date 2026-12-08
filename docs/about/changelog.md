@@ -3,6 +3,114 @@
 ## Unreleased
 
 ### Added
+- `FilterOperatorCSR.to_filter_operator()`: the canonical forward matrix as the
+  fields of a `FilterOperator` (row offsets, column indices, weights, number of
+  columns), as read-only views of the arrays held by the object, without copy
+  (so a caller that needs the arrays, for example a Viterbi decoder, no longer has
+  to keep the operator tuple next to the matrix). Indices are `int32` or `int64`
+  according to the backend; CPU only.
+- `filter_operator_csr` and `FilterOperatorCSR`: a `FilterOperator` kept as a
+  CSR matrix (torch CSR with `torch.mv`, threaded, or SciPy; `dtype="float32"`
+  and `transpose=True` options), built once and applied with `.apply(values)` or
+  `apply_filter_operator(values, csr)`; same NaN and `renormalize_missing`
+  rules, float64 equal to the gather to rounding, results independent of the
+  number of threads. On 15,789 leaves with 59 M entries one apply takes 9 ms
+  (8 threads), 23 ms (4), 69 ms (1) instead of 335 ms; the matrix takes 679 MiB
+  instead of 906 MiB and is built in 0.04 s. The tuple call
+  `apply_filter_operator(values, *op)` is unchanged (always the gather): the
+  CSR path is used only when you build `filter_operator_csr(op)` yourself;
+  build once and reuse, for an HMM outside the time loop (2e5 entries, 4
+  threads: 1.17 ms gather, 0.19 ms built at each call, 0.09 ms prebuilt). The
+  operator is checked on build (offsets, columns, finite weights), columns are
+  sorted and duplicates summed; float32 and complex input are kept. CUDA
+  untested.
+- Values onto leaves (`healpix_analyse.leaf_values`, the leaf-set building part):
+  `aggregate_to_leaves` (count, mean, std, min, max, shares beyond thresholds and
+  valid fraction per leaf of a field on HEALPix at one level), `raster_to_leaves`
+  (the same for a lat/lon raster through `leaves_containing`; `fallback="nearest"`
+  only for leaves with no pixel centre inside and within `max_distance_m` of a
+  centre, one pixel diagonal by default so that leaves outside the raster get
+  nothing, then `valid` applies, so land stays land), `field_to_leaves` (a single-level field read
+  at each leaf: `rule="parent"` with optional per-index `fallback="nearest"`,
+  or `rule="nearest"`; usable cells are decided per leading index; `values`,
+  `distance_m` and `source_index` are `(..., n_leaves)`) and
+  `source_ids_for_leaves` (the cells a lazy field must provide).
+  `ellipsoid="WGS84"` by default, any case. Work is done in blocks of covered
+  cells. Measured on 10^7 source cells and 20,000 leaves of levels 9, 10 and 13:
+  `aggregate_to_leaves` 0.4 s with sorted source ids and 4.1 s with shuffled ids
+  (the sort dominates); `field_to_leaves` on a (10, 3 x 10^6) float32 field:
+  0.06 s sorted and 0.65 s shuffled for `"parent"`. Peak allocation of
+  `field_to_leaves` on (200, 10^6) float32 (763 MiB), outputs included: 181 MiB
+  (`"parent"`), 334 MiB (with `fallback`), 293 MiB (`"nearest"`); the cost of the
+  nearest search grows with the number of distinct usable-cell patterns (about
+  0.2 to 0.6 s each on 10^6 cells when every row differs a lot). These timings
+  use SciPy's k-d tree; without SciPy the nearest search uses an exact NumPy
+  index that is several hundred times slower on large sets (with a
+  `UserWarning` above 10^5 points).
+- Builders of mixed-level leaf sets, exported from the package, with nothing
+  specific to a field of study: `optimal_leaves` (the quad-tree that minimises
+  `sum(cost) + penalty * n_leaves`, by dynamic programming, with an exact
+  pruning of cells whose cost is at most `3 * penalty` and an optional
+  `can_split`), `refine_leaves` (split the leaves selected by a rule until none
+  splits or `max_level`) and `force_cells` (keep the leaves that overlap given
+  cells at a minimum level; also `force=` in the two builders). The results are
+  2:1 balanced (`balance=False` to skip), sorted by ZUNIQ code, and given as
+  NESTED or `zuniq` like the input. `validate_leaves(..., balanced=False)`
+  skips the 2:1 check (duplicates and overlap only).
+- Leaf-set tools for mixed-level cells, exported from the package:
+  `validate_leaves` (duplicates, overlap and 2:1 balance, with messages that
+  name the first offending leaves), `balance_leaves` (split leaves until the
+  set is 2:1 balanced, never merges, idempotent, `connectivity=`),
+  `leaf_adjacency` (now public), `leaves_containing` (the leaf that holds each
+  point, `-1` if none), `leaf_spacing` (metres to the nearest adjacent leaf
+  centre) and `leaf_area` (square metres per leaf), all with
+  `ellipsoid="WGS84"` as default where it applies.
+- `zuniq=` in place of `levels, cell_ids` for `multiorder_filter_operator`,
+  `multiorder_obstacle_distances`, `leaf_adjacency` and the tools above; the
+  operator is identical and keeps the caller's order.
+- `multiorder_obstacle_distances` and `multiorder_filter_operator_from_distances`:
+  the search around the obstacles of `multiorder_filter_operator` is done once, up to
+  a maximum distance, and the operator of every `sigma_m` with
+  `truncate * sigma_m` within it is made from the result, with the same pairs
+  and bit-identical weights as a direct build, also with
+  `correction="lattice"` around holes (the stored paths and the distance to the
+  nearest hole let the cut apply the search limits of the smaller radius).
+  The result, `MultiorderDistances` (a frozen dataclass), is read-only, can be
+  saved and loaded (`numpy.savez`, no pickle) and gives the distance around the obstacles
+  from one leaf to the leaves within reach (`distances_from`).
+  `multiorder_filter_operator` is now these two functions called in turn.
+- `transpose_filter_operator`: the `FilterOperator` of the transposed matrix,
+  for the backward pass of a smoother; works for every filter operator.
+- `shortest_path="auto"` for the multi-order functions: SciPy when it can be
+  imported, the built-in search otherwise. The default of
+  `multiorder_filter_operator` stays `"builtin"`; that of
+  `multiorder_obstacle_distances` is `"auto"`. SciPy was 4 to 5 times faster.
+- Obstacles on leaves ("leaf-set building", module `healpix_analyse.obstacles`,
+  own tests in `tests/test_obstacles.py`). An obstacle is a place that cannot
+  be crossed (land for a marine animal, water for a land animal); the rest is
+  open. `open_fraction_from_polygons` (share of each leaf in the open area,
+  given as `open_polygons=` or as its complement `obstacle_polygons=`; midpoint
+  rule on equal-area sub-cells on the ellipsoid; a leaf that the open area meets
+  is never 0, an open strip narrower than a sub-cell gets a floor of half a
+  sub-cell) and `open_fraction_from_cells` (from a fine HEALPix mask,
+  `fine_is_open=` or `fine_is_obstacle=`) give `open_fraction`;
+  `passages_from_polygons` gives `passages` (edge-adjacent leaves whose shared
+  edge meets the open area that enters both leaves, so a river narrower than a
+  leaf joins the leaves it crosses and a vertex touched on an obstacle joins
+  nothing; antimeridian-safe); `renumber_passages` renumbers passages after
+  keeping a subset of the leaves; `reachable_leaves` keeps the leaves reachable
+  from a point (or the largest connected set); `interpolate_around_obstacles`
+  spreads values known at a few leaves over the passage graph as the harmonic
+  field (conductance width/length), which is linear in length on a chain,
+  constant beyond the last gauge and smooth on wide open areas, junctions and
+  islands (complex values as amplitude and unwrapped phase). Polygons are
+  longitude/latitude shapely geometries within [-180, 180]. New optional extra
+  `obstacles` (`shapely`); the polygon functions raise an ImportError that says
+  so. SciPy is optional: connected components and the nearest-gauge search are
+  NumPy; the harmonic solve uses `scipy.sparse.linalg.splu` when SciPy is
+  installed, else a dense Cholesky (torch) up to 4000 free leaves and a
+  preconditioned conjugate gradient above (exact to 1e-13, but up to several
+  hundred times slower on long rivers, with a `UserWarning`).
 - `HealPixGCN` and `HealPixGAT`: graph layers on the true HEALPix neighbour
   graph, new page "Graph layers".
   - The graph is each cell and its 8 NESTED neighbours (7 at the 8 special
@@ -26,6 +134,24 @@
     edge-list reference in float64.
 
 ### Changed
+- `multiorder_filter_operator`: `wet_fraction` and `water_contacts` are renamed
+  `open_fraction` and `passages`, as in the new obstacle functions (the module
+  is for any place that cannot be crossed, not only land for water). The old
+  names still work, with a `DeprecationWarning`.
+- The duplicate, overlap and 2:1 error messages of the multi-order functions
+  now name the first leaves at fault in input order (level, id, position).
+- `multiorder_filter_operator`, `multiorder_obstacle_distances` and the
+  leaf-set functions measure every geodesic on the `ellipsoid` they are given,
+  with the parameters of `healpix_geo` (its `"sphere"` has radius 6 370 997 m).
+  `multiorder_filter_operator(ellipsoid="sphere")` used WGS84 geodesics between
+  the sphere's centres (up to about 0.5 % apart); it now agrees with
+  `leaf_spacing(ellipsoid="sphere")`. The WGS84 default is unchanged.
+  `leaves_containing`, `leaf_spacing`, `leaf_area`, the obstacle and leaf-value
+  functions check `ellipsoid` alike (`TypeError` for a non-string, `ValueError`
+  for an unknown name).
+- `multiorder_filter_operator` is now built from
+  `multiorder_obstacle_distances` and `multiorder_filter_operator_from_distances`;
+  its results are unchanged.
 - `HealPixConv` and `HealPixConvTranspose` on CPU in float32 and float64 (#131).
   - The PyTorch backend now runs every stencil tap as a sparse CSR matrix
     product (`torch.sparse.mm`), with the 4 bilinear neighbours and their
@@ -44,6 +170,14 @@
     the size of the stencil buffers.
   - `gauge_conv` and `gauge_conv_transpose` take a `csr=` callable;
     `build_csr_geometry` builds the matrices.
+
+### Fixed
+- Private leaf-contact path (`_open_pairs`, `_leaf_contacts_validated`), used by
+  `benchmarks/multiorder_compare_shad.py` and the opt-in real-data tests: raw
+  uint64 cell ids were turned into float64 (`4 * ids + np.arange(4)`, and the
+  NUNIQ key at levels 25-28), which raised `TypeError: cell_ids must contain
+  integers`. The ids are now cast to int64 on entry (ids from 2**63 are
+  refused). The public API already cast them.
 
 ## 2026.12.0 (2026-12-02)
 
