@@ -463,9 +463,7 @@ def _validate_passages(passages, n):
         raise ValueError("'passages' must be a pair (first, second) of arrays.") from None
     first, second = np.asarray(first), np.asarray(second)
     if first.ndim != 1 or second.ndim != 1 or first.shape != second.shape:
-        raise ValueError(
-            "'passages' must be two one-dimensional arrays of the " "same length."
-        )
+        raise ValueError("'passages' must be two one-dimensional arrays of the " "same length.")
     if first.size == 0:
         empty = np.empty(0, dtype=np.int64)
         return empty, empty
@@ -475,9 +473,7 @@ def _validate_passages(passages, n):
     low = min(first.min(), second.min())
     high = max(first.max(), second.max())
     if low < 0 or high >= n:
-        raise ValueError(
-            "'passages' positions must lie in [0, n) with n the number " "of leaves."
-        )
+        raise ValueError("'passages' positions must lie in [0, n) with n the number " "of leaves.")
     return first, second
 
 

@@ -79,7 +79,9 @@ def test_operators_from_distances_equal_direct_builds(correction, normalization,
         "passages": contacts,
         "shortest_path": shortest_path,
     }
-    distances = multiorder_obstacle_distances(levels, ids, max_distance_m=truncate * max(SIGMAS), **kw)
+    distances = multiorder_obstacle_distances(
+        levels, ids, max_distance_m=truncate * max(SIGMAS), **kw
+    )
     assert distances.ellipsoid == "WGS84"
     for sigma in SIGMAS:
         direct = multiorder_filter_operator(
@@ -253,7 +255,9 @@ def test_the_object_is_read_only():
 
 def test_distances_from_one_leaf_against_the_brute_force_path():
     levels, ids, blocked, _, _ = _scene()
-    distances = multiorder_obstacle_distances(levels, ids, max_distance_m=5.0 * CELL, blocked=blocked)
+    distances = multiorder_obstacle_distances(
+        levels, ids, max_distance_m=5.0 * CELL, blocked=blocked
+    )
     graph = _reference_graph(levels, ids, blocked)
     for leaf in (0, ids.size // 3, ids.size - 1):
         sources, metres = distances.distances_from(leaf)
@@ -310,7 +314,9 @@ def test_wgs84_and_sphere_differ_only_through_the_centres():
     radius = 4.0 * CELL
     tables = {}
     for name in ("WGS84", "sphere"):
-        distances = multiorder_obstacle_distances(levels, ids, max_distance_m=radius, ellipsoid=name)
+        distances = multiorder_obstacle_distances(
+            levels, ids, max_distance_m=radius, ellipsoid=name
+        )
         assert distances.ellipsoid == name
         tables[name] = _pair_table(distances)
         # a one-hop pair: the geodesic between the centres, with this ellipsoid
@@ -457,9 +463,7 @@ def test_the_contact_warning_points_at_the_caller(through):
     levels, ids = _uniform(3)
     bad = (np.array([0]), np.array([ids.size - 1]))  # not neighbours
     build = {
-        "operator": lambda: multiorder_filter_operator(
-            levels, ids, sigma_m=CELL, passages=bad
-        ),
+        "operator": lambda: multiorder_filter_operator(levels, ids, sigma_m=CELL, passages=bad),
         "distances": lambda: multiorder_obstacle_distances(
             levels, ids, max_distance_m=4.0 * CELL, passages=bad
         ),

@@ -671,9 +671,7 @@ def test_component_validation_and_zuniq():
     with pytest.raises(ValueError, match="open_fraction"):
         reachable_leaves(levels, ids, open_fraction=wet[:3], passages=contacts)
     with pytest.raises(ValueError, match="positions"):
-        reachable_leaves(
-            levels, ids, open_fraction=wet, passages=(np.array([0]), np.array([99]))
-        )
+        reachable_leaves(levels, ids, open_fraction=wet, passages=(np.array([0]), np.array([99])))
     with pytest.raises(ValueError, match="neither"):
         reachable_leaves(open_fraction=wet, passages=contacts)
     zuniq = np.asarray(nested.to_zuniq(ids.astype(np.uint64), levels.astype(np.uint8)))
@@ -1252,9 +1250,7 @@ def test_open_and_obstacle_polygons_are_exclusive():
     with pytest.raises(ValueError, match="exactly one"):
         passages_from_polygons(levels, ids, open_polygons=box, obstacle_polygons=box)
     with pytest.raises(ValueError, match="whole sphere"):
-        open_fraction_from_polygons(
-            levels, ids, obstacle_polygons=shapely.box(-180, -90, 180, 90)
-        )
+        open_fraction_from_polygons(levels, ids, obstacle_polygons=shapely.box(-180, -90, 180, 90))
     with pytest.raises(TypeError, match="obstacle_polygons"):
         open_fraction_from_polygons(levels, ids, obstacle_polygons=[1, 2])
 
@@ -1267,9 +1263,7 @@ def test_fine_is_obstacle_is_the_negation_of_fine_is_open():
     fine_ids = np.arange(3 * 4 ** (fine_level - 3), dtype=np.int64)
     is_open = rng.random(fine_ids.size) < 0.4
     a = open_fraction_from_cells(levels, ids, fine_ids, fine_level, is_open)
-    b = open_fraction_from_cells(
-        levels, ids, fine_ids, fine_level, fine_is_obstacle=~is_open
-    )
+    b = open_fraction_from_cells(levels, ids, fine_ids, fine_level, fine_is_obstacle=~is_open)
     np.testing.assert_array_equal(a, b)
     with pytest.raises(ValueError, match="exactly one"):
         open_fraction_from_cells(

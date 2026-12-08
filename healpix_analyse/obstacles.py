@@ -218,9 +218,7 @@ def _positions_pair(pair, n):
         raise ValueError("'passages' must hold integer positions.")
     first, second = first.astype(np.int64), second.astype(np.int64)
     if min(first.min(), second.min()) < 0 or max(first.max(), second.max()) >= n:
-        raise ValueError(
-            "'passages' positions must lie in [0, n) with n the number of leaves."
-        )
+        raise ValueError("'passages' positions must lie in [0, n) with n the number of leaves.")
     return first, second
 
 
