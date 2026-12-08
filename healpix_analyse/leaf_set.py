@@ -21,10 +21,8 @@ from __future__ import annotations
 
 import numpy as np
 from healpix_geo import nested
-from pyproj import Geod
 
-from healpix_analyse._ellipsoid import canonicalize_ellipsoid
-from healpix_analyse._neighbourhood import _wgs84_distance
+from healpix_analyse._ellipsoid import canonicalize_ellipsoid, geod_of, geodesic_m
 from healpix_analyse._topology import nested_neighbours
 from healpix_analyse.components import healpix_cell_area
 from healpix_analyse.multiorder_filter import (
@@ -212,7 +210,7 @@ def leaves_containing(
     overlap the leaf of the finest level that matches is returned.
     """
     levels, cell_ids = _resolve_leaves(levels, cell_ids, zuniq)
-    ellipsoid = canonicalize_ellipsoid(ellipsoid)
+    ellipsoid = _ellipsoid_name(ellipsoid)
     lon = np.asarray(lon, dtype=np.float64)
     lat = np.asarray(lat, dtype=np.float64)
     if lon.shape != lat.shape:
@@ -237,17 +235,18 @@ def leaves_containing(
     return out.reshape(shape)
 
 
-def _geodesic_m(lon1, lat1, lon2, lat2, ellipsoid) -> np.ndarray:
-    """Geodesic distance in metres between points, on a named ellipsoid."""
+def _ellipsoid_name(ellipsoid) -> str:
+    """The ellipsoid name as ``healpix_geo`` spells it (any case is accepted);
+    ``TypeError`` for a non-string, ``ValueError`` for an unknown name."""
     if not isinstance(ellipsoid, str):
         raise TypeError("'ellipsoid' must be a string (for example 'WGS84' or 'sphere').")
-    if ellipsoid == "WGS84":
-        return _wgs84_distance(lon1, lat1, lon2, lat2)
-    try:
-        geod = Geod(ellps=ellipsoid)
-    except Exception as exc:
-        raise ValueError(f"unknown ellipsoid: {ellipsoid!r}") from exc
-    return geod.inv(lon1, lat1, lon2, lat2)[2]
+    geod_of(ellipsoid)  # validates against healpix_geo's registry
+    return canonicalize_ellipsoid(ellipsoid)
+
+
+def _geodesic_m(lon1, lat1, lon2, lat2, ellipsoid) -> np.ndarray:
+    """Geodesic distance in metres between points, on ``healpix_geo``'s ellipsoid."""
+    return geodesic_m(lon1, lat1, lon2, lat2, ellipsoid)
 
 
 def leaf_spacing(
@@ -264,12 +263,6 @@ def leaf_spacing(
     :func:`validate_leaves`).  The distance is the geodesic length in metres
     between the two centres (the cell centres of ``healpix_geo``, on
     ``ellipsoid``).
-
-    Caveat: :func:`multiorder_filter_operator` measures the lengths between
-    leaf centres on WGS84 whatever its ``ellipsoid`` (only the centres follow
-    it), so ``leaf_spacing(...).min()`` is the spacing the filter sees on
-    WGS84 only; with ``ellipsoid="sphere"`` the two differ by up to about
-    0.5 %.  Making the filter follow ``ellipsoid`` is left to a follow-up.
 
     On a uniform set of level ``l`` the nearest adjacent centre is an edge
     neighbour, at a distance close to the cell size ``sqrt(area)`` (within
@@ -294,9 +287,7 @@ def leaf_spacing(
         "``sigma_m`` below the leaf spacing", is ``leaf_spacing(...).min()``.
     """
     levels, cell_ids = _resolve_leaves(levels, cell_ids, zuniq)
-    if not isinstance(ellipsoid, str):
-        raise TypeError("'ellipsoid' must be a string (for example 'WGS84' or 'sphere').")
-    ellipsoid = canonicalize_ellipsoid(ellipsoid)
+    ellipsoid = _ellipsoid_name(ellipsoid)
     first, second, _ = _leaf_contacts_validated(levels, cell_ids)[:3]
     out = np.full(levels.size, np.inf)
     if first.size == 0:
@@ -346,7 +337,7 @@ def leaf_area(
             raise ValueError("'levels' must be a one-dimensional integer array.")
         if levels.size and (levels.min() < 0 or levels.max() > 29):
             raise ValueError("Refinement levels must lie between 0 and 29.")
-    ellipsoid = canonicalize_ellipsoid(ellipsoid)
+    ellipsoid = _ellipsoid_name(ellipsoid)
     out = np.empty(levels.size)
     for level in np.unique(levels):
         out[levels == level] = healpix_cell_area(int(level), ellipsoid=ellipsoid)

@@ -568,7 +568,7 @@ def test_leaf_spacing_differs_between_sphere_and_wgs84():
     sph = leaf_spacing(levels, ids, ellipsoid="sphere")
     assert not np.allclose(wgs, sph, rtol=1e-6)
     assert np.allclose(wgs, sph, rtol=1e-2)  # ... but by a fraction of a percent
-    with pytest.raises(ValueError, match="not found"):
+    with pytest.raises(ValueError, match="unknown ellipsoid"):
         leaf_spacing(levels, ids, ellipsoid="no-such-body")
     with pytest.raises(TypeError, match="string"):
         leaf_spacing(levels, ids, ellipsoid={"semimajor_axis": 6378137.0})
@@ -636,3 +636,50 @@ def test_validate_leaves_balanced_false_skips_only_the_balance_check():
         validate_leaves(np.r_[levels, levels[:1]], np.r_[ids, ids[:1]], balanced=False)
     with pytest.raises(ValueError, match="inside"):
         validate_leaves(np.r_[levels, levels[:1] + 1], np.r_[ids, 4 * ids[:1]], balanced=False)
+
+
+def test_geodesics_use_healpix_geo_s_ellipsoid():
+    """``geodesic_m`` and ``geod_of`` take the parameters of healpix_geo, not
+    PROJ's table: on its sphere (radius 6 370 997 m) a geodesic is the great
+    circle of that radius."""
+    from healpix_analyse._ellipsoid import geod_of, geodesic_m
+
+    rng = np.random.default_rng(1)
+    lon1, lat1 = rng.uniform(-180, 180, 50), rng.uniform(-80, 80, 50)
+    lon2, lat2 = rng.uniform(-180, 180, 50), rng.uniform(-80, 80, 50)
+    p1, p2, l1, l2 = map(np.radians, (lat1, lat2, lon1, lon2))
+    hav = np.sin((p2 - p1) / 2) ** 2 + np.cos(p1) * np.cos(p2) * np.sin((l2 - l1) / 2) ** 2
+    great = 2 * 6370997.0 * np.arcsin(np.sqrt(hav))
+    np.testing.assert_allclose(geodesic_m(lon1, lat1, lon2, lat2, "Sphere"), great, rtol=1e-9)
+    assert geod_of("wgs84").a == 6378137.0
+    with pytest.raises(ValueError, match="unknown ellipsoid"):
+        geod_of("no-such-ellipsoid")
+    with pytest.raises(TypeError, match="string"):
+        geodesic_m(lon1, lat1, lon2, lat2, None)
+
+
+@pytest.mark.parametrize("ellipsoid", ["WGS84", "sphere"])
+def test_leaf_spacing_is_the_shortest_hop_of_the_filter(ellipsoid):
+    """leaf_spacing and the multi-order distances measure on the same
+    ellipsoid: the shortest non-zero hop of the distances is the spacing."""
+    levels, ids = _mixed(4)
+    spacing = leaf_spacing(levels, ids, ellipsoid=ellipsoid)
+    distances = multiorder_obstacle_distances(
+        levels, ids, max_distance_m=1.01 * spacing.max(), ellipsoid=ellipsoid
+    )
+    hop = np.full(ids.size, np.inf)
+    off = distances.target != distances.source
+    np.minimum.at(hop, distances.target[off], distances.distance[off])
+    np.testing.assert_allclose(hop, spacing, rtol=1e-12)
+
+
+@pytest.mark.parametrize("bad, error", [(None, TypeError), ("no-such-ellipsoid", ValueError)])
+def test_leaf_set_functions_check_the_ellipsoid_alike(bad, error):
+    levels, ids = _uniform(1)
+    lon, lat = np.array([10.0]), np.array([45.0])
+    with pytest.raises(error):
+        leaf_spacing(levels, ids, ellipsoid=bad)
+    with pytest.raises(error):
+        leaf_area(levels, ellipsoid=bad)
+    with pytest.raises(error):
+        leaves_containing(lon, lat, levels, ids, ellipsoid=bad)

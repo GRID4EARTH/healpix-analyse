@@ -152,10 +152,15 @@
   whole set with `blocked`.
 - The duplicate, overlap and 2:1 error messages of the multi-order functions
   now name the first leaves at fault in input order (level, id, position).
-- Known, left for a follow-up: `multiorder_filter_operator` measures the
-  lengths between leaf centres on WGS84 even with `ellipsoid="sphere"`, while
-  `leaf_spacing(ellipsoid="sphere")` measures on the sphere (up to about 0.5 %
-  apart).
+- `multiorder_filter_operator`, `multiorder_obstacle_distances` and the
+  leaf-set functions measure every geodesic on the `ellipsoid` they are given,
+  with the parameters of `healpix_geo` (its `"sphere"` has radius 6 370 997 m).
+  `multiorder_filter_operator(ellipsoid="sphere")` used WGS84 geodesics between
+  the sphere's centres (up to about 0.5 % apart); it now agrees with
+  `leaf_spacing(ellipsoid="sphere")`. The WGS84 default is unchanged.
+  `leaves_containing`, `leaf_spacing`, `leaf_area`, the obstacle and leaf-value
+  functions check `ellipsoid` alike (`TypeError` for a non-string, `ValueError`
+  for an unknown name).
 - `multiorder_filter_operator` is now built from
   `multiorder_obstacle_distances` and `multiorder_filter_operator_from_distances`;
   its results are unchanged.

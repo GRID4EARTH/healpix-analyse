@@ -42,8 +42,8 @@ import numpy as np
 from healpix_geo import nested
 from healpix_geo import zuniq as zuniq_codes
 
-from healpix_analyse._ellipsoid import canonicalize_ellipsoid
 from healpix_analyse.leaf_set import (
+    _ellipsoid_name,
     _geodesic_m,
     leaf_area,
     leaves_containing,
@@ -195,12 +195,6 @@ def _open_geometry(open_polygons, obstacle_polygons):
 
 def _wrap_lon(lon):
     return (np.asarray(lon) + 180.0) % 360.0 - 180.0
-
-
-def _ellipsoid_name(ellipsoid) -> str:
-    if not isinstance(ellipsoid, str):
-        raise TypeError("'ellipsoid' must be a string (for example 'WGS84' or 'sphere').")
-    return canonicalize_ellipsoid(ellipsoid)
 
 
 def _basic_leaves(levels, cell_ids):
