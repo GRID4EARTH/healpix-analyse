@@ -145,7 +145,7 @@ def test_fraction_from_mask_counts_listed_water_only_and_mixed_levels():
 
 def test_fraction_from_mask_refuses_conflicts_and_out_of_range_ids():
     levels, ids = np.array([1]), np.array([0])
-    with pytest.raises(ValueError, match="both as water and as dry"):
+    with pytest.raises(ValueError, match="both as open and as an obstacle"):
         open_fraction_from_cells(levels, ids, np.array([3, 3]), 2, np.array([True, False]))
     with pytest.raises(ValueError, match="out of range"):
         open_fraction_from_cells(levels, ids, np.array([12 * 16]), 2, np.array([True]))
@@ -501,7 +501,7 @@ def test_shapely_missing_message(monkeypatch):
 
     levels, ids = _region()
     monkeypatch.setattr(builtins, "__import__", refuse)
-    with pytest.raises(ImportError, match=r"healpix-analyse\[water\]"):
+    with pytest.raises(ImportError, match=r"healpix-analyse\[obstacles\]"):
         open_fraction_from_polygons(levels, ids, open_polygons=RIVER)
 
 
@@ -629,7 +629,7 @@ def test_component_largest_by_wet_area_and_by_point():
     assert first.tolist() == [True, True, True, False, False, False, False]
     alone = reachable_leaves(levels, ids, containing=(lon[5], lat[5]), **kw)
     assert alone.tolist() == [False] * 5 + [True, False]
-    with pytest.raises(ValueError, match="not water"):
+    with pytest.raises(ValueError, match="not open"):
         reachable_leaves(levels, ids, containing=(lon[6], lat[6]), **kw)
     with pytest.raises(ValueError, match="no leaf"):
         reachable_leaves(levels, ids, containing=(-120.0, -40.0), **kw)
@@ -649,7 +649,7 @@ def test_component_counts_leaves_with_contacts_as_water():
     assert only.tolist() == [True, True, True, False, False, False, False]
     # a leaf that is in no contact is not water when open_fraction is not given
     lone = (contacts[0][:1], contacts[1][:1])
-    with pytest.raises(ValueError, match="not water"):
+    with pytest.raises(ValueError, match="not open"):
         reachable_leaves(levels, ids, passages=lone, containing=(lon[5], lat[5]))
 
 
@@ -1128,7 +1128,7 @@ def test_station_on_a_leaf_that_is_not_water_warns_and_names_it():
             known_leaves=np.array([good, land]),
             known_values=np.array([1.0, 2.0]),
         )
-    assert "nearest water leaf" in str(record[0].message)
+    assert "nearest open leaf" in str(record[0].message)
     assert out[land] == 2.0 and np.isnan(out[np.flatnonzero(~on)[1]])
     np.testing.assert_allclose(out[order], 1.0, rtol=1e-12)  # the land station influences nothing
     # an open_fraction of 0 is also not water
