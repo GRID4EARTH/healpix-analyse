@@ -33,7 +33,7 @@ import torch
 
 __all__ = ["rtc_available", "rtc_error", "RtcModule"]
 
-_LOCK = threading.Lock()
+_LOCK = threading.RLock()  # _module() calls _load_libs() while holding it
 _LIBS = None  # (nvrtc, cuda) once loaded, or an Exception
 _NVRTC_SUCCESS = 0
 _CUDA_SUCCESS = 0
@@ -262,10 +262,10 @@ class RtcModule:
                 vals.append(ctypes.c_void_p(0 if a is None else a.data_ptr()))
             else:
                 vals.append(_ARG_TYPES[t](a))
-        ptrs = (ctypes.c_void_p * len(vals))(*[ctypes.cast(ctypes.byref(v), ctypes.c_void_p) for v in vals])
+        ptrs = (ctypes.c_void_p * len(vals))(
+            *[ctypes.cast(ctypes.byref(v), ctypes.c_void_p) for v in vals]
+        )
         stream = torch.cuda.current_stream(device).cuda_stream
         with torch.cuda.device(device):
-            res = cuda.cuLaunchKernel(
-                f, *grid, *block, 0, ctypes.c_void_p(stream), ptrs, None
-            )
+            res = cuda.cuLaunchKernel(f, *grid, *block, 0, ctypes.c_void_p(stream), ptrs, None)
         _cu_check(cuda, res, f"cuLaunchKernel({name})")

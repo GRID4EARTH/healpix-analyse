@@ -13,7 +13,6 @@ import torch
 
 sys.path.insert(0, sys.argv[1] if len(sys.argv) > 1 else ".")
 from benchmarks.benchmark_conv_cuda import _gpu, _wall  # noqa: E402
-
 from healpix_analyse import HealPixDown, HealPixGAT, HealPixGCN, HealPixUp  # noqa: E402
 from healpix_analyse import _graph_backend as gb  # noqa: E402
 from healpix_analyse import _updown_backend as ub  # noqa: E402
@@ -129,7 +128,9 @@ def bench_gcn(level, C, B, dev):
     ycf = torch.empty_like(x)
     ycl = torch.empty_like(xcl)
     cf = lambda: L("ell_cf", B * C * N, [x, idx, w, ycf, B * C, N, N, 9], "ppppiiii")  # noqa: E731
-    cl = lambda: L("ell_cl", B * N * C, [xcl, idx, w, ycl, B, N, N, 9, C], "ppppiiiii")  # noqa: E731
+    cl = lambda: L(
+        "ell_cl", B * N * C, [xcl, idx, w, ycl, B, N, N, 9, C], "ppppiiiii"
+    )  # noqa: E731
 
     def cl_t():  # channel-first in and out, as inside the layer
         xc = x.transpose(1, 2).contiguous()
@@ -167,7 +168,12 @@ def bench_gat(level, C, B, dev, H=4):
     out = torch.empty(B, N, H * D, device=dev)
 
     def hpx_fwd():
-        L("gat_scores_w", R * H * 32, [wh, a_src, a_dst, ss, sd, R, H, D], "pppppiii".replace("i", "l", 1))
+        L(
+            "gat_scores_w",
+            R * H * 32,
+            [wh, a_src, a_dst, ss, sd, R, H, D],
+            "pppppiii".replace("i", "l", 1),
+        )
         L("gat_softmax", R * H, [ss, sd, idx, alpha, B, N, H, slope], "ppppiiif")
         L("gat_agg", R * H * D, [wh, alpha, idx, out, B, N, H, D], "ppppiiii")
         return out
@@ -180,7 +186,9 @@ def bench_gat(level, C, B, dev, H=4):
     s_dst = torch.einsum("bnhd,hd->bnh", wh, a_dst).contiguous()
 
     def tri_bwd():
-        dwh, dss, dsd, _ = gb._gat_bwd_triton(g, wh, o_t, s_src, s_dst, lse, idx, rev, None, slope, False)
+        dwh, dss, dsd, _ = gb._gat_bwd_triton(
+            g, wh, o_t, s_src, s_dst, lse, idx, rev, None, slope, False
+        )
         # chain rule of the scores, as in autograd
         return dwh + dss[..., None] * a_src + dsd[..., None] * a_dst
 
@@ -190,20 +198,39 @@ def bench_gat(level, C, B, dev, H=4):
     dwh_h = torch.empty(B, N, H * D, device=dev)
 
     def hpx_bwd():
-        L("gat_delta_dz_w", R * H * 32, [g, out, wh, ss, sd, alpha, idx, dz, dsd_h, B, N, H, D, slope], "pppppppppiiiif")
+        L(
+            "gat_delta_dz_w",
+            R * H * 32,
+            [g, out, wh, ss, sd, alpha, idx, dz, dsd_h, B, N, H, D, slope],
+            "pppppppppiiiif",
+        )
         L("gat_ds_src", R * H, [dz, idx, rev, dss_h, B, N, H], "ppppiii")
-        L("gat_dwh", R * H * D, [g, alpha, idx, rev, dss_h, dsd_h, a_src, a_dst, dwh_h, B, N, H, D], "pppppppppiiii")
+        L(
+            "gat_dwh",
+            R * H * D,
+            [g, alpha, idx, rev, dss_h, dsd_h, a_src, a_dst, dwh_h, B, N, H, D],
+            "pppppppppiiii",
+        )
         return dwh_h
 
     hpx_bwd()
     torch.testing.assert_close(dwh_h.view(B, N, H, D), tri_bwd(), rtol=1e-3, atol=1e-4)
-    for name, fn in [("triton_fwd", tri_fwd), ("hpx_fwd", hpx_fwd), ("triton_bwd", tri_bwd), ("hpx_bwd", hpx_bwd)]:
+    for name, fn in [
+        ("triton_fwd", tri_fwd),
+        ("hpx_fwd", hpx_fwd),
+        ("triton_bwd", tri_bwd),
+        ("hpx_bwd", hpx_bwd),
+    ]:
         wa, gp = time_pair(fn)
         rec(op="gat", level=level, C=C, H=H, B=B, impl=name, wall_ms=wa, gpu_ms=gp)
 
 
 def bench_ell(kind, level, C, B, dev):
-    layer = HealPixDown(level, mode="smooth", device=dev) if kind == "down" else HealPixUp(level, device=dev)
+    layer = (
+        HealPixDown(level, mode="smooth", device=dev)
+        if kind == "down"
+        else HealPixUp(level, device=dev)
+    )
     fwd, _ = layer._ell_ops()
     idx, w = fwd.idx.to(dev), fwd.w.to(dev, torch.float32)
     No, Rw = idx.shape
@@ -213,8 +240,12 @@ def bench_ell(kind, level, C, B, dev):
     tri = lambda: ub._ell_triton(x, idx, w, None, torch.float32)  # noqa: E731
     ycf = torch.empty(B * C, No, device=dev)
     ycl = torch.empty(B, No, C, device=dev)
-    cf = lambda: L("ell_cf", B * C * No, [x, idx, w, ycf, B * C, Ni, No, Rw], "ppppiiii")  # noqa: E731
-    cl = lambda: L("ell_cl", B * No * C, [xcl, idx, w, ycl, B, Ni, No, Rw, C], "ppppiiiii")  # noqa: E731
+    cf = lambda: L(
+        "ell_cf", B * C * No, [x, idx, w, ycf, B * C, Ni, No, Rw], "ppppiiii"
+    )  # noqa: E731
+    cl = lambda: L(
+        "ell_cl", B * No * C, [xcl, idx, w, ycl, B, Ni, No, Rw, C], "ppppiiiii"
+    )  # noqa: E731
     cf()
     torch.testing.assert_close(ycf, tri(), rtol=1e-5, atol=1e-5)
     for name, fn in [("triton", tri), ("hpx_cf", cf), ("hpx_cl", cl)]:

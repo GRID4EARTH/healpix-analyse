@@ -26,7 +26,6 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from healpix_analyse._conv_cuda import build_cuda_map
 from healpix_analyse._conv_backend import (
     CONV_BACKENDS,
     build_csr_geometry,
@@ -36,6 +35,7 @@ from healpix_analyse._conv_backend import (
     gauge_conv_transpose,
     tap_geometry,
 )
+from healpix_analyse._conv_cuda import build_cuda_map
 from healpix_analyse._ellipsoid import authalic_scale, canonicalize_ellipsoid
 from healpix_analyse.healpix_interp import get_interp_weights
 
