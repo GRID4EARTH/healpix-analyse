@@ -743,11 +743,18 @@ class HealPixConv(nn.Module):
     device, dtype : torch device / dtype.
         Initial placement; ``module.to(...)`` moves and casts the layer
         afterwards like any other module.
-    backend : {"auto", "triton", "torch"}, default "auto"
+    backend : {"auto", "triton", "cuda", "torch"}, default "auto"
         Compute backend of the forward and backward passes.  ``"auto"``
         runs the fused Triton kernels on CUDA for float32, float16 and
-        bfloat16 when the optional ``triton`` package is installed, and the
-        PyTorch backend otherwise (CPU, float64); on CPU, in float32 and
+        bfloat16 when the optional ``triton`` package and a C compiler are
+        available; on CUDA in float32 without them, the ``"cuda"`` backend;
+        and the PyTorch backend otherwise (CPU, float64).  ``"cuda"``
+        (CUDA, float32 and float64) is the algorithm of the hpx-unet
+        trainer: one cuBLAS product ``X W`` for all taps, then a gather
+        kernel compiled at run time by NVRTC (no C compiler, no Triton);
+        a training step is 1.1-2.2x shorter than with Triton on an A100,
+        for 3-5x the peak memory (see *Backends* in the documentation).
+        On CPU, in float32 and
         float64, that backend runs sparse CSR products (``torch.sparse.mm``)
         on a CSR form of the stencil built at the first call and kept
         (about twice the stencil buffers; ``module.to(...)`` drops it),

@@ -442,7 +442,7 @@ HealPixConv(
 | `device` | `str` or `torch.device` or `None` | `None` | Target device. Defaults to CUDA if available, else CPU. |
 | `ellipsoid` | `str` or `dict` | `"WGS84"` | Reference ellipsoid of the HEALPix grid. The grid of an ellipsoid is the grid of its authalic sphere: the stencil is centred on each cell and interpolated there for every ellipsoid; the ellipsoid only makes the stencil square in metres on the ground (offsets change by at most 0.11 % on WGS84). `"sphere"`: isotropic on the authalic sphere. |
 | `dtype` | `torch.dtype` | `torch.float32` | Floating-point precision for all buffers and parameters. `module.to(...)` moves and casts the layer afterwards. |
-| `backend` | `str` | `"auto"` | `"auto"`, `"triton"` or `"torch"`; see *Backends* below. |
+| `backend` | `str` | `"auto"` | `"auto"`, `"triton"`, `"cuda"` or `"torch"`; see *Backends* below. |
 | `deterministic` | `bool` | `True` | On CUDA: input gradient by a gather on the transposed stencil map, without atomics, identical at every run (Triton kernels, and the PyTorch backend). `False`: fp32 atomics (Triton) or `index_add_` (PyTorch), no extra memory. |
 | `stride` | `int` | `1` | `2`: strided convolution, output on the parent cells (`cell_ids_out`); see *Strided and transposed convolutions*. Needs `level ≥ 1`, `kernel_sz ≥ 3` and `missing="centre"`. |
 | `missing` | `str` | `"centre"` | `"centre"`: today's behaviour (points outside the domain take the centre value; NaN propagates). `"local_mean"`: NaN and points outside the domain are completed by the renormalised interpolation of the valid neighbours, or the local mean of the valid stencil values. |
@@ -490,8 +490,44 @@ its adjoint as products by the transposed matrices.
 - Each output row is written by one thread, so the result does not depend on
   the number of threads.
 
-On CUDA without Triton, and in float16 or bfloat16 on CPU, the PyTorch
-backend is still a loop over the P taps.
+In float16 or bfloat16 on CPU, and on CUDA in those dtypes or in float64
+without Triton, the PyTorch backend is still a loop over the P taps.
+
+#### The `"cuda"` backend
+
+`backend="cuda"` (CUDA, float32 and float64) runs the convolution as in the
+hpx-unet trainer:
+
+- the forward pass is one cuBLAS product `Y = X W` for all the taps and gauges
+  (`[B*K_in, C_in]` by `[C_in, G*P*C_out]`, channel-last), then one kernel that
+  sums the 4 bilinear values of each tap;
+- the backward pass is one gather kernel on a CSR form of the transposed
+  stencil (no atomics, the same bits at every run), giving `Z`, then two
+  products, `Z Wᵀ` for the input gradient and `Xᵀ Z` for the weight gradient;
+- the kernels are CUDA C compiled at the first call by NVRTC, which every CUDA
+  build of PyTorch ships, and launched through the CUDA driver with `ctypes`:
+  no C compiler and no Triton are needed. `backend="auto"` uses it on CUDA in
+  float32 when Triton or a C compiler is missing;
+- `gauge_conv` also accepts a weight shared by the G gauges, `[1, C_in, C_out,
+  P]`. The `"cuda"` backend then computes `X W` once instead of G times; the
+  other backends expand it.
+
+It is faster than Triton for a training step, at a cost in memory: `Y` holds
+`P` values per output value. On an A100 (80 GB), batch 8, 3×3 kernels, full
+sphere at levels 3–5, `C_in = C_out` from 8 to 128
+(`benchmarks/benchmark_conv_cuda.py`):
+
+| weights | forward + backward, Triton → `"cuda"` | peak memory |
+|---|---|---|
+| one per gauge, G = 1 | 1.2–1.6× shorter | 3.2–4.4× |
+| one per gauge, G = 4 | 1.1–2.2× shorter | 4.5–5.1× |
+| shared, G = 4 | 1.3–4.4× shorter | 1.7–2.1× |
+
+The forward pass alone takes 0.4–1.4× the GPU time of Triton (the shortest
+with shared weights), and its wall time is about 0.05 ms longer for small
+problems because it launches more kernels. `"auto"` keeps
+Triton when it is available, so the memory of existing models does not grow;
+set `backend="cuda"` to trade memory for speed.
 
 By default (`deterministic=True`), the Triton backend computes the input
 gradient by a gather on the transposed stencil map: no atomics, the same bits

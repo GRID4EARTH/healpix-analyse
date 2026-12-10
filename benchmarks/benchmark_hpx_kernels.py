@@ -158,8 +158,9 @@ def bench_gat(level, C, B, dev, H=4):
     slope = 0.2
 
     def tri_fwd():
-        s_src = torch.einsum("bnhd,hd->bnh", wh, a_src)
-        s_dst = torch.einsum("bnhd,hd->bnh", wh, a_dst)
+        # the kernels read contiguous [B, N, H] scores
+        s_src = torch.einsum("bnhd,hd->bnh", wh, a_src).contiguous()
+        s_dst = torch.einsum("bnhd,hd->bnh", wh, a_dst).contiguous()
         return gb._gat_fwd_triton(wh, s_src, s_dst, idx, None, slope)
 
     R = B * N
@@ -180,11 +181,13 @@ def bench_gat(level, C, B, dev, H=4):
         return out
 
     o_t, lse = tri_fwd()
+    s_src = torch.einsum("bnhd,hd->bnh", wh, a_src).contiguous()
+    s_dst = torch.einsum("bnhd,hd->bnh", wh, a_dst).contiguous()
+    o_ref, _ = gb._gat_fwd_torch(wh, s_src, s_dst, idx, None, slope)
+    torch.testing.assert_close(o_t.contiguous(), o_ref.contiguous(), rtol=1e-4, atol=1e-5)
     hpx_fwd()
     torch.testing.assert_close(out.view(B, N, H, D), o_t.contiguous(), rtol=1e-4, atol=1e-5)
     g = torch.randn(B, N, H, D, device=dev)
-    s_src = torch.einsum("bnhd,hd->bnh", wh, a_src).contiguous()
-    s_dst = torch.einsum("bnhd,hd->bnh", wh, a_dst).contiguous()
 
     def tri_bwd():
         dwh, dss, dsd, _ = gb._gat_bwd_triton(
