@@ -25,6 +25,25 @@
     gather and edge-list versions; the tests check them against an
     edge-list reference in float64.
 
+- `backend="cuda"` for `HealPixConv`, `HealPixConvTranspose`, `gauge_conv`
+  and `gauge_conv_transpose`: the convolution algorithm of the hpx-unet
+  trainer, on CUDA in float32 and float64.
+  - One cuBLAS product `X W` for all the taps, then a gather kernel. The
+    backward pass is one gather on a CSR form of the transposed stencil (no
+    atomics, deterministic), then two products.
+  - The kernels are compiled at run time by NVRTC and launched through the
+    CUDA driver with `ctypes` (`healpix_analyse._cuda_rtc`): no C compiler and
+    no Triton needed. `backend="auto"` uses it on CUDA in float32 when Triton
+    or a C compiler is missing, and keeps Triton otherwise.
+  - On an A100, a training step is 1.1–2.2× shorter than with Triton, for
+    3–5× the peak memory. With a weight shared by the gauges
+    (`[1, C_in, C_out, P]`, now accepted by `gauge_conv`), it is 1.3–4.4×
+    shorter.
+  - `benchmarks/benchmark_conv_cuda.py` compares it with Triton.
+    `benchmarks/benchmark_hpx_kernels.py` compares the hpx-unet GCN, GAT and
+    ELL kernels with the Triton kernels of `HealPixGCN`, `HealPixGAT`,
+    `HealPixDown` and `HealPixUp`; those were not adopted.
+
 ### Changed
 - `HealPixConv` and `HealPixConvTranspose` on CPU in float32 and float64 (#131).
   - The PyTorch backend now runs every stencil tap as a sparse CSR matrix
