@@ -123,7 +123,7 @@ def test_cuda_float32(shared, CO):
     ref = _run("torch", x.double(), weight.double(), bias.double(), idx, w)
     for a, b in zip(got, ref):
         # float32 sums of up to B*K terms: tolerance relative to the largest value
-        tol = 2e-5 * max(1.0, float(b.abs().max()))
+        tol = 2e-5 * max(1.0, float(b.detach().abs().max()))
         torch.testing.assert_close(a.double(), b, rtol=1e-4, atol=tol)
 
 
