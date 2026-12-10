@@ -123,7 +123,7 @@ def bench_gcn(level, C, B, dev):
     N = op.N
     x = torch.randn(B, C, N, device=dev)
     xcl = x.transpose(1, 2).contiguous()
-    idx, w = op.idx.to(dev), op.w32.to(dev)
+    idx, w = op.idx.to(dev).int(), op.w32.to(dev)
     tri = lambda: gb._gcn_triton(x, op)  # noqa: E731
     ycf = torch.empty_like(x)
     ycl = torch.empty_like(xcl)
@@ -151,6 +151,7 @@ def bench_gat(level, C, B, dev, H=4):
     D = C // H
     N = layer.idx.shape[0]
     idx, rev = layer.idx.to(dev), layer.rev.to(dev)
+    idx32, rev32 = idx.int(), rev.int()  # the NVRTC kernels read int32 tables
     wh = torch.randn(B, N, H, D, device=dev)
     a_src = torch.randn(H, D, device=dev) / D**0.5
     a_dst = torch.randn(H, D, device=dev) / D**0.5
@@ -174,8 +175,8 @@ def bench_gat(level, C, B, dev, H=4):
             [wh, a_src, a_dst, ss, sd, R, H, D],
             "pppppiii".replace("i", "l", 1),
         )
-        L("gat_softmax", R * H, [ss, sd, idx, alpha, B, N, H, slope], "ppppiiif")
-        L("gat_agg", R * H * D, [wh, alpha, idx, out, B, N, H, D], "ppppiiii")
+        L("gat_softmax", R * H, [ss, sd, idx32, alpha, B, N, H, slope], "ppppiiif")
+        L("gat_agg", R * H * D, [wh, alpha, idx32, out, B, N, H, D], "ppppiiii")
         return out
 
     o_t, lse = tri_fwd()
@@ -201,14 +202,14 @@ def bench_gat(level, C, B, dev, H=4):
         L(
             "gat_delta_dz_w",
             R * H * 32,
-            [g, out, wh, ss, sd, alpha, idx, dz, dsd_h, B, N, H, D, slope],
+            [g, out, wh, ss, sd, alpha, idx32, dz, dsd_h, B, N, H, D, slope],
             "pppppppppiiiif",
         )
-        L("gat_ds_src", R * H, [dz, idx, rev, dss_h, B, N, H], "ppppiii")
+        L("gat_ds_src", R * H, [dz, idx32, rev32, dss_h, B, N, H], "ppppiii")
         L(
             "gat_dwh",
             R * H * D,
-            [g, alpha, idx, rev, dss_h, dsd_h, a_src, a_dst, dwh_h, B, N, H, D],
+            [g, alpha, idx32, rev32, dss_h, dsd_h, a_src, a_dst, dwh_h, B, N, H, D],
             "pppppppppiiii",
         )
         return dwh_h
@@ -233,6 +234,7 @@ def bench_ell(kind, level, C, B, dev):
     )
     fwd, _ = layer._ell_ops()
     idx, w = fwd.idx.to(dev), fwd.w.to(dev, torch.float32)
+    idx32 = idx.int()
     No, Rw = idx.shape
     Ni = fwd.n_cols
     x = torch.randn(B * C, Ni, device=dev)
@@ -241,10 +243,10 @@ def bench_ell(kind, level, C, B, dev):
     ycf = torch.empty(B * C, No, device=dev)
     ycl = torch.empty(B, No, C, device=dev)
     cf = lambda: L(
-        "ell_cf", B * C * No, [x, idx, w, ycf, B * C, Ni, No, Rw], "ppppiiii"
+        "ell_cf", B * C * No, [x, idx32, w, ycf, B * C, Ni, No, Rw], "ppppiiii"
     )  # noqa: E731
     cl = lambda: L(
-        "ell_cl", B * No * C, [xcl, idx, w, ycl, B, Ni, No, Rw, C], "ppppiiiii"
+        "ell_cl", B * No * C, [xcl, idx32, w, ycl, B, Ni, No, Rw, C], "ppppiiiii"
     )  # noqa: E731
     cf()
     torch.testing.assert_close(ycf, tri(), rtol=1e-5, atol=1e-5)

@@ -122,7 +122,9 @@ def test_cuda_float32(shared, CO):
     got = _run("cuda", x, weight, bias, idx, w.float())
     ref = _run("torch", x.double(), weight.double(), bias.double(), idx, w)
     for a, b in zip(got, ref):
-        torch.testing.assert_close(a.double(), b, rtol=1e-5, atol=1e-5)
+        # float32 sums of up to B*K terms: tolerance relative to the largest value
+        tol = 2e-5 * max(1.0, float(b.abs().max()))
+        torch.testing.assert_close(a.double(), b, rtol=1e-4, atol=tol)
 
 
 @needs_rtc
@@ -196,11 +198,18 @@ def test_healpix_conv_layer(stride):
     kw = dict(device=dev, dtype=torch.float64, cache_dir=None, cell_ids=cell_ids, n_gauges=2)
     conv = HealPixConv(3, 3, 4, stride=stride, **kw)
     x = torch.randn(2, 3, conv.K, dtype=torch.float64, device=dev)
-    conv.backend = "torch"
-    ref = conv(x)
-    conv.backend = "cuda"
-    torch.testing.assert_close(conv(x), ref, rtol=1e-12, atol=1e-12)
-    assert conv._cmap is not None and False in conv._cmap
+
+    def run(backend):
+        conv.backend = backend
+        conv.zero_grad()
+        xg = x.clone().requires_grad_()
+        y = conv(xg)
+        (y * torch.cos(torch.arange(y.numel(), device=dev).view_as(y))).sum().backward()
+        return y, xg.grad, conv.weight.grad.clone()
+
+    for a, b in zip(run("cuda"), run("torch")):
+        torch.testing.assert_close(a, b, rtol=1e-12, atol=1e-12)
+    assert conv._cmap is not None and False in conv._cmap  # built by the backward
     if stride == 2:
         convT = HealPixConvTranspose(3, 4, 3, **kw)
         y = torch.randn(2, 2 * 4, convT.K_out, dtype=torch.float64, device=dev)
