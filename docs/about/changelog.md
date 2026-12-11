@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 2026.12.1 (2026-12-11)
+
 ### Added
 - `FilterOperatorCSR.to_filter_operator()`: the canonical forward matrix as the
   fields of a `FilterOperator` (row offsets, column indices, weights, number of
