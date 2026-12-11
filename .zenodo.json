@@ -1,12 +1,8 @@
 {
   "title": "healpix-analyse",
   "upload_type": "software",
-  "license": "Apache-2.0",
-  "grants": [
-    {
-      "id": "10.13039/501100000844::4000147951/25/I-NS"
-    }
-  ],
+  "license": "apache-2.0",
+  "notes": "Funded by the European Space Agency (ESA), contract 4000147951/25/I-NS.",
   "creators": [
     {
       "name": "Delouis, Jean-Marc",

@@ -52,6 +52,11 @@ Before tagging a release, review this metadata against the Git history, includin
 after verifying them against a source controlled by the contributor. The release tag supplies
 the version to Zenodo, so the version is not stored in `.zenodo.json`.
 
+Zenodo does not archive a release whose `.zenodo.json` it cannot validate, and GitHub shows no
+error for it. Use only identifiers that Zenodo has: a `grants` entry must be an award listed by
+Zenodo (the ESA contract is not, so the funding is given in `notes`), and `license` must be a
+Zenodo licence identifier. After a release, check that its record exists on Zenodo.
+
 Core developers are listed first in the agreed contribution order. Other creators are listed
 alphabetically by family name. Changes to the core developer list or creator order require
 maintainer agreement; do not reorder the list mechanically by commit count or lines changed.

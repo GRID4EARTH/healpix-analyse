@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixed
+- `.zenodo.json`: the `grants` entry named an award that Zenodo does not have,
+  and no release has been archived on Zenodo since this file was added
+  (2026.11.0 to 2026.12.1 have no Zenodo record). The funding is now given in
+  `notes`, and the licence uses Zenodo's identifier `apache-2.0`.
+
 ## 2026.12.1 (2026-12-11)
 
 ### Added
