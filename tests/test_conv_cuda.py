@@ -422,6 +422,18 @@ def test_launch_from_another_thread():
         assert torch.equal(a, b)
 
 
+def test_nvrtc_choice():
+    """The NVRTC of PyTorch's CUDA major version, never one newer than the driver."""
+    choose = _cuda_rtc._choose_nvrtc
+    found = [("cu13", (13, 0)), ("cuda_nvrtc", (11, 8)), ("system", (12, 4))]
+    assert choose(found, 11, (11, 4)) == 1  # a cu118 build on a CUDA 11.4 driver
+    assert choose(found, 12, (12, 9)) == 2
+    assert choose(found, 12, (13, 0)) == 2
+    assert choose(found, None, (12, 2)) == 2  # the newest the driver accepts
+    assert choose(found[:1], 12, (12, 9)) is None
+    assert choose(found, 13, None) == 0
+
+
 def test_cuda_backend_errors():
     x = torch.zeros(1, 1, 4)
     with pytest.raises(RuntimeError, match="backend='cuda'"):

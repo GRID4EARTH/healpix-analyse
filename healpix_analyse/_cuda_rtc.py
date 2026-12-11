@@ -66,6 +66,45 @@ def _candidates_nvrtc():
     yield "nvrtc64_120_0.dll" if win else "libnvrtc.so"
 
 
+def _nvrtc_version(lib):
+    major, minor = ctypes.c_int(), ctypes.c_int()
+    if lib.nvrtcVersion(ctypes.byref(major), ctypes.byref(minor)) != _NVRTC_SUCCESS:
+        raise OSError("nvrtcVersion failed")
+    return major.value, minor.value
+
+
+def _torch_cuda_major():
+    try:
+        return int(str(torch.version.cuda).split(".")[0])
+    except (TypeError, ValueError):
+        return None
+
+
+def _choose_nvrtc(found, torch_major, driver):
+    """Index in ``found`` [(name, (major, minor)), ...] of the NVRTC to use, or None.
+
+    A cubin made by an NVRTC of a newer major version than the driver does
+    not load ("device kernel image is invalid"), so those are excluded.
+    Among the others: the first of the major version PyTorch was built with
+    (its own NVRTC, which several CUDA versions installed side by side must
+    not hide), else the newest.
+    """
+    ok = [i for i, (_, v) in enumerate(found) if driver is None or v[0] <= driver[0]]
+    if not ok:
+        return None
+    same = [i for i in ok if found[i][1][0] == torch_major]
+    if same:
+        return same[0]
+    return max(ok, key=lambda i: found[i][1])
+
+
+def _driver_version(cuda):
+    v = ctypes.c_int()
+    if cuda.cuDriverGetVersion(ctypes.byref(v)) != _CUDA_SUCCESS or v.value <= 0:
+        return None
+    return v.value // 1000, (v.value % 1000) // 10
+
+
 def _load_libs():
     global _LIBS
     with _LOCK:
@@ -76,18 +115,36 @@ def _load_libs():
                 "nvcuda.dll" if sys.platform.startswith("win") else "libcuda.so.1"
             )
             cuda = ctypes.CDLL(cuda_name)
-            nvrtc = None
-            errs = []
+            driver = _driver_version(cuda)
+            libs, found, errs, names = [], [], [], set()
             for cand in _candidates_nvrtc():
                 try:
-                    nvrtc = ctypes.CDLL(cand)
-                    nvrtc.nvrtcVersion  # noqa: B018 - the symbol must exist
-                    break
+                    lib = ctypes.CDLL(cand)
+                    ver = _nvrtc_version(lib)
                 except (OSError, AttributeError) as e:
                     errs.append(f"{cand}: {e}")
-                    nvrtc = None
-            if nvrtc is None:
-                raise OSError("libnvrtc not found (" + "; ".join(errs[-3:]) + ")")
+                    continue
+                if lib._name in names:
+                    continue
+                names.add(lib._name)
+                libs.append(lib)
+                found.append((cand, ver))
+                if os.environ.get("HEALPIX_NVRTC") and len(found) == 1:
+                    break  # the user's choice
+                if ver[0] == _torch_cuda_major() and (driver is None or ver[0] <= driver[0]):
+                    break  # PyTorch's own: no need to look further
+            i = _choose_nvrtc(found, _torch_cuda_major(), driver)
+            if i is None:
+                seen = ", ".join(f"{n} ({v[0]}.{v[1]})" for n, v in found)
+                raise OSError(
+                    "no usable libnvrtc: "
+                    + (
+                        f"found {seen}, all newer than the driver (CUDA {driver[0]}.{driver[1]})"
+                        if found
+                        else "not found (" + "; ".join(errs[-3:]) + ")"
+                    )
+                )
+            nvrtc = libs[i]
             nvrtc.nvrtcGetErrorString.restype = ctypes.c_char_p
             cuda.cuGetErrorString.argtypes = [ctypes.c_int, ctypes.POINTER(ctypes.c_char_p)]
             cuda.cuLaunchKernel.argtypes = [
