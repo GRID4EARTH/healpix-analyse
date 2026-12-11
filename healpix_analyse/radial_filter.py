@@ -60,6 +60,10 @@ from healpix_analyse._land_barrier import _SEARCH_FACTOR, barrier_pairs
 from healpix_analyse._neighbourhood import (
     _WGS84_AUTHALIC_RADIUS_M,
     CompactMetricNeighbourhoodGeometry,
+    _centre_blocks,
+    _concatenate_and_release,
+    _metric_neighbourhood_blocks,
+    _outside_domain_distance_blocks,
     build_metric_neighbourhood_geometry,
     build_outside_domain_distances,
 )
@@ -1133,6 +1137,98 @@ def gaussian_filter_operator(
     )
 
 
+def _gaussian_operator_in_blocks(
+    cells: np.ndarray,
+    output_domain: np.ndarray,
+    refinement_level: int,
+    sigma: float,
+    truncation: float,
+    radius: float,
+    normalization: str,
+    width_rule: str,
+    ellipsoid: str,
+    max_candidate_pairs: int | None = None,
+) -> FilterOperator:
+    """Build the operator of a large domain a block of rows at a time.
+
+    Without blocked cells and with a normalisation over the rows
+    (``"present"`` or ``"full_disc"``), the weights of a row depend on the
+    disc of that row only: its distances, the shape of its kernel and its
+    normalisation.  The geometry, the weights and the normalisation are
+    therefore computed for a block of rows and only the operator rows are
+    kept, so that the memory needed is that of the operator and not that of
+    the candidate pairs and work arrays of the whole domain.  The operator is
+    the one of the single pass, bit for bit.
+
+    The geometry cache is not used: a domain that needs several blocks is
+    larger than what the cache holds by default.
+    """
+    need_outside = normalization == "full_disc" or width_rule == "matched"
+    inside_blocks = _metric_neighbourhood_blocks(
+        output_domain,
+        radius,
+        refinement_level,
+        ellipsoid=ellipsoid,
+        max_candidate_pairs=max_candidate_pairs,
+    )
+    outside_blocks = (
+        _outside_domain_distance_blocks(
+            output_domain,
+            radius,
+            refinement_level,
+            ellipsoid=ellipsoid,
+            max_candidate_pairs=max_candidate_pairs,
+        )
+        if need_outside
+        else None
+    )
+    domain_positions = _positions_in_input(cells, output_domain)
+
+    row_counts = np.zeros(output_domain.size, dtype=np.int64)
+    column_parts: list[np.ndarray] = []
+    weight_parts: list[np.ndarray] = []
+    for start, stop, counts, neighbours, distance, _ in inside_blocks:
+        n_rows = stop - start
+        rows = np.repeat(np.arange(n_rows, dtype=np.int64), counts)
+        # Columns relative to the block, so that a pair of a cell with itself
+        # has ``rows == columns`` as in the single pass.
+        local_columns = neighbours.astype(np.int64) - start
+        distance[local_columns == rows] = 0.0
+        pairs = _OperatorPairs(rows, local_columns, distance, rows, distance, n_rows)
+
+        outside_offsets = outside_distance = None
+        if outside_blocks is not None:
+            _, _, outside_counts, outside_distance = next(outside_blocks)
+            outside_offsets = np.concatenate(
+                (np.zeros(1, dtype=np.int64), np.cumsum(outside_counts, dtype=np.int64))
+            )
+
+        weight_parts.append(
+            _gaussian_operator_weights(
+                pairs,
+                outside_offsets,
+                outside_distance,
+                sigma=sigma,
+                truncate=truncation,
+                refinement_level=refinement_level,
+                normalization=normalization,
+                width_rule=width_rule,
+            )
+        )
+        column_parts.append(domain_positions[neighbours].astype(np.int64))
+        row_counts[start:stop] = counts
+
+    row_offsets = np.concatenate(
+        (np.zeros(1, dtype=np.int64), np.cumsum(row_counts, dtype=np.int64))
+    )
+    return FilterOperator(
+        row_offsets,
+        _concatenate_and_release(column_parts),
+        _concatenate_and_release(weight_parts),
+        int(cells.size),
+    )
+
+
 def _gaussian_operator(
     cells: np.ndarray,
     output_domain: np.ndarray,
@@ -1145,6 +1241,23 @@ def _gaussian_operator(
     ellipsoid: str,
     blocked: np.ndarray | None = None,
 ) -> FilterOperator:
+    if (
+        blocked is None
+        and normalization != "source"
+        and radius > 0.0
+        and len(_centre_blocks(output_domain.size, radius, refinement_level, None)) > 1
+    ):
+        return _gaussian_operator_in_blocks(
+            cells,
+            output_domain,
+            refinement_level,
+            sigma,
+            truncation,
+            radius,
+            normalization,
+            width_rule,
+            ellipsoid,
+        )
     pairs, centre_ids = _operator_pairs(output_domain, refinement_level, radius, ellipsoid, blocked)
     if normalization == "full_disc" or width_rule == "matched":
         outside_offsets, outside_distance = _outside_distances(
