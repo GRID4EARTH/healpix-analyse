@@ -31,6 +31,8 @@ needed.  float32 (4 channels per thread when ``Co % 4 == 0``) and float64.
 
 from __future__ import annotations
 
+import functools
+
 import torch
 
 from healpix_analyse._cuda_rtc import RtcModule, rtc_error
@@ -190,12 +192,43 @@ _SFX = {torch.float32: "f32", torch.float64: "f64"}
 
 
 def cuda_backend_error(x):
-    """None when the ``"cuda"`` backend can run on ``x``, else the reason."""
+    """None when the ``"cuda"`` backend can run on ``x``, else the reason.
+
+    Beyond finding the libraries, the kernels are compiled and loaded on the
+    device of ``x`` (once, cached): a failure of NVRTC or of the driver shows
+    here, before a backend is chosen.
+    """
     if not x.is_cuda:
         return "the 'cuda' backend needs CUDA tensors"
     if x.dtype not in CUDA_DTYPES:
         return f"the 'cuda' backend runs float32 and float64, not {x.dtype}"
-    return rtc_error()
+    return rtc_error() or _MODULE.error(x.device)
+
+
+def _no_autocast(fn):
+    """Run in the dtype of the data, outside ``torch.autocast("cuda")``.
+
+    Under autocast the GEMMs would run in float16 / bfloat16, which the
+    gather kernels do not implement: the backend computes in float32 or
+    float64, like the CSR path on CPU.
+    """
+
+    @functools.wraps(fn)
+    def run(*args, **kwargs):
+        with torch.autocast("cuda", enabled=False):
+            return fn(*args, **kwargs)
+
+    return run
+
+
+def _check_idx(idx, what="idx"):
+    """The kernels read ``idx`` as a raw int32 pointer: int32, contiguous."""
+    if idx.dtype != torch.int32:
+        raise TypeError(
+            f"the 'cuda' backend needs an int32 {what} (as built by tap_geometry), "
+            f"got {idx.dtype}."
+        )
+    return idx.contiguous()
 
 
 # ---------------------------------------------------------------------------
@@ -215,9 +248,12 @@ def build_cuda_map(idx, w, k_in, shared):
     -------
     rowptr : IntTensor [G' * P * k_in + 1]
     col : IntTensor [nnz]
-    val : Tensor [nnz] (dtype of ``w``)
+    val : Tensor [nnz] (dtype of ``w``; cast to the dtype of the data at
+        each call when they differ)
     """
     P, J, G, K = idx.shape
+    if idx.dtype not in (torch.int32, torch.int64):
+        raise TypeError(f"idx must be int32 or int64, got {idx.dtype}.")
     k_in = int(k_in)
     Gw = 1 if shared else G
     dev = idx.device
@@ -264,6 +300,15 @@ def _gather(Y, idx, w, bias, out, B, K, Kin, P, G, Gw, Co):
 
 def _scatter(gyc, cmap, Z, B, K, Kin, GwP, G, Co):
     rowptr, col, val = cmap
+    rowptr = _check_idx(rowptr, "CSR row pointer")
+    col = _check_idx(col, "CSR column index")
+    if rowptr.numel() != Kin * GwP + 1:
+        raise ValueError(
+            f"the CSR map has {rowptr.numel() - 1} rows, expected {Kin * GwP} "
+            "(built for another stencil, or for shared / per-gauge weights)."
+        )
+    # the kernel reads val in the dtype of the data: no copy when it matches
+    val = val.to(device=gyc.device, dtype=gyc.dtype).contiguous()
     sfx = _SFX[gyc.dtype]
     if sfx == "f32" and Co % 4 == 0:
         name, n = "tap_scatter4_f32", B * Kin * GwP * (Co // 4)
@@ -295,12 +340,14 @@ def _channel_last(x):
     return x.transpose(1, 2).contiguous()
 
 
+@_no_autocast
 def cuda_forward(x, weight, bias, idx, w):
     """S: x [B, C, K_in] -> [B, G*Co, K], a view of a channel-last [B, K, G*Co] tensor."""
     B, C, Kin = x.shape
     Gw, _, CO, P = weight.shape
     G, K = idx.shape[2], idx.shape[3]
     dt = x.dtype
+    idx = _check_idx(idx)
     xc = _channel_last(x)
     wc = _wcat(weight.to(dt))
     w = w.to(dt).contiguous()
@@ -328,6 +375,7 @@ def _z_chunks(gy, Gw, CO, P, Kin, cmap):
         yield b0, b1, Z
 
 
+@_no_autocast
 def cuda_transpose(gy, weight, bias, k_in, cmap):
     """S^T: gy [B, G*Co, K] -> [B, C, K_in] (+ bias [C]), channel-last in memory."""
     Gw, C, CO, P = weight.shape
@@ -343,6 +391,14 @@ def cuda_transpose(gy, weight, bias, k_in, cmap):
     return gx.transpose(1, 2)
 
 
+def _grad_w_view(gW, C, Gw, CO, P, ref):
+    """[C, G'*P*Co] -> [G', C, Co, P]; zeros for an empty batch (gW None)."""
+    if gW is None:
+        return ref.new_zeros(Gw, C, CO, P)
+    return gW.view(C, Gw, P, CO).permute(1, 0, 3, 2)
+
+
+@_no_autocast
 def cuda_grad_w(x, gy, Gw, CO, P, cmap):
     """Gw: (x [B, C, K_in], gy [B, G*Co, K]) -> [G', C, Co, P]."""
     B, C, Kin = x.shape
@@ -352,9 +408,10 @@ def cuda_grad_w(x, gy, Gw, CO, P, cmap):
     for b0, b1, Z in _z_chunks(gy.to(dt), Gw, CO, P, Kin, cmap):
         part = xc[b0:b1].reshape(-1, C).t() @ Z
         gW = part if gW is None else gW.add_(part)
-    return gW.view(C, Gw, P, CO).permute(1, 0, 3, 2)
+    return _grad_w_view(gW, C, Gw, CO, P, xc)
 
 
+@_no_autocast
 def cuda_backward(x, gy, weight, k_in, cmap, need_x, need_w):
     """(gx, gW) of S with one scatter per chunk shared by both GEMMs."""
     Gw, C, CO, P = weight.shape
@@ -370,6 +427,6 @@ def cuda_backward(x, gy, weight, k_in, cmap, need_x, need_w):
         if need_w:
             part = xc[b0:b1].reshape(-1, C).t() @ Z
             gW = part if gW is None else gW.add_(part)
-    if gW is not None:
-        gW = gW.view(C, Gw, P, CO).permute(1, 0, 3, 2)
+    if need_w:
+        gW = _grad_w_view(gW, C, Gw, CO, P, weight)
     return (gx.transpose(1, 2) if need_x else None), gW

@@ -746,8 +746,10 @@ class HealPixConv(nn.Module):
     backend : {"auto", "triton", "cuda", "torch"}, default "auto"
         Compute backend of the forward and backward passes.  ``"auto"``
         runs the fused Triton kernels on CUDA for float32, float16 and
-        bfloat16 when the optional ``triton`` package and a C compiler are
-        available; on CUDA in float32 without them, the ``"cuda"`` backend;
+        bfloat16 when the optional ``triton`` package is installed and can
+        build its launcher (a test kernel is compiled and launched once); on
+        CUDA in float32 otherwise, the ``"cuda"`` backend if its kernels
+        compile and load (also tested once);
         and the PyTorch backend otherwise (CPU, float64).  ``"cuda"``
         (CUDA, float32 and float64) is the algorithm of the hpx-unet
         trainer: one cuBLAS product ``X W`` for all taps, then a gather
@@ -1430,14 +1432,16 @@ class HealPixConv(nn.Module):
             self._gmap = build_gather_map(self._tap_idx, self._tap_w, self.K)
         return self._gmap
 
-    def _cuda_map(self, shared):
-        """Transposed stencil of the "cuda" backend (cached per ``shared``)."""
+    def _cuda_map(self, shared, dtype):
+        """Transposed stencil of the "cuda" backend, cached per (``shared``, compute dtype)."""
         c = self._cmap
-        if c is None or c["dev"] != self._tap_idx.device or c["dtype"] != self._tap_w.dtype:
-            c = self._cmap = {"dev": self._tap_idx.device, "dtype": self._tap_w.dtype}
-        m = c.get(bool(shared))
+        if c is None or c["dev"] != self._tap_idx.device:
+            c = self._cmap = {"dev": self._tap_idx.device}
+        key = (bool(shared), dtype)
+        m = c.get(key)
         if m is None:
-            m = c[bool(shared)] = build_cuda_map(self._tap_idx, self._tap_w, self.K, shared)
+            w = self._tap_w.to(dtype)
+            m = c[key] = build_cuda_map(self._tap_idx, w, self.K, shared)
         return m
 
     def _csr_geometry(self):

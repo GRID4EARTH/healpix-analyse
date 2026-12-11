@@ -1251,9 +1251,9 @@ class _Options:
     csr: Callable[[], CsrGeometry] | None = None
     #: "cuda" backend (GEMM + NVRTC gathers, healpix_analyse._conv_cuda)
     use_cuda: bool = False
-    #: transposed stencil of the "cuda" backend: cuda_map(shared) -> (rowptr, col, val),
+    #: transposed stencil of the "cuda" backend: cuda_map(shared, dtype) -> (rowptr, col, val),
     #: cached by the caller (None: built at every call)
-    cuda_map: Callable[[bool], tuple] | None = None
+    cuda_map: Callable[[bool, torch.dtype], tuple] | None = None
     #: the weight is [1, C, Co, P], shared by the G gauges ("cuda" backend only)
     shared: bool = False
 
@@ -1267,10 +1267,11 @@ def _cuda_shared(weight, idx):
     return weight.shape[0] == 1 and idx.shape[2] > 1
 
 
-def _cuda_map_of(opts, idx, w, shared):
+def _cuda_map_of(opts, idx, w, shared, dtype):
+    """Transposed stencil of the "cuda" backend, its values in ``dtype`` (the data's)."""
     if opts.cuda_map is not None:
-        return opts.cuda_map(shared)
-    return _cc.build_cuda_map(idx, w, _k_in(opts, idx), shared)
+        return opts.cuda_map(shared, dtype)
+    return _cc.build_cuda_map(idx, w.to(dtype), _k_in(opts, idx), shared)
 
 
 def _op_s(x, weight, bias, idx, w, opts):
@@ -1288,7 +1289,7 @@ def _op_s(x, weight, bias, idx, w, opts):
 def _op_st(gy, weight, bias, idx, w, opts):
     k_in = _k_in(opts, idx)
     if opts.use_cuda:
-        cmap = _cuda_map_of(opts, idx, w, _cuda_shared(weight, idx))
+        cmap = _cuda_map_of(opts, idx, w, _cuda_shared(weight, idx), weight.dtype)
         return _cc.cuda_transpose(gy, weight, bias, k_in, cmap)
     if opts.use_triton:
         return _triton_transpose(
@@ -1309,7 +1310,7 @@ def _op_gw(x, gy, idx, w, opts):
     CO = gy.shape[1] // idx.shape[2]
     if opts.use_cuda:
         Gw = 1 if opts.shared else idx.shape[2]
-        cmap = _cuda_map_of(opts, idx, w, opts.shared)
+        cmap = _cuda_map_of(opts, idx, w, opts.shared, x.dtype)
         return _cc.cuda_grad_w(x, gy, Gw, CO, idx.shape[0], cmap)
     if opts.use_triton:
         return _triton_grad_w(x, gy, idx, w, CO)
@@ -1386,7 +1387,7 @@ class GaugeConvFunction(torch.autograd.Function):
         opts = ctx.opts
         if opts.use_cuda and need_x and need_w and not torch.is_grad_enabled():
             # one transposed-stencil gather shared by grad x and grad W
-            cmap = _cuda_map_of(opts, idx, w, opts.shared)
+            cmap = _cuda_map_of(opts, idx, w, opts.shared, weight.dtype)
             gx, gW = _cc.cuda_backward(x, gy, weight, _k_in(opts, idx), cmap, True, True)
             gb = _bias_grad(gy, ctx.bias_dtype) if need_b else None
             return gx, gW, gb, None, None, None
@@ -1547,15 +1548,18 @@ def _autocast_dtype(device_type):
 _WARNED_NO_TRITON = False
 
 
-def _warn_no_triton():
+def _warn_no_triton(reason=None):
     global _WARNED_NO_TRITON
     if not _WARNED_NO_TRITON:
         _WARNED_NO_TRITON = True
+        if reason is None:
+            reason = (
+                "Install the optional 'triton' package (pip install "
+                "healpix-analyse[triton]) for the fused kernels."
+            )
         warnings.warn(
             "HealPixConv runs on CUDA without Triton: the PyTorch backend keeps "
-            "the memory low but its backward pass is slow on GPUs. Install the "
-            "optional 'triton' package (pip install healpix-analyse[triton]) "
-            "for the fused kernels.",
+            "the memory low but its backward pass is slow on GPUs. " + reason,
             RuntimeWarning,
             stacklevel=5,  # the caller of HealPixConv.forward
         )
@@ -1567,20 +1571,34 @@ def _compute_dtype(x):
     return dt if (dt is not None and x.dtype == torch.float32) else x.dtype
 
 
+if _HAS_TRITON:
+
+    @triton.jit
+    def _probe_kernel(out_ptr):
+        tl.store(out_ptr, 1.0)
+
+
 def _c_compiler():
-    """True when Triton can build its launcher: a C compiler on the PATH or in ``CC``."""
+    """True when Triton can build and launch a kernel here (tested once, cached).
+
+    Triton compiles a small C launcher for each kernel signature with the C
+    compiler it finds (``CC``, ``TRITON_CC``, cc, gcc, clang, the TinyCC that
+    triton-windows bundles, MSVC...).  Rather than guess, a trivial kernel is
+    compiled and launched once; a failure (no compiler, no ``Python.h``...)
+    makes ``"auto"`` leave Triton for the ``"cuda"`` backend.
+    """
     global _HAS_CC
     if _HAS_CC is None:
-        import shutil
-
-        cc = os.environ.get("CC")
-        _HAS_CC = bool(cc and shutil.which(cc)) or any(
-            shutil.which(c) for c in ("cc", "gcc", "clang")
-        )
+        try:
+            out = torch.zeros(1, device="cuda")
+            _probe_kernel[(1,)](out)
+            _HAS_CC = bool(out.item() == 1.0)
+        except Exception:  # pragma: no cover - depends on the machine
+            _HAS_CC = False
     return _HAS_CC
 
 
-_HAS_CC = None
+_HAS_CC = None  # can Triton build its launcher? None: not tested yet
 
 
 def _select(x, backend):
@@ -1606,10 +1624,17 @@ def _select(x, backend):
     if triton_ok and _c_compiler():
         return "triton"
     if x.is_cuda and dt == torch.float32 and _cc.cuda_backend_error(x) is None:
-        # no Triton, or no C compiler to build its launcher: the NVRTC kernels
+        # no Triton, or Triton cannot build its launcher: the NVRTC kernels
+        # (compiled and loaded on this device: tested by cuda_backend_error)
         return "cuda"
     if triton_ok:
-        return "triton"  # let Triton report what it is missing
+        # Triton is installed but cannot build its launcher, and the NVRTC
+        # kernels cannot run here (or the dtype is 16-bit): the PyTorch backend
+        _warn_no_triton(
+            "Triton is installed but could not compile a test kernel (no C "
+            "compiler for its launcher?); set backend='triton' to see the error."
+        )
+        return "torch"
     if x.is_cuda and dt in _TRITON_DTYPES:
         _warn_no_triton()
     return "torch"
@@ -1688,12 +1713,14 @@ def gauge_conv(
         convolution; a strided one has its K centres on the parent cells.
     backend : {"auto", "triton", "cuda", "torch"}
         ``"auto"`` runs Triton on CUDA for float32/float16/bfloat16 when Triton
-        is installed and a C compiler is found (Triton builds its launcher
-        with one); on CUDA in float32 without them, the ``"cuda"`` backend;
-        PyTorch otherwise (CPU, float64).  ``"cuda"``: a cuBLAS GEMM for the
-        channel mixing and NVRTC gather kernels for the stencil
-        (:mod:`healpix_analyse._conv_cuda`), float32 and float64, no C
-        compiler needed; it is always deterministic.
+        is installed and can build its launcher (tested once by compiling and
+        launching a trivial kernel); otherwise, on CUDA in float32, the
+        ``"cuda"`` backend when its kernels compile and load on the device
+        (also tested once); PyTorch in every other case (CPU, float64).
+        ``"cuda"``: a cuBLAS GEMM for the channel mixing and NVRTC gather
+        kernels for the stencil (:mod:`healpix_analyse._conv_cuda`), float32
+        and float64, no C compiler needed, computed in the data dtype under
+        ``torch.autocast``; it is always deterministic.
     deterministic : bool, default True
         Compute grad x by a gather on the transposed map (no atomics,
         identical results at every run): with the Triton kernels, and with
@@ -1716,7 +1743,7 @@ def gauge_conv(
         float64, which then runs sparse matrix products instead of the tap
         loop (2-8x faster per training step).  None keeps the tap loop.
     cuda_map : callable or None
-        ``cuda_map(shared)`` returns the transposed stencil of the ``"cuda"``
+        ``cuda_map(shared, dtype)`` returns the transposed stencil of the ``"cuda"``
         backend (:func:`healpix_analyse._conv_cuda.build_cuda_map`),
         likewise.
 

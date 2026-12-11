@@ -33,7 +33,7 @@ import torch
 
 __all__ = ["rtc_available", "rtc_error", "RtcModule"]
 
-_LOCK = threading.RLock()  # _module() calls _load_libs() while holding it
+_LOCK = threading.RLock()  # reentrant: _module() calls _load_libs() while holding it
 _LIBS = None  # (nvrtc, cuda) once loaded, or an Exception
 _NVRTC_SUCCESS = 0
 _CUDA_SUCCESS = 0
@@ -103,6 +103,16 @@ def _load_libs():
                 ctypes.POINTER(ctypes.c_void_p),
                 ctypes.c_void_p,
             ]
+            for fn in ("cuDevicePrimaryCtxRetain", "cuCtxSetCurrent", "cuCtxGetCurrent"):
+                getattr(cuda, fn)  # the driver must export them (CUDA >= 7)
+            cuda.cuInit.argtypes = [ctypes.c_uint]
+            cuda.cuDeviceGet.argtypes = [ctypes.POINTER(ctypes.c_int), ctypes.c_int]
+            cuda.cuDevicePrimaryCtxRetain.argtypes = [
+                ctypes.POINTER(ctypes.c_void_p),
+                ctypes.c_int,
+            ]
+            cuda.cuCtxSetCurrent.argtypes = [ctypes.c_void_p]
+            cuda.cuCtxGetCurrent.argtypes = [ctypes.POINTER(ctypes.c_void_p)]
             _LIBS = (nvrtc, cuda)
         except Exception as e:  # pragma: no cover - depends on the machine
             _LIBS = e
@@ -183,6 +193,38 @@ def _compile(nvrtc, source, name, major, minor):
         nvrtc.nvrtcDestroyProgram(ctypes.byref(prog))
 
 
+_CTX = {}  # device index -> the primary context of that device (retained once)
+
+
+def _make_current(cuda, dev):
+    """Make the primary context of ``dev`` current on the calling thread.
+
+    PyTorch runs on the primary context, but it is not always current on the
+    thread that launches: the autograd engine runs the backward pass on a
+    thread of its own, and CUDA runtimes before 12 make it current only at
+    their first call on a thread.  The driver API needs it current, so it is
+    set explicitly (one cheap check when it already is).
+    """
+    ctx = _CTX.get(dev)
+    if ctx is None:
+        with _LOCK:
+            ctx = _CTX.get(dev)
+            if ctx is None:
+                _cu_check(cuda, cuda.cuInit(0), "cuInit")
+                cudev = ctypes.c_int()
+                _cu_check(cuda, cuda.cuDeviceGet(ctypes.byref(cudev), dev), "cuDeviceGet")
+                ctx = ctypes.c_void_p()
+                _cu_check(
+                    cuda,
+                    cuda.cuDevicePrimaryCtxRetain(ctypes.byref(ctx), cudev.value),
+                    "cuDevicePrimaryCtxRetain",
+                )
+                _CTX[dev] = ctx
+    cur = ctypes.c_void_p()
+    if cuda.cuCtxGetCurrent(ctypes.byref(cur)) != _CUDA_SUCCESS or cur.value != ctx.value:
+        _cu_check(cuda, cuda.cuCtxSetCurrent(ctx), "cuCtxSetCurrent")
+
+
 _ARG_TYPES = {
     "i": ctypes.c_int32,
     "l": ctypes.c_int64,
@@ -198,36 +240,56 @@ class RtcModule:
         self.source = source
         self.name = name
         self._mods = {}  # device index -> (CUmodule, {kernel name: CUfunction})
+        self._errors = {}  # device index -> why the module cannot be built there
+
+    @staticmethod
+    def _index(device):
+        device = torch.device(device)
+        return device.index if device.index is not None else torch.cuda.current_device()
 
     def _module(self, device):
-        dev = device.index if device.index is not None else torch.cuda.current_device()
+        dev = self._index(device)
         entry = self._mods.get(dev)
         if entry is not None:
             return entry
-        with _LOCK:
+        with _LOCK:  # reentrant: _load_libs and _make_current take it too
             entry = self._mods.get(dev)
             if entry is not None:
                 return entry
-            libs = _load_libs()
-            if isinstance(libs, Exception):
-                raise RuntimeError(f"NVRTC kernels unavailable: {libs}")
-            nvrtc, cuda = libs
-            with torch.cuda.device(dev):
-                torch.cuda.current_stream()  # the runtime makes the primary context current
-                torch.empty(1, device=f"cuda:{dev}")
+            if dev in self._errors:
+                raise RuntimeError(self._errors[dev])
+            try:
+                libs = _load_libs()
+                if isinstance(libs, Exception):
+                    raise RuntimeError(f"NVRTC kernels unavailable: {libs}")
+                nvrtc, cuda = libs
+                torch.empty(1, device=f"cuda:{dev}")  # PyTorch initialises the device
+                _make_current(cuda, dev)
                 major, minor = torch.cuda.get_device_capability(dev)
                 image, _ = _compile(nvrtc, self.source, self.name, major, minor)
                 mod = ctypes.c_void_p()
                 _cu_check(cuda, cuda.cuModuleLoadData(ctypes.byref(mod), image), "cuModuleLoadData")
+            except Exception as e:
+                self._errors[dev] = str(e)
+                raise
             entry = (mod, {})
             self._mods[dev] = entry
             return entry
+
+    def error(self, device):
+        """None when the module compiles and loads on ``device`` (cached), else the reason."""
+        try:
+            self._module(device)
+        except Exception as e:
+            return str(e)
+        return None
 
     def function(self, name, device):
         mod, funcs = self._module(device)
         f = funcs.get(name)
         if f is None:
             _, cuda = _LIBS
+            _make_current(cuda, self._index(device))
             f = ctypes.c_void_p()
             _cu_check(
                 cuda,
@@ -266,6 +328,6 @@ class RtcModule:
             *[ctypes.cast(ctypes.byref(v), ctypes.c_void_p) for v in vals]
         )
         stream = torch.cuda.current_stream(device).cuda_stream
-        with torch.cuda.device(device):
-            res = cuda.cuLaunchKernel(f, *grid, *block, 0, ctypes.c_void_p(stream), ptrs, None)
+        _make_current(cuda, self._index(device))
+        res = cuda.cuLaunchKernel(f, *grid, *block, 0, ctypes.c_void_p(stream), ptrs, None)
         _cu_check(cuda, res, f"cuLaunchKernel({name})")

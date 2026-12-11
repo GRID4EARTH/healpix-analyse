@@ -9,12 +9,17 @@ transposed stencil is checked on CPU.
 
 from __future__ import annotations
 
+import ctypes
+import threading
+import warnings
+
 import pytest
 import torch
 
 from healpix_analyse import _conv_backend as cb
 from healpix_analyse import _conv_cuda as cc
-from healpix_analyse._cuda_rtc import rtc_error
+from healpix_analyse import _cuda_rtc
+from healpix_analyse._cuda_rtc import RtcModule, rtc_error
 from healpix_analyse.convol import HealPixConv, HealPixConvTranspose
 
 needs_rtc = pytest.mark.skipif(
@@ -209,7 +214,8 @@ def test_healpix_conv_layer(stride):
 
     for a, b in zip(run("cuda"), run("torch")):
         torch.testing.assert_close(a, b, rtol=1e-12, atol=1e-12)
-    assert conv._cmap is not None and False in conv._cmap  # built by the backward
+    # built by the backward, in the compute dtype
+    assert conv._cmap is not None and (False, torch.float64) in conv._cmap
     if stride == 2:
         convT = HealPixConvTranspose(3, 4, 3, **kw)
         y = torch.randn(2, 2 * 4, convT.K_out, dtype=torch.float64, device=dev)
@@ -226,7 +232,194 @@ def test_auto_without_compiler_runs_cuda(monkeypatch):
     monkeypatch.setattr(cb, "_HAS_CC", False)
     assert cb._select(x, "auto") == "cuda"
     assert cb._select(x.double(), "auto") == "torch"
-    assert cb._select(x.half(), "auto") in ("triton", "torch")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        # 16-bit: no NVRTC kernels, and Triton cannot build its launcher
+        assert cb._select(x.half(), "auto") == "torch"
+
+
+def test_triton_probe_failure_means_no_launcher(monkeypatch):
+    """_c_compiler() tests Triton by launching a kernel; any failure -> False."""
+
+    class Broken:
+        def __getitem__(self, grid):
+            raise RuntimeError("no C compiler")
+
+    monkeypatch.setattr(cb, "_HAS_CC", None)
+    monkeypatch.setattr(cb, "_probe_kernel", Broken(), raising=False)
+    assert cb._c_compiler() is False
+    assert cb._HAS_CC is False  # cached
+
+
+@pytest.mark.skipif(
+    not (cb._HAS_TRITON and torch.cuda.is_available()), reason="needs Triton and CUDA"
+)
+def test_triton_probe_runs(monkeypatch):
+    monkeypatch.setattr(cb, "_HAS_CC", None)
+    assert isinstance(cb._c_compiler(), bool)
+
+
+@needs_rtc
+def test_auto_falls_back_when_the_kernels_do_not_load(monkeypatch):
+    """A module that fails to compile or load: "auto" -> torch, "cuda" -> the reason."""
+    x = torch.zeros(1, 1, 4, device="cuda")
+    monkeypatch.setattr(cb, "_HAS_CC", False)
+    monkeypatch.setattr(cc._MODULE, "error", lambda device: "NVRTC says no")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        assert cb._select(x, "auto") == "torch"
+    with pytest.raises(RuntimeError, match="NVRTC says no"):
+        cb._select(x, "cuda")
+
+
+@needs_rtc
+def test_rtc_module_error_is_cached():
+    bad = RtcModule('extern "C" __global__ void k() { this is not CUDA; }', "bad.cu")
+    err = bad.error(torch.device("cuda"))
+    assert err is not None and "NVRTC compilation failed" in err
+    assert bad.error(torch.device("cuda")) == err
+    with pytest.raises(RuntimeError, match="NVRTC compilation failed"):
+        bad.launch("k", 1, 1, [None], "p", device=torch.device("cuda"))
+    assert cc._MODULE.error(torch.device("cuda")) is None
+
+
+@needs_rtc
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
+def test_cuda_under_autocast(dtype):
+    """Under torch.autocast("cuda") the backend computes in the data dtype."""
+    if dtype == torch.bfloat16 and not torch.cuda.is_bf16_supported():
+        pytest.skip("no bfloat16 on this GPU")
+    torch.manual_seed(7)
+    conv = HealPixConv(2, 3, 4, n_gauges=2, device="cuda", cache_dir=None, backend="cuda")
+    x = torch.randn(2, 3, conv.K, device="cuda")
+
+    def run():
+        conv.zero_grad()
+        xg = x.clone().requires_grad_()
+        y = conv(xg)
+        y.float().square().sum().backward()
+        return y, xg.grad, conv.weight.grad.clone()
+
+    ref = run()
+    with torch.autocast("cuda", dtype=dtype):
+        got = run()
+    assert got[0].dtype == torch.float32
+    for a, b in zip(got, ref):
+        torch.testing.assert_close(a, b, rtol=1e-6, atol=1e-6)
+    # the transpose under autocast too
+    convT = HealPixConvTranspose(2, 4, 3, n_gauges=2, device="cuda", cache_dir=None)
+    convT.backend = "cuda"
+    y = torch.randn(2, 2 * 4, convT.K_out, device="cuda")
+    r = convT(y)
+    with torch.autocast("cuda", dtype=dtype):
+        torch.testing.assert_close(convT(y), r, rtol=1e-6, atol=1e-6)
+
+
+@needs_rtc
+@pytest.mark.parametrize("shared", [False, True])
+def test_float32_geometry_float64_data(shared):
+    """Functional call, no cuda_map: w in float32, data in float64."""
+    torch.manual_seed(8)
+    dev = torch.device("cuda")
+    idx, w, k_in = _geometry(device=dev)
+    P, _, G, K = idx.shape
+    w32 = w.float()
+    x = torch.randn(2, 3, k_in, dtype=torch.float64, device=dev)
+    weight = torch.randn(1 if shared else G, 3, 4, P, dtype=torch.float64, device=dev)
+    got = _run("cuda", x, weight, None, idx, w32)
+    ref = _run("torch", x, weight, None, idx, w32.double())
+    for a, b in zip(got, ref):
+        torch.testing.assert_close(a, b, rtol=1e-12, atol=1e-12)
+
+
+@needs_rtc
+def test_idx_must_be_int32():
+    torch.manual_seed(9)
+    dev = torch.device("cuda")
+    idx, w, k_in = _geometry(device=dev)
+    P, _, G, K = idx.shape
+    x = torch.randn(2, 3, k_in, dtype=torch.float64, device=dev)
+    weight = torch.randn(G, 3, 4, P, dtype=torch.float64, device=dev)
+    with pytest.raises(TypeError, match="int32"):
+        cb.gauge_conv(x, weight, None, idx.long(), w, backend="cuda")
+    with pytest.raises(TypeError, match="int32 or int64"):
+        cc.build_cuda_map(idx.double(), w, k_in, False)
+    # a non-contiguous int32 idx is made contiguous
+    nc = idx.transpose(0, 1).contiguous().transpose(0, 1)
+    assert not nc.is_contiguous()
+    got = _run("cuda", x, weight, None, nc, w)
+    ref = _run("torch", x, weight, None, idx, w)
+    for a, b in zip(got, ref):
+        torch.testing.assert_close(a, b, rtol=1e-12, atol=1e-12)
+    # a map built for another stencil is refused
+    other = cc.build_cuda_map(idx, w, k_in, True)
+    with pytest.raises(ValueError, match="rows"):
+        cb.gauge_conv_transpose(
+            torch.randn(2, G * 4, K, dtype=torch.float64, device=dev),
+            weight,
+            None,
+            idx,
+            w,
+            k_in=k_in,
+            backend="cuda",
+            cuda_map=lambda shared, dtype: other,
+        )
+
+
+@needs_rtc
+@pytest.mark.parametrize("need_x", [False, True])
+def test_cuda_empty_batch(need_x):
+    dev = torch.device("cuda")
+    idx, w, k_in = _geometry(device=dev)
+    P, _, G, K = idx.shape
+    x = torch.randn(0, 3, k_in, dtype=torch.float64, device=dev, requires_grad=need_x)
+    weight = torch.randn(G, 3, 4, P, dtype=torch.float64, device=dev, requires_grad=True)
+    y = cb.gauge_conv(x, weight, None, idx, w, backend="cuda")
+    assert y.shape == (0, G * 4, K)
+    y.sum().backward()
+    assert weight.grad.shape == weight.shape and not weight.grad.any()
+    if need_x:
+        assert x.grad.shape == x.shape
+
+
+def _forward_and_backward():
+    torch.manual_seed(10)
+    dev = torch.device("cuda")
+    idx, w, k_in = _geometry(device=dev)
+    P, _, G, K = idx.shape
+    x = torch.randn(2, 3, k_in, dtype=torch.float64, device=dev)
+    weight = torch.randn(G, 3, 4, P, dtype=torch.float64, device=dev)
+    return _run("cuda", x, weight, None, idx, w)
+
+
+@needs_rtc
+def test_launch_without_a_current_context():
+    """The driver context is made current by the launcher, not left to PyTorch."""
+    ref = _forward_and_backward()
+    _, cuda = _cuda_rtc._LIBS
+    assert cuda.cuCtxSetCurrent(ctypes.c_void_p(0)) == 0  # no current context
+    got = _forward_and_backward()
+    for a, b in zip(got, ref):
+        assert torch.equal(a, b)
+
+
+@needs_rtc
+def test_launch_from_another_thread():
+    ref = _forward_and_backward()
+    out = {}
+
+    def work():
+        try:
+            out["got"] = _forward_and_backward()
+        except Exception as e:  # pragma: no cover - reported below
+            out["err"] = e
+
+    t = threading.Thread(target=work)
+    t.start()
+    t.join()
+    assert "err" not in out, out.get("err")
+    for a, b in zip(out["got"], ref):
+        assert torch.equal(a, b)
 
 
 def test_cuda_backend_errors():

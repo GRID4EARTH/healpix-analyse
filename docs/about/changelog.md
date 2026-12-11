@@ -33,8 +33,9 @@
     atomics, deterministic), then two products.
   - The kernels are compiled at run time by NVRTC and launched through the
     CUDA driver with `ctypes` (`healpix_analyse._cuda_rtc`): no C compiler and
-    no Triton needed. `backend="auto"` uses it on CUDA in float32 when Triton
-    or a C compiler is missing, and keeps Triton otherwise.
+    no Triton needed. `backend="auto"` keeps Triton when it can build and
+    launch a test kernel. Otherwise it uses `"cuda"` on CUDA in float32 if the
+    NVRTC kernels compile and load, and the PyTorch backend if not.
   - On an A100, a training step is 1.1–2.2× shorter than with Triton, for
     3–5× the peak memory. With a weight shared by the gauges
     (`[1, C_in, C_out, P]`, now accepted by `gauge_conv`), it is 1.3–4.4×

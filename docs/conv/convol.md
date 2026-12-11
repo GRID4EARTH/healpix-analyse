@@ -507,7 +507,11 @@ hpx-unet trainer:
 - the kernels are CUDA C compiled at the first call by NVRTC, which every CUDA
   build of PyTorch ships, and launched through the CUDA driver with `ctypes`:
   no C compiler and no Triton are needed. `backend="auto"` uses it on CUDA in
-  float32 when Triton or a C compiler is missing;
+  float32 when Triton is missing or cannot build its launcher (a trivial
+  Triton kernel is compiled and launched once to find out), provided the
+  NVRTC kernels themselves compile and load on the device (also tested once;
+  otherwise the PyTorch backend runs). Under `torch.autocast` it computes in
+  the dtype of the data;
 - `gauge_conv` also accepts a weight shared by the G gauges, `[1, C_in, C_out,
   P]`. The `"cuda"` backend then computes `X W` once instead of G times; the
   other backends expand it.
