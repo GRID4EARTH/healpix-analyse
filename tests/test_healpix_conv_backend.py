@@ -498,7 +498,7 @@ def test_state_dict_without_geometry_and_legacy_load():
 
 def test_backend_argument():
     with pytest.raises(ValueError):
-        HealPixConv(1, 1, 1, device="cpu", cache_dir=None, backend="cuda")
+        HealPixConv(1, 1, 1, device="cpu", cache_dir=None, backend="bogus")
     conv = HealPixConv(1, 1, 1, device="cpu", cache_dir=None)
     if not cb.triton_available():
         conv.backend = "triton"

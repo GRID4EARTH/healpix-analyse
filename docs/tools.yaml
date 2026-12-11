@@ -578,7 +578,7 @@ tools:
   ellipsoid: '"WGS84" by default; the stencil is centred on each cell (the grid of the authalic sphere) and square in metres on the ellipsoid'
   io: "[B, N] or [B, C_in, N] -> [B, G*C_out, N] (G = n_gauges); [N] -> [G*C_out, N], or [N] when G*C_out = 1; NumPy in -> NumPy out. stride=2: N -> N/4 outputs on the parent cells. HealPixConvTranspose: [B, G*C_in, N/4] -> [B, C_out, N]"
   differentiable: yes, in the input and in the kernel weights; double backward on the same kernels; torch.func (vmap, jacrev, jacfwd, jvp)
-  gpu: yes (CUDA by default when available); fused Triton kernels for float32, float16 and bfloat16 with the optional triton package
+  gpu: yes (CUDA by default when available); fused Triton kernels for float32, float16 and bfloat16 with the optional triton package; backend="cuda" (float32, float64) runs cuBLAS plus NVRTC kernels, no C compiler or Triton needed, 1.1-2.2x faster per training step on an A100 for 3-5x the memory
   nan: not handled by default (NaN propagates); missing="local_mean" completes NaN like pixels outside the domain
   cost: >-
     Geometry built once (about 0.8 s at nside 64, G = 4, per the code
@@ -588,7 +588,8 @@ tools:
     transposed map of about the same size, built at the first backward
     pass; deterministic=False (fp32 atomics) avoids it. The forward and backward passes never store the
     B*C_in*G*K*P gathered values; benchmarks/benchmark_healpix_conv.py
-    measures them.
+    measures them. backend="cuda" stores the B*K*G*P*C_out products X W
+    instead (benchmarks/benchmark_conv_cuda.py).
   pros:
     - Gauge-equivariant, with four gauge types (`phi`, `cosmo`, `projected_ref`, `two_ref`) and singularities placed where you want them.
     - Whole sphere or regional patch; learned weights; NumPy or Torch.

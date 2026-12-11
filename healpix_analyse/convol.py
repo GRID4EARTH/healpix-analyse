@@ -27,7 +27,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from healpix_analyse._conv_backend import (
-    BACKENDS,
+    CONV_BACKENDS,
     build_csr_geometry,
     build_gather_map,
     build_transposed_map,
@@ -35,6 +35,7 @@ from healpix_analyse._conv_backend import (
     gauge_conv_transpose,
     tap_geometry,
 )
+from healpix_analyse._conv_cuda import build_cuda_map
 from healpix_analyse._ellipsoid import authalic_scale, canonicalize_ellipsoid
 from healpix_analyse.healpix_interp import get_interp_weights
 
@@ -742,11 +743,20 @@ class HealPixConv(nn.Module):
     device, dtype : torch device / dtype.
         Initial placement; ``module.to(...)`` moves and casts the layer
         afterwards like any other module.
-    backend : {"auto", "triton", "torch"}, default "auto"
+    backend : {"auto", "triton", "cuda", "torch"}, default "auto"
         Compute backend of the forward and backward passes.  ``"auto"``
         runs the fused Triton kernels on CUDA for float32, float16 and
-        bfloat16 when the optional ``triton`` package is installed, and the
-        PyTorch backend otherwise (CPU, float64); on CPU, in float32 and
+        bfloat16 when the optional ``triton`` package is installed and can
+        build its launcher (a test kernel is compiled and launched once); on
+        CUDA in float32 otherwise, the ``"cuda"`` backend if its kernels
+        compile and load (also tested once);
+        and the PyTorch backend otherwise (CPU, float64).  ``"cuda"``
+        (CUDA, float32 and float64) is the algorithm of the hpx-unet
+        trainer: one cuBLAS product ``X W`` for all taps, then a gather
+        kernel compiled at run time by NVRTC (no C compiler, no Triton);
+        a training step is 1.1-2.2x shorter than with Triton on an A100,
+        for 3-5x the peak memory (see *Backends* in the documentation).
+        On CPU, in float32 and
         float64, that backend runs sparse CSR products (``torch.sparse.mm``)
         on a CSR form of the stencil built at the first call and kept
         (about twice the stencil buffers; ``module.to(...)`` drops it),
@@ -865,6 +875,7 @@ class HealPixConv(nn.Module):
     _cell_ids_in = None
     _tmap = None
     _gmap = None
+    _cmap = None
     _csr = None
     _lm_stencil = None
 
@@ -909,12 +920,13 @@ class HealPixConv(nn.Module):
                 "0.5 / 0.5 on those two children and ignore the other two. Use "
                 "HealPixDown(mode='mean') for the mean of the 4 children."
             )
-        if backend not in BACKENDS:
-            raise ValueError(f"backend must be one of {BACKENDS}, got {backend!r}.")
+        if backend not in CONV_BACKENDS:
+            raise ValueError(f"backend must be one of {CONV_BACKENDS}, got {backend!r}.")
         self.backend = backend
         self.deterministic = bool(deterministic)
         self._tmap = None  # transposed stencil maps, built on demand
         self._gmap = None
+        self._cmap = None
         self._csr = None  # CSR form of the geometry (CPU), built on demand
 
         if device is None:
@@ -1337,6 +1349,7 @@ class HealPixConv(nn.Module):
         self.dtype = self.weight.dtype
         self._tmap = None
         self._gmap = None
+        self._cmap = None
         self._csr = None
         self._lm_stencil = None
         return result
@@ -1366,6 +1379,7 @@ class HealPixConv(nn.Module):
         state = self.__dict__.copy()
         state["_tmap"] = None  # derived caches, rebuilt on demand
         state["_gmap"] = None
+        state["_cmap"] = None
         state["_csr"] = None
         state["_lm_stencil"] = None
         return state
@@ -1418,6 +1432,18 @@ class HealPixConv(nn.Module):
             self._gmap = build_gather_map(self._tap_idx, self._tap_w, self.K)
         return self._gmap
 
+    def _cuda_map(self, shared, dtype):
+        """Transposed stencil of the "cuda" backend, cached per (``shared``, compute dtype)."""
+        c = self._cmap
+        if c is None or c["dev"] != self._tap_idx.device:
+            c = self._cmap = {"dev": self._tap_idx.device}
+        key = (bool(shared), dtype)
+        m = c.get(key)
+        if m is None:
+            w = self._tap_w.to(dtype)
+            m = c[key] = build_cuda_map(self._tap_idx, w, self.K, shared)
+        return m
+
     def _csr_geometry(self):
         """CSR form of the geometry, for the PyTorch backend on CPU (cached)."""
         c = self._csr
@@ -1432,6 +1458,7 @@ class HealPixConv(nn.Module):
             transposed=self._transposed_map,
             gather_map=self._gather_map,
             csr=self._csr_geometry,
+            cuda_map=self._cuda_map,
         )
 
     # ------------------------------------------------------------------
