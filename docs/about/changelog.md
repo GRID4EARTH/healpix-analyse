@@ -156,6 +156,16 @@
     `HealPixDown` and `HealPixUp`; those were not adopted.
 
 ### Changed
+- `gaussian_filter_operator` on a large domain is built a block of rows at a
+  time (about 4 million candidate pairs per block) when there are no blocked
+  cells and the normalisation is `"present"` or `"full_disc"`: geometry,
+  weights and normalisation of a row depend on the disc of that row only. The
+  operator is the same, bit for bit; the memory needed is that of the operator
+  plus one block instead of about 200 bytes per pair (9,312 cells at level 10,
+  `sigma_m=60e3`, 28.7 M pairs: peak 2.3 GiB instead of 5.8 GiB, same time).
+  `build_metric_neighbourhood_geometry` and `build_outside_domain_distances`
+  work through the centres in blocks too (same result). `normalization="source"`
+  and `blocked_cells` keep the single pass.
 - `multiorder_filter_operator`: `wet_fraction` and `water_contacts` are renamed
   `open_fraction` and `passages`, as in the new obstacle functions (the module
   is for any place that cannot be crossed, not only land for water). The old

@@ -879,12 +879,211 @@ def metric_geometry_from_neighbourhoods(
     )
 
 
+# Largest number of (centre, candidate) pairs the metric geometry builders
+# hold at once.  A candidate pair costs about 100 bytes while it is filtered
+# (ids, rows, domain positions, coordinates of both ends, distance), a kept
+# pair 12 to 16 bytes, so the builders work through the centres in blocks.
+_MAX_CANDIDATE_PAIRS = 4_000_000
+
+
+def _concatenate_and_release(parts: list[np.ndarray]) -> np.ndarray:
+    """Concatenate ``parts`` into one array, releasing each part once copied."""
+    if len(parts) == 1:
+        return parts.pop()
+    out = np.empty(sum(part.size for part in parts), dtype=parts[0].dtype)
+    at = 0
+    for k in range(len(parts)):
+        part, parts[k] = parts[k], None
+        out[at : at + part.size] = part
+        at += part.size
+    return out
+
+
+def _centre_blocks(
+    number_of_centers: int,
+    radius: float,
+    refinement_level: int,
+    max_candidate_pairs: int | None,
+) -> list[tuple[int, int]]:
+    """Split the centres into blocks of about ``max_candidate_pairs`` candidates.
+
+    The number of candidates of one centre is estimated from the area of the
+    disc of ``radius`` and the mean cell area, with a margin for the cells the
+    cone coverage adds along the rim.  The estimate only sets the size of the
+    temporary arrays: the geometry does not depend on it.
+    """
+    if max_candidate_pairs is None:
+        max_candidate_pairs = _MAX_CANDIDATE_PAIRS
+    if isinstance(max_candidate_pairs, (bool, np.bool_)) or not isinstance(
+        max_candidate_pairs, (int, np.integer)
+    ):
+        raise TypeError("'max_candidate_pairs' must be a positive integer.")
+    if int(max_candidate_pairs) < 1:
+        raise ValueError("'max_candidate_pairs' must be a positive integer.")
+
+    cells_per_disc = 3.0 * 4.0**refinement_level * (radius / _WGS84_AUTHALIC_RADIUS_M) ** 2
+    rim = 2.0 * np.pi * np.sqrt(cells_per_disc / np.pi)
+    per_centre = max(1.0, cells_per_disc + 2.0 * rim + 9.0)
+    block = int(max(1, min(number_of_centers, int(max_candidate_pairs) // per_centre)))
+    return [
+        (start, min(start + block, number_of_centers))
+        for start in range(0, number_of_centers, block)
+    ]
+
+
+def _metric_neighbourhood_blocks(
+    centers: np.ndarray,
+    radius: float,
+    refinement_level: int,
+    *,
+    ellipsoid: str,
+    max_candidate_pairs: int | None = None,
+):
+    """Yield the domain-restricted metric geometry block of centres by block.
+
+    ``centers`` is the whole domain (unique ``uint64`` ids) and ``radius`` is
+    positive.  Each item is ``(start, stop, row_counts, neighbour_indices,
+    distance_m, number_of_candidates)`` for the centres ``start:stop``: the
+    rows of :func:`build_metric_neighbourhood_geometry`, whose result is the
+    concatenation of the blocks.
+    """
+    number_of_centers = centers.size
+    center_lon, center_lat = nested.healpix_to_lonlat(
+        centers,
+        refinement_level,
+        ellipsoid=ellipsoid,
+    )
+    center_lon = np.asarray(center_lon)
+    center_lat = np.asarray(center_lat)
+
+    # All contributing neighbours must belong to the processing domain.
+    # Search the unique domain rather than sorting every repeated candidate.
+    domain_order = np.argsort(centers)
+    sorted_domain = centers[domain_order]
+    index_dtype = _domain_index_dtype(number_of_centers)
+
+    for start, stop in _centre_blocks(
+        number_of_centers, radius, refinement_level, max_candidate_pairs
+    ):
+        candidate_offsets, flat_candidates = _cone_candidate_csr(
+            center_lon[start:stop],
+            center_lat[start:stop],
+            radius,
+            refinement_level,
+            ellipsoid=ellipsoid,
+        )
+        number_of_candidates = flat_candidates.size
+        candidate_rows = np.repeat(
+            np.arange(start, stop, dtype=np.int64),
+            np.diff(candidate_offsets),
+        )
+
+        positions = np.searchsorted(sorted_domain, flat_candidates)
+        in_domain = positions < number_of_centers
+        possible = np.flatnonzero(in_domain)
+        in_domain[possible] = sorted_domain[positions[possible]] == flat_candidates[possible]
+        del flat_candidates, possible
+
+        candidate_rows = candidate_rows[in_domain]
+        domain_positions = domain_order[positions[in_domain]]
+        del positions, in_domain
+
+        distance_m = _wgs84_distance(
+            center_lon[candidate_rows],
+            center_lat[candidate_rows],
+            center_lon[domain_positions],
+            center_lat[domain_positions],
+        )
+        within_radius = distance_m <= radius
+        row_counts = np.bincount(
+            candidate_rows[within_radius] - start,
+            minlength=stop - start,
+        )
+        yield (
+            start,
+            stop,
+            row_counts,
+            domain_positions[within_radius].astype(index_dtype, copy=False),
+            distance_m[within_radius],
+            number_of_candidates,
+        )
+
+
+def _outside_domain_distance_blocks(
+    centers: np.ndarray,
+    radius: float,
+    refinement_level: int,
+    *,
+    ellipsoid: str,
+    max_candidate_pairs: int | None = None,
+):
+    """Yield ``(start, stop, row_counts, distance_m)`` of the cells outside the domain.
+
+    The blocks are those of :func:`_metric_neighbourhood_blocks`; their
+    concatenation is the result of :func:`build_outside_domain_distances`.
+    """
+    number_of_centers = centers.size
+    center_lon, center_lat = nested.healpix_to_lonlat(
+        centers,
+        refinement_level,
+        ellipsoid=ellipsoid,
+    )
+    center_lon = np.asarray(center_lon)
+    center_lat = np.asarray(center_lat)
+    sorted_domain = np.sort(centers)
+
+    for start, stop in _centre_blocks(
+        number_of_centers, radius, refinement_level, max_candidate_pairs
+    ):
+        candidate_offsets, flat_candidates = _cone_candidate_csr(
+            center_lon[start:stop],
+            center_lat[start:stop],
+            radius,
+            refinement_level,
+            ellipsoid=ellipsoid,
+        )
+        candidate_rows = np.repeat(
+            np.arange(start, stop, dtype=np.int64),
+            np.diff(candidate_offsets),
+        )
+        positions = np.minimum(
+            np.searchsorted(sorted_domain, flat_candidates),
+            number_of_centers - 1,
+        )
+        outside = sorted_domain[positions] != flat_candidates
+        flat_candidates = flat_candidates[outside]
+        candidate_rows = candidate_rows[outside]
+        del positions, outside
+        if flat_candidates.size == 0:
+            yield start, stop, np.zeros(stop - start, dtype=np.int64), np.empty(0)
+            continue
+
+        lon, lat = nested.healpix_to_lonlat(
+            flat_candidates,
+            refinement_level,
+            ellipsoid=ellipsoid,
+        )
+        distance_m = _wgs84_distance(
+            center_lon[candidate_rows],
+            center_lat[candidate_rows],
+            np.asarray(lon),
+            np.asarray(lat),
+        )
+        within_radius = distance_m <= radius
+        row_counts = np.bincount(
+            candidate_rows[within_radius] - start,
+            minlength=stop - start,
+        )
+        yield start, stop, row_counts, distance_m[within_radius]
+
+
 def build_metric_neighbourhood_geometry(
     cells: np.ndarray,
     radius: float,
     refinement_level: int,
     *,
     ellipsoid: str = "WGS84",
+    max_candidate_pairs: int | None = None,
 ) -> CompactMetricNeighbourhoodGeometry:
     """Build domain-restricted metric geometry with one distance pass.
 
@@ -892,6 +1091,10 @@ def build_metric_neighbourhood_geometry(
     and inverse geodesy. Coordinates are looked up from the already converted
     domain centres, and the distances used for the radius cutoff are retained
     directly in the returned geometry.
+
+    The centres are handled in blocks of about ``max_candidate_pairs``
+    candidate pairs (default 4 million), so that the temporary arrays do not
+    grow with the size of the domain.  The geometry does not depend on it.
     """
     ellipsoid = canonicalize_ellipsoid(ellipsoid)
     if ellipsoid != "WGS84":
@@ -920,70 +1123,36 @@ def build_metric_neighbourhood_geometry(
             np.zeros(number_of_centers, dtype=np.float64),
         )
 
-    center_lon, center_lat = nested.healpix_to_lonlat(
+    row_counts = np.zeros(number_of_centers, dtype=np.int64)
+    index_parts: list[np.ndarray] = []
+    distance_parts: list[np.ndarray] = []
+    any_candidate = False
+    for start, stop, counts, indices, distance_m, candidates in _metric_neighbourhood_blocks(
         centers,
-        refinement_level,
-        ellipsoid=ellipsoid,
-    )
-    candidate_offsets, flat_candidates = _cone_candidate_csr(
-        center_lon,
-        center_lat,
         radius,
         refinement_level,
         ellipsoid=ellipsoid,
-    )
-    candidate_counts = np.diff(candidate_offsets)
-    if not np.any(candidate_counts):
+        max_candidate_pairs=max_candidate_pairs,
+    ):
+        any_candidate = any_candidate or candidates > 0
+        row_counts[start:stop] = counts
+        index_parts.append(indices)
+        distance_parts.append(distance_m)
+
+    row_offsets = np.concatenate((np.zeros(1, dtype=np.int64), np.cumsum(row_counts)))
+    if not any_candidate:
         return CompactMetricNeighbourhoodGeometry(
             centers.copy(),
             np.empty(0, dtype=np.int64),
-            np.zeros(number_of_centers + 1, dtype=np.int64),
+            row_offsets,
             np.empty(0, dtype=np.float64),
         )
 
-    candidate_rows = np.repeat(
-        np.arange(number_of_centers, dtype=np.int64),
-        candidate_counts,
-    )
-
-    # All contributing neighbours must belong to the processing domain.
-    # Search the unique domain rather than sorting every repeated candidate.
-    domain_order = np.argsort(centers)
-    sorted_domain = centers[domain_order]
-    positions = np.searchsorted(sorted_domain, flat_candidates)
-    in_domain = positions < number_of_centers
-    possible = np.flatnonzero(in_domain)
-    in_domain[possible] = sorted_domain[positions[possible]] == flat_candidates[possible]
-
-    flat_candidates = flat_candidates[in_domain]
-    candidate_rows = candidate_rows[in_domain]
-    domain_positions = domain_order[positions[in_domain]]
-
-    distance_m = _wgs84_distance(
-        np.asarray(center_lon)[candidate_rows],
-        np.asarray(center_lat)[candidate_rows],
-        np.asarray(center_lon)[domain_positions],
-        np.asarray(center_lat)[domain_positions],
-    )
-    within_radius = distance_m <= radius
-    neighbour_rows = candidate_rows[within_radius]
-    neighbour_indices = domain_positions[within_radius]
-    flat_distance_m = distance_m[within_radius]
-
-    row_counts = np.bincount(
-        neighbour_rows,
-        minlength=number_of_centers,
-    )
-    row_offsets = np.concatenate((np.zeros(1, dtype=np.int64), np.cumsum(row_counts)))
-
     return CompactMetricNeighbourhoodGeometry(
         centers.copy(),
-        neighbour_indices.astype(
-            _domain_index_dtype(number_of_centers),
-            copy=False,
-        ),
+        _concatenate_and_release(index_parts),
         row_offsets,
-        flat_distance_m,
+        _concatenate_and_release(distance_parts),
     )
 
 
@@ -993,6 +1162,7 @@ def build_outside_domain_distances(
     refinement_level: int,
     *,
     ellipsoid: str = "WGS84",
+    max_candidate_pairs: int | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Return centre distances to the disc cells that are not in ``cells``.
 
@@ -1003,6 +1173,9 @@ def build_outside_domain_distances(
     disc of every centre, which is what a fixed (full-disc) normalisation
     needs.  Only distances are returned: cells outside the domain carry no
     values.
+
+    The centres are handled in blocks, as in
+    :func:`build_metric_neighbourhood_geometry`.
     """
     ellipsoid = canonicalize_ellipsoid(ellipsoid)
     if ellipsoid != "WGS84":
@@ -1019,54 +1192,23 @@ def build_outside_domain_distances(
     if number_of_centers == 0 or radius == 0.0:
         return empty
 
-    center_lon, center_lat = nested.healpix_to_lonlat(
+    row_counts = np.zeros(number_of_centers, dtype=np.int64)
+    distance_parts: list[np.ndarray] = []
+    for start, stop, counts, distance_m in _outside_domain_distance_blocks(
         centers,
-        refinement_level,
-        ellipsoid=ellipsoid,
-    )
-    center_lon = np.asarray(center_lon)
-    center_lat = np.asarray(center_lat)
-    candidate_offsets, flat_candidates = _cone_candidate_csr(
-        center_lon,
-        center_lat,
         radius,
         refinement_level,
         ellipsoid=ellipsoid,
-    )
-    candidate_rows = np.repeat(
-        np.arange(number_of_centers, dtype=np.int64),
-        np.diff(candidate_offsets),
-    )
+        max_candidate_pairs=max_candidate_pairs,
+    ):
+        row_counts[start:stop] = counts
+        if distance_m.size:
+            distance_parts.append(distance_m)
 
-    sorted_domain = np.sort(centers)
-    positions = np.minimum(
-        np.searchsorted(sorted_domain, flat_candidates),
-        number_of_centers - 1,
-    )
-    outside = sorted_domain[positions] != flat_candidates
-    flat_candidates = flat_candidates[outside]
-    candidate_rows = candidate_rows[outside]
-    if flat_candidates.size == 0:
+    if not distance_parts:
         return empty
-
-    lon, lat = nested.healpix_to_lonlat(
-        flat_candidates,
-        refinement_level,
-        ellipsoid=ellipsoid,
-    )
-    distance_m = _wgs84_distance(
-        center_lon[candidate_rows],
-        center_lat[candidate_rows],
-        np.asarray(lon),
-        np.asarray(lat),
-    )
-    within_radius = distance_m <= radius
-    row_counts = np.bincount(
-        candidate_rows[within_radius],
-        minlength=number_of_centers,
-    )
     row_offsets = np.concatenate((np.zeros(1, dtype=np.int64), np.cumsum(row_counts)))
-    return row_offsets, distance_m[within_radius]
+    return row_offsets, _concatenate_and_release(distance_parts)
 
 
 def build_metric_geometry_from_vectorized_ring(
