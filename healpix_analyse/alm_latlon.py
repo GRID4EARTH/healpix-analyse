@@ -761,6 +761,83 @@ def alm2map_latlon(
 
 
 # ===========================================================================
+# spin-1 (tangent vector) transforms
+# ===========================================================================
+
+
+def map2alm_spin_latlon(
+    u: np.ndarray | torch.Tensor,
+    v: np.ndarray | torch.Tensor,
+    ring_theta: np.ndarray,
+    ring_phi_list: list[np.ndarray] | np.ndarray,
+    ring_counts: np.ndarray,
+    lmax: int = 64,
+    spin: int = 1,
+    weights: np.ndarray | str | None = None,
+    quadrature: str = "trapeze",
+    n_iter: int = 0,
+    limit_range: float = 1e10,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """
+    Spin-1 analysis of a tangent vector field on a ring grid.
+
+    ``u`` (east) and ``v`` (north), shape ``[..., N_total]`` in ring order,
+    give ``(almE, almB)``, the E and B coefficients of
+    ``HEALPixSHT.map2alm_spin(-v, u, spin=1)``.  Builds a
+    :class:`healpix_analyse.ring_sht.RingSHT` at every call; see
+    :meth:`~healpix_analyse.ring_sht.RingSHT.map2alm_spin`.
+    """
+    from healpix_analyse.ring_sht import RingSHT
+
+    plan = RingSHT(
+        ring_theta,
+        ring_phi_list,
+        ring_counts,
+        lmax,
+        quadrature=quadrature,
+        weights=weights,
+        limit_range=limit_range,
+    )
+    return plan.map2alm_spin(u, v, spin=spin, n_iter=n_iter)
+
+
+def alm2map_spin_latlon(
+    almE: torch.Tensor,
+    almB: torch.Tensor,
+    ring_theta: np.ndarray,
+    ring_phi_list: list[np.ndarray] | np.ndarray,
+    ring_counts: np.ndarray,
+    lmax: int | None = None,
+    spin: int = 1,
+    limit_range: float = 1e10,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """
+    Spin-1 synthesis on a ring grid: ``(almE, almB)`` → ``(u, v)`` east and north.
+
+    Inverse of :func:`map2alm_spin_latlon`; ``lmax`` is deduced from the
+    length of the coefficients.  See
+    :meth:`~healpix_analyse.ring_sht.RingSHT.alm2map_spin`.
+    """
+    from healpix_analyse.ring_sht import RingSHT
+
+    almE = almE if torch.is_tensor(almE) else torch.as_tensor(np.asarray(almE))
+    lmax_alm = _lmax_from_nalm(almE.shape[-1])
+    if lmax is not None and lmax != lmax_alm:
+        raise ValueError(
+            f"alm has {almE.shape[-1]} coefficients, which is lmax={lmax_alm}, not lmax={lmax}."
+        )
+    plan = RingSHT(
+        ring_theta,
+        ring_phi_list,
+        ring_counts,
+        lmax_alm,
+        weights="uniform",
+        limit_range=limit_range,
+    )
+    return plan.alm2map_spin(almE, almB, spin=spin)
+
+
+# ===========================================================================
 # anafast_latlon
 # ===========================================================================
 
