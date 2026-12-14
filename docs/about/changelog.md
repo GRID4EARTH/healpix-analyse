@@ -7,6 +7,12 @@
   operators as sparse matrices `(D, C)` (`"uv"`: `[N, 2N]`; `"cartesian"`:
   `[N, 3N]`), equal to `forward` with `gauge_reduce="mean"`.
 - `HealPixGradient.sparse_matrix()` returns the gradient as `(G_east, G_north)`.
+- Iterated analysis: `n_iter` in `RingSHT.map2alm`, `map2alm_latlon`,
+  `anafast_latlon` and `HEALPixSHT.map2alm`, the scheme of
+  `healpy.map2alm(iter=n)`, for grids without an exact quadrature (reduced
+  Gaussian grids, HEALPix). Default 0, unchanged results.
+- `RingSHT.reduced_gaussian(pl, lmax)`: plan of a reduced Gaussian grid from its
+  ring lengths.
 - `RingSHT`: a reusable spherical harmonic transform on a grid of iso-latitude
   rings (reduced or full Gaussian grid, regular lat/lon grid, HEALPix cell
   centres). It keeps the geometry of the grid, transforms the uniform rings of
@@ -18,6 +24,8 @@
   synthesised exactly on a WGS84 HEALPix grid.
 
 ### Changed
+- `HEALPixSHT` documents what `ellipsoid="WGS84"` does: rings at the geodetic
+  latitude, analysis weight still `4π/N`.
 - `map2alm_latlon` and `alm2map_latlon` run on `RingSHT`. Results are equal to
   rounding (1e-14 relative on a reduced grid with irregular rings). The
   synthesis no longer uses a direct Fourier sum on uniform rings. At level 8

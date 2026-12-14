@@ -367,7 +367,7 @@ Instantiate the transform and precompute all geometry.
 | `lmax` | `int` or `None` | `3·2**level - 1` | Maximum multipole ℓ. |
 | `dtype` | `torch.dtype` | `torch.float32` | Real dtype for maps.  Use `torch.float64` for high-precision work. |
 | `device` | `str` or `torch.device` or `None` | auto | Computation device.  Defaults to CUDA when available. |
-| `ellipsoid` | `str` | `"sphere"` | Passed to `healpix_geo` to place the ring centres (not validated). |
+| `ellipsoid` | `str` | `"sphere"` | Passed to `healpix_geo` to place the ring centres. With `"WGS84"` the rings sit at the geodetic latitude of the cells (up to 0.128° from the sphere) and the analysis keeps the weight `4π/N`: the synthesis is exact there, the analysis approximate (use `n_iter`). |
 
 Errors: `ValueError` for a `dtype` other than float32/float64, and for a map
 or alm array whose last dimension is not `12·nside²` or `K`.
@@ -384,7 +384,7 @@ or alm array whose last dimension is not `12·nside²` or `K`.
 
 ---
 
-#### `sht.map2alm(im, nest=False)` → `Tensor[..., K]`
+#### `sht.map2alm(im, nest=False, n_iter=0)` → `Tensor[..., K]`
 
 Analysis transform: HEALPix map → spherical harmonic coefficients.
 
@@ -396,6 +396,7 @@ a_lm = ∫ f(θ,φ) · Y_lm*(θ,φ) dΩ
 |-----------|-------------|
 | `im` | `(..., N)` real array-like or Tensor.  RING ordering by default. |
 | `nest` | `bool`. Set `True` for NESTED input. |
+| `n_iter` | `int`, default 0. Iterations of `a ← a + A(f − S a)`, as `healpy.map2alm(iter=n)`. The weight `4π/N` is not an exact quadrature; each iteration divides the error by about 5 at `lmax = 2.5·nside` (more at lower `lmax`) for band-limited fields, for one more synthesis and analysis. |
 
 Returns a complex Tensor of shape `(..., K)` where `K = (lmax+1)·(lmax+2)//2`.
 

@@ -204,6 +204,19 @@ class HEALPixSHT:
     dtype     : torch.dtype    torch.float32 or torch.float64.
     device    : str or device  Defaults to CUDA when available.
     ellipsoid : str            "sphere" (default) or "WGS84".
+
+    Notes
+    -----
+    With ``ellipsoid="WGS84"`` the rings are placed at ``90° −`` the geodetic
+    latitude of the cell centres (up to 0.128° away from the spherical grid),
+    while the analysis keeps the equal-area weight ``4π/N``.  The synthesis is
+    then exact at the geodetic latitudes, and the analysis is approximate, a
+    little more than on the sphere; ``map2alm(..., n_iter=3)`` reduces that
+    error.
+
+    The spin tables (``spin != 0``) are four dense arrays of
+    ``(lmax+1)² × n_rings`` complex values: 6.7 GB each at level 8 and
+    ``lmax = 639``.  At that size use :class:`healpix_analyse.ring_sht.RingSHT`.
     """
 
     def __init__(
@@ -601,6 +614,7 @@ class HEALPixSHT:
         self,
         im: ArrayLike,
         nest: bool = False,
+        n_iter: int = 0,
     ) -> torch.Tensor:
         """
         Spin-0 analysis: HEALPix map → spherical harmonic coefficients.
@@ -613,6 +627,11 @@ class HEALPixSHT:
         ----------
         im   : (..., N) real array-like / Tensor.  RING order by default.
         nest : bool  Set True for NESTED input.
+        n_iter : int  Iterations of ``a ← a + A(f − S a)``, as
+               ``healpy.map2alm(..., iter=n)``.  The equal-area weights are
+               not an exact quadrature; each iteration reduces the error
+               for fields band-limited to ``lmax`` and costs one synthesis
+               and one analysis.  Default 0 (plain analysis).
 
         Returns
         -------
@@ -632,21 +651,24 @@ class HEALPixSHT:
             # therefore use that forward map, not its inverse.
             im_2d = im_2d[:, self._r2n()]  # nested → ring
 
-        lmax = self.lmax
-        K = self.n_alm
+        if isinstance(n_iter, bool) or int(n_iter) != n_iter or int(n_iter) < 0:
+            raise ValueError("n_iter must be an integer >= 0.")
+        alm = self._analysis_ring(im_2d)
+        for _ in range(int(n_iter)):
+            # a ← a + A(f − S a): analyse what the coefficients miss
+            alm = alm + self._analysis_ring(im_2d - self._synthesis_ring(alm))
+        return alm.reshape(leading + (self.n_alm,))
+
+    def _analysis_ring(self, im_2d: torch.Tensor) -> torch.Tensor:
+        """Plain analysis of (B, N) maps in RING order → (B, K)."""
         ft = self._rings_to_fft(im_2d)  # (B, R, lmax+1) complex
-
-        alm = torch.zeros(B, K, dtype=self.cdtype, device=self.device)
-
-        for m in range(lmax + 1):
+        alm = torch.zeros(im_2d.shape[0], self.n_alm, dtype=self.cdtype, device=self.device)
+        for m in range(self.lmax + 1):
             plm = self._plm_ana[m]  # (L, R) complex
             fm = ft[:, :, m]  # (B, R) complex
-
             # a_lm = Σ_r plm[l-m, r] · ft[r, m]
-            tmp = torch.einsum("lr,br->bl", plm, fm)  # (B, L)
-            alm[:, self._alm_slice(m)] = tmp
-
-        return alm.reshape(leading + (K,))
+            alm[:, self._alm_slice(m)] = torch.einsum("lr,br->bl", plm, fm)
+        return alm
 
     # ------------------------------------------------------------------
     # Spin-0 synthesis: alm2map
@@ -679,18 +701,7 @@ class HEALPixSHT:
         B = max(1, int(np.prod(leading)))
         alm_2d = alm.reshape(B, self.n_alm)
 
-        lmax = self.lmax
-        R = self.n_rings
-        ft_syn = torch.zeros(B, R, lmax + 1, dtype=self.cdtype, device=self.device)
-
-        for m in range(lmax + 1):
-            plm = self._plm_syn[m]  # (L, R) complex
-            a = alm_2d[:, self._alm_slice(m)]  # (B, L) complex
-
-            # F^r_m = Σ_l a_lm · Y_lm(θ_r, 0) = Σ_l a_lm · plm_syn[l-m, r]
-            ft_syn[:, :, m] = torch.einsum("bl,lr->br", a, plm)  # (B, R)
-
-        im_2d = self._fft_to_rings(ft_syn)  # (B, N) real
+        im_2d = self._synthesis_ring(alm_2d)  # (B, N) real, RING order
 
         if nest:
             # Output position ``n`` needs the RING sample given by
@@ -698,6 +709,19 @@ class HEALPixSHT:
             im_2d = im_2d[:, self._n2r()]  # ring → nested
 
         return im_2d.reshape(leading + (self.n_pix,))
+
+    def _synthesis_ring(self, alm_2d: torch.Tensor) -> torch.Tensor:
+        """Synthesis of (B, K) coefficients → (B, N) real maps in RING order."""
+        lmax = self.lmax
+        ft_syn = torch.zeros(
+            alm_2d.shape[0], self.n_rings, lmax + 1, dtype=self.cdtype, device=self.device
+        )
+        for m in range(lmax + 1):
+            plm = self._plm_syn[m]  # (L, R) complex
+            a = alm_2d[:, self._alm_slice(m)]  # (B, L) complex
+            # F^r_m = Σ_l a_lm · Y_lm(θ_r, 0) = Σ_l a_lm · plm_syn[l-m, r]
+            ft_syn[:, :, m] = torch.einsum("bl,lr->br", a, plm)  # (B, R)
+        return self._fft_to_rings(ft_syn)
 
     # ------------------------------------------------------------------
     # Spin-s analysis: map2alm_spin
