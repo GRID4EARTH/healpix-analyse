@@ -392,9 +392,9 @@ source = RingSHT.from_latlon(lat_deg, lon_deg, lmax=639, quadrature="gauss_legen
 # Target: the cell centres of a WGS84 HEALPix grid, NESTED order
 target = RingSHT.healpix(level=8, lmax=639, ellipsoid="WGS84", nest=True)
 
-fields = torch.as_tensor(era5_values)   # [time, level, n_points]
-alm = source.map2alm(fields)            # [time, level, n_alm]
-on_healpix = target.alm2map(alm)        # [time, level, 12 * 4**8]
+fields = torch.as_tensor(era5_values)  # [time, level, n_points]
+alm = source.map2alm(fields)  # [time, level, n_alm]
+on_healpix = target.alm2map(alm)  # [time, level, 12 * 4**8]
 ```
 
 - Maps are in the order of the points given to `from_latlon`; no `sort_idx`
