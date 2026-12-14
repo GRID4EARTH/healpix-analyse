@@ -266,6 +266,7 @@ from healpix_analyse.resample import (
     resample_healpix,
     resample_to_latlon_grid,
 )
+from healpix_analyse.ring_sht import RingSHT
 from healpix_analyse.up import HealPixUp
 
 # ---------------------------------------------------------------------------
@@ -327,6 +328,7 @@ __all__ = [
     # Spherical harmonic transforms
     # ------------------------------------------------------------------
     "HEALPixSHT",
+    "RingSHT",
     "build_rings_from_latlon",
     "anafast_latlon",
     "map2alm_latlon",

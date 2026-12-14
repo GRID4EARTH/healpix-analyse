@@ -1152,7 +1152,7 @@ tools:
   title: Spherical harmonics on lat/lon and other ring grids (alm_latlon)
   family: C
   page: sht/alm_latlon
-  symbols: [build_rings_from_latlon, map2alm_latlon, alm2map_latlon, anafast_latlon, compute_weights, grid_summary]
+  symbols: [build_rings_from_latlon, map2alm_latlon, alm2map_latlon, anafast_latlon, compute_weights, grid_summary, RingSHT]
   summary: >-
     Spherical harmonic analysis of any grid made of iso-latitude rings (ERA5,
     regular and Gaussian lat/lon grids, HEALPix): group the samples into
@@ -1170,13 +1170,13 @@ tools:
   differentiable: yes for Torch input
   gpu: the uniform-ring path follows the input device; the irregular-ring path builds a kernel on the CPU
   nan: not handled
-  cost: the Legendre tables are recomputed in float64 at every call (no cache); grid_summary gives an estimate of the longitude stage
+  cost: the functions recompute the Legendre tables in float64 at every call; a RingSHT plan keeps the grid and, with cache_tables=True, the tables; grid_summary gives an estimate of the longitude stage
   pros:
     - Any iso-latitude grid; three quadratures (trapeze, Gauss-Legendre, equal area) or your own weights.
     - Only NumPy and Torch; float64 throughout.
   cons:
     - Spin 0 only.
-    - Synthesis uses a direct DFT per ring; tables are not cached.
+    - Analysis on a HEALPix grid is approximate (equal-area weights, no iteration); synthesis is exact on any ring grid.
   use_instead:
     - when: whole-sphere HEALPix map and enough memory for the tables, or spin-1 / spin-2 fields
       use: HEALPixSHT

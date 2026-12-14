@@ -29,6 +29,10 @@ anafast_latlon(im, ring_theta, ring_phi_list, ring_counts, lmax, weights, quadra
 grid_summary(ring_theta, ring_phi_list, ring_counts, lmax)
     Print a diagnostic summary of the grid geometry.
 
+``map2alm_latlon`` and ``alm2map_latlon`` build a
+:class:`healpix_analyse.ring_sht.RingSHT` plan at every call.  Build the plan
+yourself when the same grid is transformed more than once.
+
 Mathematical convention
 -----------------------
 The transform follows the standard orthonormal convention (same as healpy):
@@ -654,10 +658,7 @@ def map2alm_latlon(
 
             ``[m=0: ℓ=0..lmax | m=1: ℓ=1..lmax | … | m=lmax: ℓ=lmax]``
     """
-    ring_theta = np.asarray(ring_theta, dtype=np.float64)
-    ring_counts = np.asarray(ring_counts, dtype=np.int64)
-    phi_list = _parse_phi_list(ring_phi_list, ring_counts)
-    N_total = int(ring_counts.sum())
+    from healpix_analyse.ring_sht import RingSHT
 
     # --- convert input to torch ---
     if not torch.is_tensor(im):
@@ -665,59 +666,16 @@ def map2alm_latlon(
     else:
         im = im.to(torch.float64)
 
-    # --- handle optional batch dimension ---
-    added_batch = False
-    if im.ndim == 1:
-        im = im.unsqueeze(0)
-        added_batch = True
-
-    # --- quadrature weights ---
-    if weights is None:
-        pixel_weights = compute_weights(ring_theta, phi_list, ring_counts, quadrature)
-    elif isinstance(weights, str) and weights == "uniform":
-        pixel_weights = np.ones(N_total, dtype=np.float64) / N_total
-    else:
-        pixel_weights = np.asarray(weights, dtype=np.float64)
-
-    # --- step 1: per-ring longitude DFT ---
-    # ft shape: [..., R, lmax+1], complex128
-    ft = comp_tf_latlon(
-        im, phi_list, ring_counts, pixel_weights, mmax=lmax, cdtype=torch.complex128
+    plan = RingSHT(
+        ring_theta,
+        ring_phi_list,
+        ring_counts,
+        lmax,
+        quadrature=quadrature,
+        weights=weights,
+        limit_range=limit_range,
     )
-
-    # cos(θ) for the Legendre projection
-    co_th = np.cos(ring_theta)  # [R]
-
-    # --- step 2: Legendre projection for each m ---
-    alm_parts: list[torch.Tensor] = []
-
-    for m in range(lmax + 1):
-        # Legendre polynomials at all ring colatitudes
-        # plm_raw shape: [lmax-m+1, R], scaled by sqrt(4π)
-        plm_raw = _compute_legendre_m(co_th, m, lmax, limit_range=limit_range)
-
-        # Apply the Y_lm normalisation factor sqrt((2l+1) / 4π)
-        # so that plm[l-m, r] = Y_lm(θ_r, 0)  (no φ-dependence here)
-        l_vals = np.arange(m, lmax + 1, dtype=np.float64)
-        ylm_factor = np.sqrt(2.0 * l_vals + 1.0) / (4.0 * math.pi)  # [L]
-        plm = plm_raw * ylm_factor[:, np.newaxis]  # [L, R]
-
-        plm_t = torch.tensor(plm, dtype=torch.complex128, device=ft.device)  # [L, R]
-
-        # ft_m: [..., R]  — Fourier coefficient at order m for every ring
-        ft_m = ft[..., :, m]
-
-        # a_lm[l] = Σ_r  ft_m[r] * Y_lm(θ_r, 0)
-        # ft_m unsqueezed: [..., 1, R] × plm_t [L, R] → sum over R → [..., L]
-        tmp = (ft_m.unsqueeze(-2) * plm_t).sum(dim=-1)  # [..., L]
-        alm_parts.append(tmp)
-
-    alm_out = torch.cat(alm_parts, dim=-1)  # [..., n_alm]
-
-    if added_batch:
-        alm_out = alm_out[0]
-
-    return alm_out
+    return plan.map2alm(im)
 
 
 # ===========================================================================
@@ -770,15 +728,7 @@ def alm2map_latlon(
     im_out : torch.Tensor, shape [..., N_total], float64
         Reconstructed map values in ring order.
     """
-    ring_theta = np.asarray(ring_theta, dtype=np.float64)
-    ring_counts = np.asarray(ring_counts, dtype=np.int64)
-    phi_list = _parse_phi_list(ring_phi_list, ring_counts)
-    R = len(ring_theta)
-
-    added_batch = False
-    if alm.ndim == 1:
-        alm = alm.unsqueeze(0)
-        added_batch = True
+    from healpix_analyse.ring_sht import RingSHT
 
     alm = alm.to(torch.complex128)
     n_alm = alm.shape[-1]
@@ -789,64 +739,17 @@ def alm2map_latlon(
         raise ValueError(
             f"alm has {n_alm} coefficients, which is lmax={lmax_alm}, " f"not lmax={lmax}."
         )
-    batch_shape = alm.shape[:-1]
-    device = alm.device
 
-    co_th = np.cos(ring_theta)  # [R]
-
-    # --- accumulate Fourier modes on each ring ---
-    # ft_synth[..., r, m] = Σ_l  a_lm * Y_lm(θ_r, 0)
-    ft_synth = torch.zeros(
-        batch_shape + (R, lmax + 1),
-        dtype=torch.complex128,
-        device=device,
+    # Synthesis needs no quadrature weights.
+    plan = RingSHT(
+        ring_theta,
+        ring_phi_list,
+        ring_counts,
+        lmax,
+        weights="uniform",
+        limit_range=limit_range,
     )
-
-    idx = 0
-    for m in range(lmax + 1):
-        L = lmax - m + 1
-        alm_m = alm[..., idx : idx + L]  # [..., L]
-        idx += L
-
-        plm_raw = _compute_legendre_m(co_th, m, lmax, limit_range=limit_range)
-        l_vals = np.arange(m, lmax + 1, dtype=np.float64)
-        ylm_factor = np.sqrt(2.0 * l_vals + 1.0) / (4.0 * math.pi)
-        plm = plm_raw * ylm_factor[:, np.newaxis]  # [L, R]
-        plm_t = torch.tensor(plm, dtype=torch.complex128, device=device)
-
-        # ft[..., r, m] = Σ_l  alm_m[l] * plm[l, r]
-        # alm_m [..., L, 1] × plm_t [L, R] → sum over L → [..., R]
-        contrib = (alm_m.unsqueeze(-1) * plm_t).sum(dim=-2)  # [..., R]
-        # m > 0 stands for the pair (m, -m) of a real field:
-        # a_l,-m Y_l,-m = conj(a_lm Y_lm), so the pair sums to 2 Re[a_lm Y_lm].
-        ft_synth[..., :, m] = contrib if m == 0 else 2.0 * contrib
-
-    # --- per-ring inverse DFT: f(θ_r, φ_j) = Re[ Σ_m ft[r,m] * exp(im φ_j) ] ---
-    # (ft already carries the factor 2 of the m > 0 terms)
-    out_rings: list[torch.Tensor] = []
-    m_vec = np.arange(lmax + 1, dtype=np.float64)
-
-    for r in range(R):
-        phi_r = phi_list[r]
-
-        # kernel[m, j] = exp(i m φ_j),  shape [lmax+1, N_r]
-        ang = np.outer(m_vec, phi_r)  # [M, N_r]
-        ker = np.exp(1j * ang).astype(np.complex128)
-        ker_t = torch.tensor(ker, dtype=torch.complex128, device=device)
-
-        ft_r = ft_synth[..., r, :]  # [..., M]
-
-        # pixel[j] = Σ_m ft_r[m] * exp(im φ_j)
-        # ft_r [..., M, 1] × ker_t [M, N_r] → sum over M → [..., N_r]
-        pix = (ft_r.unsqueeze(-1) * ker_t).sum(dim=-2)  # [..., N_r]
-        out_rings.append(pix.real)
-
-    im_out = torch.cat(out_rings, dim=-1)  # [..., N_total]
-
-    if added_batch:
-        im_out = im_out[0]
-
-    return im_out
+    return plan.alm2map(alm)
 
 
 # ===========================================================================

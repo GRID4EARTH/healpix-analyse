@@ -7,6 +7,29 @@
   operators as sparse matrices `(D, C)` (`"uv"`: `[N, 2N]`; `"cartesian"`:
   `[N, 3N]`), equal to `forward` with `gauge_reduce="mean"`.
 - `HealPixGradient.sparse_matrix()` returns the gradient as `(G_east, G_north)`.
+- `RingSHT`: a reusable spherical harmonic transform on a grid of iso-latitude
+  rings (reduced or full Gaussian grid, regular lat/lon grid, HEALPix cell
+  centres). It keeps the geometry of the grid, transforms the uniform rings of
+  equal length together with one FFT, in analysis and in synthesis, splits
+  large batches (`batch_size`) and can keep the Legendre tables
+  (`cache_tables=True`). `RingSHT.from_latlon` takes the points in any order;
+  `RingSHT.healpix(level, ellipsoid="WGS84")` places the rings at the geodetic
+  latitude of the cell centres, so a field analysed on a Gaussian grid is
+  synthesised exactly on a WGS84 HEALPix grid.
+
+### Changed
+- `map2alm_latlon` and `alm2map_latlon` run on `RingSHT`. Results are equal to
+  rounding (1e-14 relative on a reduced grid with irregular rings). The
+  synthesis no longer uses a direct Fourier sum on uniform rings. At level 8
+  and `lmax = 639` (786,432 cells, float64, CPU with 14 threads) it takes
+  9.3 s for one field and 11.2 s for four, most of it the Legendre recurrence
+  shared by the batch, and 0.46 s for four fields with a `RingSHT` that keeps
+  its tables. The direct sum, timed in NumPy on one 1024-cell ring (0.044 s
+  per ring and field), comes to about 35 s per field.
+- `map2alm_latlon` with a `weights` array applies the weight of each point.
+  It used the weight of the first point of each uniform ring for the whole
+  ring, which gave the same result only when the weights were constant along
+  a ring.
 
 ## 2026.12.2 (2026-12-14)
 
