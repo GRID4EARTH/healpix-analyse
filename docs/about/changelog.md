@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 2026.12.2 (2026-12-14)
+
 ### Fixed
 - `.zenodo.json`: the `grants` entry named an award that Zenodo does not have,
   and no release has been archived on Zenodo since this file was added
