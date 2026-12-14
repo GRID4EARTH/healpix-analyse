@@ -269,6 +269,15 @@ values, so PyTorch autograd is preserved.
 The geographic geometry itself depends on the HEALPix cells and refinement
 level and is independent of the scalar values.
 
+## Sparse matrices
+
+The least-squares fit is linear in the values, so `gradient.sparse_matrix()`
+returns it as two sparse matrices `(G_east, G_north)` of shape
+`[N_domain, N]` (rows in the order of `output_cell_ids`, columns in the order
+of `cell_ids`). For values without NaN, `G_east @ f` equals the eastward
+output of a call. Rows where the fit is rank-deficient are empty; the
+skipping of NaN neighbours, which depends on the data, is not represented.
+
 ## Shared neighbourhood geometry
 
 Gradient estimation reuses the shared HEALPix neighbourhood geometry layer.

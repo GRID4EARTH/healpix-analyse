@@ -691,6 +691,59 @@ class HealPixGradient:
 
         return self.domain.copy()
 
+    def sparse_matrix(self) -> tuple[torch.Tensor, torch.Tensor]:
+        """The gradient as two sparse matrices ``(G_east, G_north)``.
+
+        Shape ``[N_domain, N]``: rows in the order of :attr:`output_cell_ids`,
+        columns in the order of ``cell_ids``.  For values ``f`` without NaN,
+        ``G_east @ f`` and ``G_north @ f`` equal the two outputs of a call.
+
+        The least-squares fit on the immediate neighbours is linear in the
+        values: ``grad_east_i = Σ_k c_k (f_k − f_i)`` with
+        ``c_k = (s_nn e_k − s_en n_k) / det`` (``e_k``, ``n_k`` the WGS84
+        offsets in metres), so row ``i`` holds ``c_k`` on each neighbour and
+        ``−Σ c_k`` on the cell.  Rows where the fit is rank-deficient (a call
+        returns NaN there) are empty.  The skipping of NaN values, which
+        depends on the data, is not represented.
+
+        Returns
+        -------
+        G_east, G_north : coalesced float64 torch sparse COO tensors (CPU)
+        """
+        st = self._gradient_stencil()
+        valid = st.valid
+        east = st.east
+        north = st.north
+        s_ee = np.sum(east * east, axis=1)
+        s_en = np.sum(east * north, axis=1)
+        s_nn = np.sum(north * north, axis=1)
+        det = s_ee * s_nn - s_en * s_en
+        eps = np.finfo(np.float64).eps
+        solvable = (valid.sum(axis=1) >= 2) & (det > 100.0 * eps * np.maximum(s_ee * s_nn, 1.0))
+        safe_det = np.where(solvable, det, 1.0)
+        c_east = (east * s_nn[:, None] - north * s_en[:, None]) / safe_det[:, None]
+        c_north = (north * s_ee[:, None] - east * s_en[:, None]) / safe_det[:, None]
+        keep = valid & solvable[:, None]
+
+        n_out, n_in = st.n_out, st.n_in
+        rows_nb = np.broadcast_to(np.arange(n_out)[:, None], keep.shape)[keep]
+        cols_nb = st.idx.astype(np.int64)[keep]
+        rows = np.concatenate([rows_nb, np.arange(n_out)[solvable]])
+        cols = np.concatenate([cols_nb, st.ctr.astype(np.int64)[solvable]])
+        out = []
+        for coef in (c_east, c_north):
+            coef = np.where(keep, coef, 0.0)
+            vals = np.concatenate([coef[keep], -coef.sum(axis=1)[solvable]])
+            out.append(
+                torch.sparse_coo_tensor(
+                    torch.as_tensor(np.stack([rows, cols])),
+                    torch.as_tensor(vals, dtype=torch.float64),
+                    size=(n_out, n_in),
+                    check_invariants=True,
+                ).coalesce()
+            )
+        return out[0], out[1]
+
     def _gradient_stencil(
         self,
     ) -> GradientStencil:

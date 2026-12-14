@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+- `HealPixDivCurl.sparse_matrix(input="uv")` returns the divergence and curl
+  operators as sparse matrices `(D, C)` (`"uv"`: `[N, 2N]`; `"cartesian"`:
+  `[N, 3N]`), equal to `forward` with `gauge_reduce="mean"`.
+- `HealPixGradient.sparse_matrix()` returns the gradient as `(G_east, G_north)`.
+
 ## 2026.12.2 (2026-12-14)
 
 ### Fixed
