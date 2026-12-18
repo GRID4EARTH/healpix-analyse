@@ -41,6 +41,7 @@ from healpix_analyse._neighbourhood import (
 from healpix_analyse._stencil_backend import (
     BACKENDS,
     GradientStencil,
+    _acc_dtype,
     lsq_gradient,
     triton_available,
 )
@@ -691,12 +692,15 @@ class HealPixGradient:
 
         return self.domain.copy()
 
-    def sparse_matrix(self) -> tuple[torch.Tensor, torch.Tensor]:
+    def sparse_matrix(
+        self, dtype: torch.dtype = torch.float64
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         """The gradient as two sparse matrices ``(G_east, G_north)``.
 
         Shape ``[N_domain, N]``: rows in the order of :attr:`output_cell_ids`,
-        columns in the order of ``cell_ids``.  For values ``f`` without NaN,
-        ``G_east @ f`` and ``G_north @ f`` equal the two outputs of a call.
+        columns in the order of ``cell_ids``.  For values ``f`` of dtype
+        ``dtype`` without NaN, ``G_east @ f`` and ``G_north @ f`` equal the
+        two outputs of a call.
 
         The least-squares fit on the immediate neighbours is linear in the
         values: ``grad_east_i = Σ_k c_k (f_k − f_i)`` with
@@ -706,20 +710,41 @@ class HealPixGradient:
         returns NaN there) are empty.  The skipping of NaN values, which
         depends on the data, is not represented.
 
+        Parameters
+        ----------
+        dtype : torch floating dtype, default ``torch.float64``
+            The dtype of the values the matrices stand for.  The rank test
+            is the one of a call on values of this dtype (normal equations
+            and machine epsilon of the dtype, float32 for 16-bit dtypes as
+            in the fused kernels), so that the empty rows are where such a
+            call returns NaN.  The coefficients are computed in float64.
+
         Returns
         -------
-        G_east, G_north : coalesced float64 torch sparse COO tensors (CPU)
+        G_east, G_north : coalesced torch sparse COO tensors (CPU, ``dtype``)
         """
+        if not dtype.is_floating_point:
+            raise ValueError("dtype must be a floating torch dtype.")
         st = self._gradient_stencil()
         valid = st.valid
-        east = st.east
-        north = st.north
+        east = np.where(valid, st.east, 0.0).astype(np.float64)
+        north = np.where(valid, st.north, 0.0).astype(np.float64)
         s_ee = np.sum(east * east, axis=1)
         s_en = np.sum(east * north, axis=1)
         s_nn = np.sum(north * north, axis=1)
         det = s_ee * s_nn - s_en * s_en
-        eps = np.finfo(np.float64).eps
-        solvable = (valid.sum(axis=1) >= 2) & (det > 100.0 * eps * np.maximum(s_ee * s_nn, 1.0))
+        # Same rank test as a call (_torch_gradient_from_geometry and the
+        # fused kernels): in the working dtype, with its machine epsilon.
+        work = _acc_dtype(dtype)
+        e_w = torch.as_tensor(east).to(work)
+        n_w = torch.as_tensor(north).to(work)
+        s_ee_w = torch.sum(e_w * e_w, dim=-1)
+        s_en_w = torch.sum(e_w * n_w, dim=-1)
+        s_nn_w = torch.sum(n_w * n_w, dim=-1)
+        det_w = s_ee_w * s_nn_w - s_en_w * s_en_w
+        rank_scale = torch.maximum(s_ee_w * s_nn_w, torch.ones_like(det_w))
+        full_rank = (det_w > 100.0 * torch.finfo(work).eps * rank_scale).numpy()
+        solvable = (valid.sum(axis=1) >= 2) & full_rank
         safe_det = np.where(solvable, det, 1.0)
         c_east = (east * s_nn[:, None] - north * s_en[:, None]) / safe_det[:, None]
         c_north = (north * s_ee[:, None] - east * s_en[:, None]) / safe_det[:, None]
@@ -740,7 +765,9 @@ class HealPixGradient:
                     torch.as_tensor(vals, dtype=torch.float64),
                     size=(n_out, n_in),
                     check_invariants=True,
-                ).coalesce()
+                )
+                .coalesce()
+                .to(dtype)
             )
         return out[0], out[1]
 

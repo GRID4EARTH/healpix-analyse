@@ -383,7 +383,12 @@ class HealPixDivCurl(nn.Module):
             the Cartesian components ``[V_x, V_y, V_z]`` of the tangent vector
             (``V = u·e_east + v·e_north``, in the frame of the operator).
         chunk_size : int, default 65536
-            Number of rows built at a time (memory bound).
+            Number of rows built at a time.  Each chunk is coalesced before
+            the next one is built, so the peak memory is the coalesced
+            entries of the result plus the uncoalesced entries (one per
+            tap, before the duplicates are summed) of a single chunk.  The
+            result does not depend on ``chunk_size``, apart from the
+            rounding of the summed duplicates.
 
         Returns
         -------
@@ -421,8 +426,10 @@ class HealPixDivCurl(nn.Module):
         east = self._east.to(f64)  # [3, N]
         north = self._north.to(f64)
 
-        rows_d, cols_d, vals_d, vals_c = [], [], [], []
+        n_cols = (3 if input == "cartesian" else 2) * n
+        out_idx, out_val = [], []
         for k0 in range(0, n, int(chunk_size)):
+            rows_d, cols_d, vals_d, vals_c = [], [], [], []
             k1 = min(n, k0 + int(chunk_size))
             ii = idx[..., k0:k1]  # [P, 4, G, k]
             # derivative weights of each tap entry, along a and b
@@ -448,19 +455,37 @@ class HealPixDivCurl(nn.Module):
                     vals_d.append((d_cart * frame).sum(dim=0).reshape(-1))
                     vals_c.append((c_cart * frame).sum(dim=0).reshape(-1))
 
-        n_cols = (3 if input == "cartesian" else 2) * n
-        indices = torch.stack([torch.cat(rows_d), torch.cat(cols_d)])
-        out = []
-        for vals in (vals_d, vals_c):
-            mat = torch.sparse_coo_tensor(
-                indices,
-                torch.cat(vals),
-                size=(n, n_cols),
+            # Coalesce the chunk now (D and C share the sparsity pattern: one
+            # hybrid tensor with two values per entry), so that only the
+            # coalesced entries of the previous chunks are kept.
+            chunk = torch.sparse_coo_tensor(
+                torch.stack([torch.cat(rows_d), torch.cat(cols_d)]),
+                torch.stack([torch.cat(vals_d), torch.cat(vals_c)], dim=1),
+                size=(n, n_cols, 2),
                 dtype=f64,
                 device=device,
                 check_invariants=True,
             ).coalesce()
-            out.append(mat.to(self.dtype))
+            del rows_d, cols_d, vals_d, vals_c
+            out_idx.append(chunk.indices())
+            out_val.append(chunk.values().to(self.dtype))
+            del chunk
+
+        # The chunks are disjoint, increasing row ranges, each coalesced
+        # (sorted by row, then column): their concatenation is coalesced.
+        indices = torch.cat(out_idx, dim=1)
+        values = torch.cat(out_val)
+        del out_idx, out_val
+        out = [
+            torch.sparse_coo_tensor(
+                indices,
+                values[:, j].contiguous(),
+                size=(n, n_cols),
+                is_coalesced=True,
+                check_invariants=True,
+            )
+            for j in range(2)
+        ]
         return out[0], out[1]
 
     def extra_repr(self) -> str:

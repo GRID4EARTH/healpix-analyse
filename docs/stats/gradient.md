@@ -277,6 +277,9 @@ returns it as two sparse matrices `(G_east, G_north)` of shape
 of `cell_ids`). For values without NaN, `G_east @ f` equals the eastward
 output of a call. Rows where the fit is rank-deficient are empty; the
 skipping of NaN neighbours, which depends on the data, is not represented.
+`sparse_matrix(dtype=torch.float32)` applies the rank test of a call on
+float32 values (its machine epsilon), so the empty rows are where that call
+returns NaN.
 
 ## Shared neighbourhood geometry
 
