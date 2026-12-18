@@ -12,6 +12,8 @@
   coefficients of `HEALPixSHT` with `Q = −v`, `U = u`), and the functions
   `map2alm_spin_latlon`, `alm2map_spin_latlon`. Built from the scalar Legendre
   recurrence: no `spherical` tables, so they work at level 8 and `lmax = 639`.
+  Rings at a pole are accepted (value at longitude φ: the limit along that
+  meridian).
 - Wind from vorticity and divergence coefficients: `curl_div_to_eb` and
   `RingSHT.curl_div_to_uv` (keyword-only, explicit radius).
 - `alm_from_ecmwf`: ECMWF spectral coefficients to this package's `a_lm`, with

@@ -203,9 +203,79 @@ def test_invalid_arguments():
         plan.map2alm_spin(z, z, spin=2)
     with pytest.raises(ValueError, match="same shape"):
         plan.map2alm_spin(z, z[:-1])
-    pole = RingSHT(np.array([0.0, 1.0, 2.0]), [np.zeros(1), np.zeros(4), np.zeros(4)], [1, 4, 4], 2)
-    with pytest.raises(ValueError, match="pole"):
-        pole.alm2map_spin(*(torch.zeros(6, dtype=torch.complex128),) * 2)
+
+
+# ---------------------------------------------------------------------------
+# rings at the poles
+# ---------------------------------------------------------------------------
+
+
+def latlon_plan_with_poles(n_lat, n_lon, lmax):
+    """Regular lat/lon grid including ±90° (as ERA5 0.25°: 721 latitudes)."""
+    lat = np.linspace(90.0, -90.0, n_lat)
+    lon = np.arange(n_lon) * 360.0 / n_lon
+    lat2, lon2 = np.meshgrid(lat, lon, indexing="ij")
+    return RingSHT.from_latlon(lat2.ravel(), lon2.ravel(), lmax), lat2.ravel(), lon2.ravel()
+
+
+def rotation_and_gradient(theta, phi):
+    """Solid-body rotation about x (V = x̂ × r) plus ∇(sin θ cos φ): exact at the poles.
+
+    East and north at a pole are the limits along the meridian φ.
+    """
+    c = np.cos(theta)
+    u = -c * np.cos(phi) - np.sin(phi)
+    v = np.sin(phi) - c * np.cos(phi)
+    return u, v
+
+
+def test_pole_rings_synthesis_matches_an_analytic_field():
+    lmax = 5
+    source = gaussian_plan(lmax)
+    alm_e, alm_b = source.map2alm_spin(*rotation_and_gradient(*coords(source)))
+    plan, lat, lon = latlon_plan_with_poles(13, 12, lmax)
+    assert plan.ring_theta[0] == 0.0 and plan.ring_theta[-1] == math.pi
+    u, v = plan.alm2map_spin(alm_e, alm_b)
+    ru, rv = rotation_and_gradient(np.radians(90.0 - lat), np.radians(lon))
+    assert rel(u, ru) < 1e-12 and rel(v, rv) < 1e-12
+    at_pole = np.abs(lat) == 90.0
+    assert np.abs(u.numpy()[at_pole] - ru[at_pole]).max() < 1e-12
+    assert np.abs(v.numpy()[at_pole] - rv[at_pole]).max() < 1e-12
+
+
+def test_pole_rings_are_the_limit_of_nearby_rings():
+    lmax = 12
+    rng = np.random.default_rng(6)
+    alm_e = random_alm(rng, lmax, lmin=1)
+    alm_b = random_alm(rng, lmax, lmin=1)
+    phi = np.arange(8) * 2 * math.pi / 8
+    eps = 1e-7
+
+    def ring_values(theta):
+        plan = RingSHT(np.asarray(theta), [phi] * len(theta), [8] * len(theta), lmax)
+        return plan.alm2map_spin(alm_e, alm_b)
+
+    u0, v0 = ring_values([0.0, math.pi])
+    u1, v1 = ring_values([eps, math.pi - eps])
+    scale = max(u0.abs().max(), v0.abs().max())
+    assert scale > 1.0
+    assert float((u0 - u1).abs().max()) < 1e-5 * scale
+    assert float((v0 - v1).abs().max()) < 1e-5 * scale
+
+
+def test_pole_rings_analysis_converges_with_iterations():
+    lmax = 7
+    rng = np.random.default_rng(7)
+    alm_e = random_alm(rng, lmax, lmin=1)
+    alm_b = random_alm(rng, lmax, lmin=1)
+    plan, _, _ = latlon_plan_with_poles(4 * lmax + 1, 2 * lmax + 2, lmax)
+    u, v = plan.alm2map_spin(alm_e, alm_b)
+    errors = []
+    for k in (0, 3, 6):
+        e2, b2 = plan.map2alm_spin(u, v, n_iter=k)
+        errors.append(max(rel(e2, alm_e), rel(b2, alm_b)))
+    assert errors[2] < errors[1] < errors[0]
+    assert errors[2] < 1e-9  # trapeze weights alias; iterations remove it
 
 
 # ---------------------------------------------------------------------------
@@ -244,6 +314,23 @@ def test_curl_div_to_eb_inverts_the_forward_relation():
     fac = -torch.sqrt(ell * (ell + 1)) / R_IFS  # as in HEALPixSHT.uv_to_curl_div
     e2, b2 = curl_div_to_eb(alm_curl=alm_b * fac, alm_div=alm_e * fac, radius=R_IFS)
     assert rel(e2, alm_e) < 1e-13 and rel(b2, alm_b) < 1e-13
+
+
+def test_curl_div_to_eb_promotes_to_the_common_dtype():
+    lmax = 6
+    rng = np.random.default_rng(8)
+    curl = random_alm(rng, lmax, lmin=1)
+    div = random_alm(rng, lmax, lmin=1) * (1.0 + 1e-12)  # digits lost in complex64
+    e, b = curl_div_to_eb(alm_curl=curl.to(torch.complex64), alm_div=div, radius=R_IFS)
+    assert e.dtype == b.dtype == torch.complex128
+    e_ref, _ = curl_div_to_eb(alm_curl=curl, alm_div=div, radius=R_IFS)
+    assert torch.equal(e, e_ref)  # the divergence is not truncated
+    e32, _ = curl_div_to_eb(
+        alm_curl=curl.to(torch.complex64), alm_div=div.to(torch.complex64), radius=R_IFS
+    )
+    assert e32.dtype == torch.complex64
+    real, _ = curl_div_to_eb(alm_curl=curl.real, alm_div=div.real, radius=R_IFS)
+    assert real.dtype == torch.complex128
 
 
 def test_curl_div_to_eb_mean_and_arguments():

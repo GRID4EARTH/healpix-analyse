@@ -452,6 +452,13 @@ field as `V = ∇χ + k × ∇ψ` and returns `almE = √(ℓ(ℓ+1))·χ_ℓm` 
 come from the scalar Legendre recurrence (no extra dependency); `n_iter`
 works as for scalars.
 
+Grids with a ring at a pole (a regular lat/lon grid including ±90°, such as
+ERA5 at 0.25° with 721 latitudes) are accepted. East and north are not defined
+at the pole itself: the value at longitude φ is the limit along the meridian
+φ, in the east/north frame of that meridian (only the order m = 1 contributes
+there). A rotation about the x axis, for example, has `u = −cos φ`,
+`v = sin φ` at the North Pole.
+
 ```python
 source = RingSHT.reduced_gaussian(pl, lmax=639)
 target = RingSHT.healpix(level=8, lmax=639, ellipsoid="WGS84")

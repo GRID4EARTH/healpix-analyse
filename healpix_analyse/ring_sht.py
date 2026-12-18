@@ -516,16 +516,19 @@ class RingSHT:
         ``λ_ℓm(θ) = Y_ℓm(θ, 0)``.  ``W`` comes from the neighbouring degrees,
         ``sin θ · W_ℓm = ℓ ε_{ℓ+1,m} λ_{ℓ+1,m} − (ℓ+1) ε_{ℓ,m} λ_{ℓ−1,m}``,
         with ``ε_{ℓ,m} = √((ℓ² − m²)/(4ℓ² − 1))``.
+
+        On a ring at a pole (θ = 0 or π) both are replaced by their limits:
+        0 for m ≠ 1 and, for m = 1, ``X = lim λ_ℓ1 / sin θ`` and
+        ``W = cos θ · X``, with ``λ_ℓ1 / sin θ → c_ℓ`` at θ = 0 and
+        ``(−1)^(ℓ+1) c_ℓ`` at θ = π, ``c_ℓ = −√((2ℓ+1) ℓ(ℓ+1) / (16π))``
+        (Condon–Shortley phase, as in ``λ``).
         """
         key = (str(device), "spin1", m)
         tables = self._tables.get(key)
         if tables is None:
             sin_theta = np.sqrt((1.0 - self._cos_theta) * (1.0 + self._cos_theta))
-            if np.any(sin_theta < 1e-12):
-                raise ValueError(
-                    "spin-1 transforms need rings away from the poles; this grid has a "
-                    "ring at a pole."
-                )
+            pole = sin_theta < 1e-12
+            sin_safe = np.where(pole, 1.0, sin_theta)
             lmax = self.lmax
             raw = _compute_legendre_m(self._cos_theta, m, lmax + 1, limit_range=self.limit_range)
             ell_ext = np.arange(m, lmax + 2, dtype=np.float64)
@@ -542,8 +545,17 @@ class RingSHT:
             w = (ell * eps(ell + 1.0))[:, None] * lam_up - ((ell + 1.0) * eps(ell))[
                 :, None
             ] * lam_down
-            w = w / sin_theta[None, :]
-            x = m * lam / sin_theta[None, :]
+            w = w / sin_safe[None, :]
+            x = m * lam / sin_safe[None, :]
+            if np.any(pole):
+                w[:, pole] = 0.0
+                x[:, pole] = 0.0
+                if m == 1:
+                    c_ell = -np.sqrt((2.0 * ell + 1.0) * ell * (ell + 1.0) / (16.0 * math.pi))
+                    for r in np.flatnonzero(pole):
+                        north = self._cos_theta[r] > 0
+                        x[:, r] = c_ell if north else c_ell * (-1.0) ** (ell + 1.0)
+                        w[:, r] = x[:, r] if north else -x[:, r]
             tables = (
                 torch.as_tensor(w, dtype=self.dtype, device=device),
                 torch.as_tensor(x, dtype=self.dtype, device=device),
@@ -624,7 +636,11 @@ class RingSHT:
         Parameters
         ----------
         u, v : arrays or tensors [..., N]
-            East and north components.
+            East and north components.  On a ring at a pole (a regular
+            lat/lon grid including ±90°), the value at longitude φ is the
+            limit along the meridian φ, in the east/north frame of that
+            meridian: a rotation about the x axis, for instance, has
+            ``u = −cos φ``, ``v = sin φ`` at the north pole.
         spin : int, default 1
             Only 1 is implemented.
         n_iter : int, default 0
@@ -653,7 +669,8 @@ class RingSHT:
 
         Exact evaluation of the band-limited vector field at the points of the
         grid; the coefficients may come from another grid.  Conventions as in
-        :meth:`map2alm_spin`.
+        :meth:`map2alm_spin`, including the values on a ring at a pole (the
+        limit along the meridian of each point, in its east/north frame).
         """
         self._check_spin(spin)
         eb = self._pair(almE, almB, self.n_alm, self.cdtype, ("almE", "almB"))
@@ -724,6 +741,7 @@ def curl_div_to_eb(*, alm_curl, alm_div, radius: float, mean_tol: float = 1e-6):
     Returns
     -------
     almE, almB : complex tensors [..., K]
+        In the common dtype of the two inputs (complex128 if both are real).
     """
     if not np.isfinite(radius) or float(radius) <= 0:
         raise ValueError("radius must be a positive finite value (metres).")
@@ -731,9 +749,10 @@ def curl_div_to_eb(*, alm_curl, alm_div, radius: float, mean_tol: float = 1e-6):
     alm_div = alm_div if torch.is_tensor(alm_div) else torch.as_tensor(np.asarray(alm_div))
     if alm_curl.shape != alm_div.shape:
         raise ValueError("alm_curl and alm_div must have the same shape.")
-    if not alm_curl.is_complex():
-        alm_curl = alm_curl.to(torch.complex128)
-    alm_div = alm_div.to(alm_curl.dtype)
+    common = torch.promote_types(alm_curl.dtype, alm_div.dtype)
+    if not common.is_complex:
+        common = torch.complex128
+    alm_curl, alm_div = alm_curl.to(common), alm_div.to(common)
     lmax = _lmax_from_nalm(alm_curl.shape[-1])
     for name, a in (("alm_curl", alm_curl), ("alm_div", alm_div)):
         peak = float(a.abs().max()) if a.numel() else 0.0
