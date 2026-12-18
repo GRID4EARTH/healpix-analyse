@@ -30,7 +30,6 @@ dropped after use unless ``cache_tables=True``.
 
 from __future__ import annotations
 
-import contextlib
 import math
 
 import numpy as np
@@ -361,19 +360,6 @@ class RingSHT:
         """Free the Legendre tables kept by ``cache_tables=True``."""
         self._tables.clear()
 
-    @contextlib.contextmanager
-    def _keep_tables(self):
-        """Keep the tables for the duration of a call (used by iterations)."""
-        if self.cache_tables:
-            yield
-            return
-        self.cache_tables = True
-        try:
-            yield
-        finally:
-            self.cache_tables = False
-            self._tables.clear()
-
     # ------------------------------------------------------------------
     # Ring Fourier transforms
     # ------------------------------------------------------------------
@@ -477,9 +463,14 @@ class RingSHT:
             of ``healpy.map2alm(..., iter=n)``).  Each one costs a synthesis
             and an analysis.  It reduces the error of an inexact quadrature
             (reduced Gaussian grid, HEALPix grid) for fields band-limited to
-            ``lmax``; power above ``lmax`` cannot be recovered.  With
-            ``n_iter > 0`` the Legendre tables are kept for the duration of
-            the call, then freed unless ``cache_tables=True``.
+            ``lmax``; power above ``lmax`` cannot be recovered.  The
+            iterations follow ``cache_tables``: by default the Legendre
+            tables are recomputed one order at a time in every synthesis and
+            analysis (``2·n_iter + 1`` passes of the recurrence, little
+            memory); with ``cache_tables=True`` they are computed once and
+            reused, which is faster but holds all of them, one real table of
+            ``(lmax+1)(lmax+2)/2 × R`` values (about 1 GB in float64 for N320
+            at ``lmax = 639``).  Both give the same coefficients.
         """
         n_iter = _check_n_iter(n_iter)
         if not torch.is_tensor(im):
@@ -489,9 +480,8 @@ class RingSHT:
             raise ValueError(f"im has {im.shape[-1]} points; this plan has {self.n_pix}.")
         if n_iter == 0:
             return self._batched(self._analysis, im, self.n_alm)
-        with self._keep_tables():
-            run = self._iterated(self._analysis, self._synthesis, n_iter)
-            return self._batched(run, im, self.n_alm)
+        run = self._iterated(self._analysis, self._synthesis, n_iter)
+        return self._batched(run, im, self.n_alm)
 
     def alm2map(self, alm) -> torch.Tensor:
         """Synthesis: coefficients ``[..., K]`` → real maps ``[..., N]``.

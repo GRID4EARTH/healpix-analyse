@@ -429,8 +429,12 @@ grids the equal-area weight is not an exact quadrature either. In both cases
 `healpy.map2alm(iter=3)`): each iteration costs one synthesis and one
 analysis, and divides the error by about 8 on a reduced test grid and about 5
 on HEALPix at `lmax = 2.5·nside`, for fields band-limited to `lmax`. Power
-above `lmax` cannot be recovered. During the iterations the Legendre tables
-are kept, then freed unless `cache_tables=True`.
+above `lmax` cannot be recovered. The iterations follow `cache_tables`: by
+default the Legendre tables are recomputed one order at a time in each of the
+`2·n_iter + 1` passes, which keeps the memory low; `cache_tables=True`
+computes them once and reuses them, which is faster but holds all of them
+(about 1 GB in float64 for N320 at `lmax = 639`). Both give the same
+coefficients.
 
 ```python
 plan = RingSHT.reduced_gaussian(pl, lmax=639)  # pl: 640 ring lengths of N320

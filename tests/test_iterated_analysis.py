@@ -72,10 +72,20 @@ def test_n_iter_zero_is_unchanged_and_tables_are_freed():
     f = plan.alm2map(random_alm(np.random.default_rng(2), 15, batch=(3,)))
     assert torch.equal(plan.map2alm(f, n_iter=0), plan.map2alm(f))
     plan.map2alm(f, n_iter=2)
-    assert not plan._tables  # kept only during the call
+    assert not plan._tables  # streamed: never all held at once
     plan.cache_tables = True
     plan.map2alm(f, n_iter=2)
     assert len(plan._tables) == 16  # kept when asked for
+
+
+def test_iterations_with_and_without_cached_tables_agree():
+    pl = stand_in_pl(8)
+    f = RingSHT.reduced_gaussian(pl, 15).alm2map(
+        random_alm(np.random.default_rng(4), 15, batch=(2,))
+    )
+    streamed = RingSHT.reduced_gaussian(pl, 15).map2alm(f, n_iter=2)
+    cached = RingSHT.reduced_gaussian(pl, 15, cache_tables=True).map2alm(f, n_iter=2)
+    assert torch.allclose(streamed, cached, rtol=0, atol=1e-15)
 
 
 def test_iterations_agree_with_batches_and_functions():
