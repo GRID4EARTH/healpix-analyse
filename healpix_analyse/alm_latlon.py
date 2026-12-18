@@ -225,11 +225,14 @@ def _check_uniform_phi(phi: np.ndarray, tol: float = 1e-10) -> tuple[bool, float
     if N <= 1:
         return True, float(phi[0]) if N == 1 else 0.0
 
+    # the ring must close: N equal gaps of 2π/N, the gap across 2π included,
+    # otherwise a partial ring (a region, two points) would be read as periodic
+    # (phi0 is the first longitude in ascending order, as the callers sort)
     sorted_phi = np.sort(phi)
-    dphi = np.diff(sorted_phi)
+    dphi = np.diff(np.append(sorted_phi, sorted_phi[0] + 2.0 * math.pi))
     mean_dp = 2.0 * math.pi / N
 
-    if np.ptp(dphi) < tol * mean_dp:
+    if np.max(np.abs(dphi - mean_dp)) < tol * mean_dp:
         return True, float(sorted_phi[0])
     return False, 0.0
 

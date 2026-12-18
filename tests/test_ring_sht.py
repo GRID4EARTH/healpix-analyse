@@ -240,3 +240,39 @@ def test_cuda_matches_cpu():
     f_gpu = plan.alm2map(alm.cuda())
     assert f_gpu.is_cuda and torch.allclose(f_gpu.cpu(), f, atol=1e-12)
     assert torch.allclose(plan.map2alm(f.cuda()).cpu(), plan.map2alm(f), atol=1e-13)
+
+
+@pytest.mark.parametrize(
+    "phi_deg",
+    [
+        np.arange(0.0, 11.0, 1.0),  # evenly spaced, but a 10° arc only
+        np.array([0.0, 10.0]),  # two points are always evenly spaced
+        np.arange(-10.0, 350.0, 30.0),  # a closed ring starting below 0
+    ],
+)
+def test_synthesis_of_evenly_spaced_rings(phi_deg):
+    from scipy.special import sph_harm_y
+
+    from healpix_analyse.alm_latlon import alm2map_latlon
+
+    lmax = 6
+    rng = np.random.default_rng(0)
+    lm = [(ell, m) for m in range(lmax + 1) for ell in range(m, lmax + 1)]
+    alm = rng.normal(size=len(lm)) + 1j * rng.normal(size=len(lm))
+    alm[[i for i, (_, m) in enumerate(lm) if m == 0]] = alm[
+        [i for i, (_, m) in enumerate(lm) if m == 0]
+    ].real
+    theta = np.radians([40.0, 45.0, 50.0])
+    phi = np.radians(phi_deg)
+
+    def direct(th, ph):
+        return sum(
+            (a * sph_harm_y(ell, m, th, ph)).real * (1 if m == 0 else 2)
+            for a, (ell, m) in zip(alm, lm)
+        )
+
+    expected = np.concatenate([direct(t, phi) for t in theta])
+    got = alm2map_latlon(
+        torch.tensor(alm), theta, [phi] * 3, np.full(3, len(phi)), lmax=lmax
+    )
+    np.testing.assert_allclose(np.asarray(got).ravel(), expected, atol=1e-10)
