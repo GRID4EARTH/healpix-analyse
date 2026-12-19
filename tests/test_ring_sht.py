@@ -272,7 +272,5 @@ def test_synthesis_of_evenly_spaced_rings(phi_deg):
         )
 
     expected = np.concatenate([direct(t, phi) for t in theta])
-    got = alm2map_latlon(
-        torch.tensor(alm), theta, [phi] * 3, np.full(3, len(phi)), lmax=lmax
-    )
+    got = alm2map_latlon(torch.tensor(alm), theta, [phi] * 3, np.full(3, len(phi)), lmax=lmax)
     np.testing.assert_allclose(np.asarray(got).ravel(), expected, atol=1e-10)
