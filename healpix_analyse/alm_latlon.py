@@ -611,6 +611,7 @@ def map2alm_latlon(
     weights: np.ndarray | str | None = None,
     quadrature: str = "trapeze",
     limit_range: float = 1e10,
+    n_iter: int = 0,
 ) -> torch.Tensor:
     """
     Compute spherical harmonic coefficients a_lm from a map.
@@ -650,6 +651,10 @@ def map2alm_latlon(
 
     limit_range : float, default 1e10
         Overflow guard in the Legendre recurrence.
+    n_iter : int, default 0
+        Iterations of ``a ← a + A(f − S a)`` (as ``healpy.map2alm(iter=n)``),
+        for grids without an exact quadrature (reduced Gaussian grids,
+        HEALPix).  See :meth:`healpix_analyse.ring_sht.RingSHT.map2alm`.
 
     Returns
     -------
@@ -678,7 +683,7 @@ def map2alm_latlon(
         weights=weights,
         limit_range=limit_range,
     )
-    return plan.map2alm(im)
+    return plan.map2alm(im, n_iter=n_iter)
 
 
 # ===========================================================================
@@ -769,6 +774,7 @@ def anafast_latlon(
     weights: np.ndarray | str | None = None,
     quadrature: str = "trapeze",
     limit_range: float = 1e10,
+    n_iter: int = 0,
 ) -> torch.Tensor:
     """
     Estimate the angular power spectrum C_l from a map.
@@ -777,7 +783,7 @@ def anafast_latlon(
 
         ``C_l = 1/(2l+1) * [|a_l0|² + 2 Σ_{m=1}^{l} |a_lm|²]``
 
-    All parameters are identical to ``map2alm_latlon``.
+    All parameters are identical to ``map2alm_latlon``, ``n_iter`` included.
 
     Returns
     -------
@@ -793,6 +799,7 @@ def anafast_latlon(
         weights=weights,
         quadrature=quadrature,
         limit_range=limit_range,
+        n_iter=n_iter,
     )
 
     # --- handle batch dimension consistently ---

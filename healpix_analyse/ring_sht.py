@@ -244,6 +244,39 @@ class RingSHT:
             **kwargs,
         )
 
+    @classmethod
+    def reduced_gaussian(cls, pl, lmax: int, **kwargs) -> RingSHT:
+        """Plan for a reduced (or full) Gaussian grid given by its ring lengths.
+
+        Parameters
+        ----------
+        pl : array of int [2N]
+            Number of points on each ring, from north to south (the ``pl``
+            array of a GRIB message on a reduced Gaussian grid; ``2N`` is 640
+            for N320).  The latitudes are the ``2N`` Gauss-Legendre nodes.
+        lmax : int
+            Maximum multipole (639 for T639 on N320).
+        **kwargs
+            Passed to the constructor; ``quadrature`` defaults to
+            ``"gauss_legendre"``.
+
+        Notes
+        -----
+        Points are ordered ring by ring from north to south, and on each ring
+        eastwards from longitude 0 at equal spacing ``360° / pl[r]``.  This is
+        the usual scanning order of GRIB fields on Gaussian grids; it is
+        assumed here and should be checked on a real field (first point at
+        0° E on the northernmost ring).
+        """
+        pl = np.asarray(pl, dtype=np.int64).ravel()
+        if pl.size < 2 or pl.size % 2 or np.any(pl < 1):
+            raise ValueError("pl must hold an even number (2N) of positive ring lengths.")
+        x, _ = np.polynomial.legendre.leggauss(pl.size)
+        ring_theta = np.arccos(x[::-1])  # north to south
+        ring_phi_list = [2.0 * math.pi * np.arange(n) / n for n in pl]
+        kwargs.setdefault("quadrature", "gauss_legendre")
+        return cls(ring_theta, ring_phi_list, pl, lmax, **kwargs)
+
     # ------------------------------------------------------------------
     # Geometry
     # ------------------------------------------------------------------
@@ -406,14 +439,49 @@ class RingSHT:
         out = chunks[0] if len(chunks) == 1 else torch.cat(chunks, dim=0)
         return out.reshape(lead + (n_out,))
 
-    def map2alm(self, im) -> torch.Tensor:
-        """Analysis: maps ``[..., N]`` → coefficients ``[..., K]`` (complex)."""
+    def _iterated(self, analysis, synthesis, n_iter: int):
+        """``a_{k+1} = a_k + A(f - S a_k)``, starting from ``a_0 = A f``."""
+
+        def run(x):
+            alm = analysis(x)
+            for _ in range(n_iter):
+                alm = alm + analysis(x - synthesis(alm))
+            return alm
+
+        return run
+
+    def map2alm(self, im, n_iter: int = 0) -> torch.Tensor:
+        """Analysis: maps ``[..., N]`` → coefficients ``[..., K]`` (complex).
+
+        Parameters
+        ----------
+        im : array or tensor [..., N]
+            Real maps.
+        n_iter : int, default 0
+            Number of iterations of ``a ← a + A(f − S a)``, where ``A`` is
+            this analysis and ``S`` the synthesis on the same grid (the scheme
+            of ``healpy.map2alm(..., iter=n)``).  Each one costs a synthesis
+            and an analysis.  It reduces the error of an inexact quadrature
+            (reduced Gaussian grid, HEALPix grid) for fields band-limited to
+            ``lmax``; power above ``lmax`` cannot be recovered.  The
+            iterations follow ``cache_tables``: by default the Legendre
+            tables are recomputed one order at a time in every synthesis and
+            analysis (``2·n_iter + 1`` passes of the recurrence, little
+            memory); with ``cache_tables=True`` they are computed once and
+            reused, which is faster but holds all of them, one real table of
+            ``(lmax+1)(lmax+2)/2 × R`` values (about 1 GB in float64 for N320
+            at ``lmax = 639``).  Both give the same coefficients.
+        """
+        n_iter = _check_n_iter(n_iter)
         if not torch.is_tensor(im):
             im = torch.as_tensor(np.asarray(im))
         im = im.to(self.dtype)
         if im.shape[-1] != self.n_pix:
             raise ValueError(f"im has {im.shape[-1]} points; this plan has {self.n_pix}.")
-        return self._batched(self._analysis, im, self.n_alm)
+        if n_iter == 0:
+            return self._batched(self._analysis, im, self.n_alm)
+        run = self._iterated(self._analysis, self._synthesis, n_iter)
+        return self._batched(run, im, self.n_alm)
 
     def alm2map(self, alm) -> torch.Tensor:
         """Synthesis: coefficients ``[..., K]`` → real maps ``[..., N]``.
@@ -438,3 +506,9 @@ class RingSHT:
             f"({self.n_uniform_rings} uniform, {len(self._groups)} lengths), "
             f"lmax={self.lmax}, dtype={self.dtype}, cache_tables={self.cache_tables})"
         )
+
+
+def _check_n_iter(n_iter) -> int:
+    if isinstance(n_iter, bool) or int(n_iter) != n_iter or int(n_iter) < 0:
+        raise ValueError("n_iter must be an integer >= 0.")
+    return int(n_iter)

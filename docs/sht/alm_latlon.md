@@ -415,6 +415,32 @@ on_healpix = target.alm2map(alm)  # [time, level, 12 * 4**8]
   then takes about 0.1 s per map.
 - The computation follows the device of the input and is differentiable.
 
+### Reduced Gaussian grids and iterated analysis
+
+`RingSHT.reduced_gaussian(pl, lmax)` builds the plan of a reduced Gaussian
+grid from its ring lengths `pl` (north to south, as in the `pl` array of a
+GRIB message: 640 rings for N320). Points run eastwards from 0° on each ring;
+check this order on a real field.
+
+On a reduced grid the rings near the poles have fewer than `2·lmax + 1`
+points, and the plain analysis aliases high orders onto low ones. On HEALPix
+grids the equal-area weight is not an exact quadrature either. In both cases
+`map2alm(im, n_iter=3)` repeats `a ← a + A(f − S a)` (as
+`healpy.map2alm(iter=3)`): each iteration costs one synthesis and one
+analysis, and divides the error by about 8 on a reduced test grid and about 5
+on HEALPix at `lmax = 2.5·nside`, for fields band-limited to `lmax`. Power
+above `lmax` cannot be recovered. The iterations follow `cache_tables`: by
+default the Legendre tables are recomputed one order at a time in each of the
+`2·n_iter + 1` passes, which keeps the memory low; `cache_tables=True`
+computes them once and reuses them, which is faster but holds all of them
+(about 1 GB in float64 for N320 at `lmax = 639`). Both give the same
+coefficients.
+
+```python
+plan = RingSHT.reduced_gaussian(pl, lmax=639)  # pl: 640 ring lengths of N320
+alm = plan.map2alm(fields, n_iter=3)
+```
+
 The docstrings are in the API reference
 ({doc}`/autoapi/healpix_analyse/ring_sht/index`).
 
