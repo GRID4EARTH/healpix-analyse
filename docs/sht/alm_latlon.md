@@ -376,6 +376,50 @@ All conventions convert internally to colatitude + longitude in radians.
 
 ---
 
+## Reusing a grid: `RingSHT`
+
+`map2alm_latlon` and `alm2map_latlon` prepare the grid and compute the
+Legendre functions at every call. When the same grid is used more than once,
+build a `RingSHT` plan and call its methods:
+
+```python
+import torch
+from healpix_analyse import RingSHT
+
+# Source: a Gaussian grid, points in any order (here as read from a file)
+source = RingSHT.from_latlon(lat_deg, lon_deg, lmax=639, quadrature="gauss_legendre")
+
+# Target: the cell centres of a WGS84 HEALPix grid, NESTED order
+target = RingSHT.healpix(level=8, lmax=639, ellipsoid="WGS84", nest=True)
+
+fields = torch.as_tensor(era5_values)  # [time, level, n_points]
+alm = source.map2alm(fields)  # [time, level, n_alm]
+on_healpix = target.alm2map(alm)  # [time, level, 12 * 4**8]
+```
+
+- Maps are in the order of the points given to `from_latlon`; no `sort_idx`
+  is needed.
+- `RingSHT.healpix` places each ring at `90° −` the latitude that
+  `healpix_geo` gives for the ellipsoid, which is the geodetic latitude on
+  WGS84 (up to 0.128° away from the latitude of the same ring on a sphere).
+  The synthesis evaluates the field at these latitudes, so it is exact for
+  coefficients analysed on a grid whose latitudes are geodetic. The analysis
+  on a HEALPix grid stays approximate (`quadrature="equal_area"` by default).
+- Leading dimensions are batch dimensions. Batches are split in groups of
+  `batch_size` maps (64 by default); the ring spectra of one map at
+  `lmax = 639` take 10.5 MiB on a level-8 grid.
+- The Legendre functions are recomputed at every call, one azimuthal order at
+  a time (about 9 s on one CPU at `lmax = 639` for the 1023 rings of level 8,
+  whatever the batch). `cache_tables=True` keeps them: one real table of
+  `n_alm × n_rings` values, 1.7 GB in float64 for that grid; a further call
+  then takes about 0.1 s per map.
+- The computation follows the device of the input and is differentiable.
+
+The docstrings are in the API reference
+({doc}`/autoapi/healpix_analyse/ring_sht/index`).
+
+---
+
 ## Reference details
 
 The docstrings are in the API reference ({doc}`/autoapi/healpix_analyse/alm_latlon/index`);
@@ -631,8 +675,9 @@ $a_{\ell,-m} = (-1)^m a_{\ell m}^*$, which are not stored.
 - The target grid (defined by `ring_theta`, `ring_phi_list`, `ring_counts`) can
   differ from the analysis grid.  This allows, for example, analysing on an ERA5
   grid and synthesising on a finer regular grid.
-- The synthesis uses a direct DFT in longitude ($O(N_r \cdot \ell_{\max})$ per ring).
-  There is no FFT optimisation for the synthesis step in the current version.
+- Uniform rings are synthesised with one FFT per ring length; a ring with fewer
+  points than $2\ell_{\max}+1$ is handled by folding the modes modulo its length,
+  which is exact. Irregular rings use a direct sum ($O(N_r \cdot \ell_{\max})$ per ring).
 - The output is a real tensor (imaginary parts from numerical noise are discarded).
 
 ---
