@@ -217,6 +217,22 @@ curl = divcurl[..., 1, :]
 Arbitrary leading dimensions are accepted. NumPy input returns NumPy output;
 Torch input retains its autograd graph and executes on the configured device.
 
+## Sparse matrices
+
+`layer.sparse_matrix()` returns the two operators as coalesced torch sparse
+matrices `(D, C)`, for a solver that needs them explicitly (for example a
+penalty `λ‖D x‖²` in a least-squares regridding):
+
+```python
+D, C = layer.sparse_matrix()  # [N, 2N] each, x = [u (N values), v (N values)]
+div = D @ x  # equals layer(uv)[..., 0, :] for uv = x.reshape(2, N)
+D3, C3 = layer.sparse_matrix(input="cartesian")  # [N, 3N], x = [V_x, V_y, V_z]
+```
+
+The gauge mean is part of the matrices, so only `gauge_reduce="mean"` is
+supported. The `"uv"` form has about 34 non-zeros per row with the default
+5×5 kernel.
+
 ## Multiscale result
 
 `HealPixDivCurlPyramid` is list-like. Each band retains the level and exact

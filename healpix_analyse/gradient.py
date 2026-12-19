@@ -41,6 +41,7 @@ from healpix_analyse._neighbourhood import (
 from healpix_analyse._stencil_backend import (
     BACKENDS,
     GradientStencil,
+    _acc_dtype,
     lsq_gradient,
     triton_available,
 )
@@ -690,6 +691,85 @@ class HealPixGradient:
         """Output HEALPix IDs in exact output order."""
 
         return self.domain.copy()
+
+    def sparse_matrix(
+        self, dtype: torch.dtype = torch.float64
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """The gradient as two sparse matrices ``(G_east, G_north)``.
+
+        Shape ``[N_domain, N]``: rows in the order of :attr:`output_cell_ids`,
+        columns in the order of ``cell_ids``.  For values ``f`` of dtype
+        ``dtype`` without NaN, ``G_east @ f`` and ``G_north @ f`` equal the
+        two outputs of a call.
+
+        The least-squares fit on the immediate neighbours is linear in the
+        values: ``grad_east_i = Σ_k c_k (f_k − f_i)`` with
+        ``c_k = (s_nn e_k − s_en n_k) / det`` (``e_k``, ``n_k`` the WGS84
+        offsets in metres), so row ``i`` holds ``c_k`` on each neighbour and
+        ``−Σ c_k`` on the cell.  Rows where the fit is rank-deficient (a call
+        returns NaN there) are empty.  The skipping of NaN values, which
+        depends on the data, is not represented.
+
+        Parameters
+        ----------
+        dtype : torch floating dtype, default ``torch.float64``
+            The dtype of the values the matrices stand for.  The rank test
+            is the one of a call on values of this dtype (normal equations
+            and machine epsilon of the dtype, float32 for 16-bit dtypes as
+            in the fused kernels), so that the empty rows are where such a
+            call returns NaN.  The coefficients are computed in float64.
+
+        Returns
+        -------
+        G_east, G_north : coalesced torch sparse COO tensors (CPU, ``dtype``)
+        """
+        if not dtype.is_floating_point:
+            raise ValueError("dtype must be a floating torch dtype.")
+        st = self._gradient_stencil()
+        valid = st.valid
+        east = np.where(valid, st.east, 0.0).astype(np.float64)
+        north = np.where(valid, st.north, 0.0).astype(np.float64)
+        s_ee = np.sum(east * east, axis=1)
+        s_en = np.sum(east * north, axis=1)
+        s_nn = np.sum(north * north, axis=1)
+        det = s_ee * s_nn - s_en * s_en
+        # Same rank test as a call (_torch_gradient_from_geometry and the
+        # fused kernels): in the working dtype, with its machine epsilon.
+        work = _acc_dtype(dtype)
+        e_w = torch.as_tensor(east).to(work)
+        n_w = torch.as_tensor(north).to(work)
+        s_ee_w = torch.sum(e_w * e_w, dim=-1)
+        s_en_w = torch.sum(e_w * n_w, dim=-1)
+        s_nn_w = torch.sum(n_w * n_w, dim=-1)
+        det_w = s_ee_w * s_nn_w - s_en_w * s_en_w
+        rank_scale = torch.maximum(s_ee_w * s_nn_w, torch.ones_like(det_w))
+        full_rank = (det_w > 100.0 * torch.finfo(work).eps * rank_scale).numpy()
+        solvable = (valid.sum(axis=1) >= 2) & full_rank
+        safe_det = np.where(solvable, det, 1.0)
+        c_east = (east * s_nn[:, None] - north * s_en[:, None]) / safe_det[:, None]
+        c_north = (north * s_ee[:, None] - east * s_en[:, None]) / safe_det[:, None]
+        keep = valid & solvable[:, None]
+
+        n_out, n_in = st.n_out, st.n_in
+        rows_nb = np.broadcast_to(np.arange(n_out)[:, None], keep.shape)[keep]
+        cols_nb = st.idx.astype(np.int64)[keep]
+        rows = np.concatenate([rows_nb, np.arange(n_out)[solvable]])
+        cols = np.concatenate([cols_nb, st.ctr.astype(np.int64)[solvable]])
+        out = []
+        for coef in (c_east, c_north):
+            coef = np.where(keep, coef, 0.0)
+            vals = np.concatenate([coef[keep], -coef.sum(axis=1)[solvable]])
+            out.append(
+                torch.sparse_coo_tensor(
+                    torch.as_tensor(np.stack([rows, cols])),
+                    torch.as_tensor(vals, dtype=torch.float64),
+                    size=(n_out, n_in),
+                    check_invariants=True,
+                )
+                .coalesce()
+                .to(dtype)
+            )
+        return out[0], out[1]
 
     def _gradient_stencil(
         self,

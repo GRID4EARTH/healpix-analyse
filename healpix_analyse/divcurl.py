@@ -365,6 +365,129 @@ class HealPixDivCurl(nn.Module):
         """Alias for :meth:`forward`."""
         return self.forward(velocity)
 
+    def sparse_matrix(
+        self, input: str = "uv", chunk_size: int = 65536
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """The divergence and curl operators as sparse matrices ``(D, C)``.
+
+        ``D @ x`` and ``C @ x`` give the divergence and the curl that
+        :meth:`forward` returns for the same input, so that another solver
+        can use them (for example as a penalty).
+
+        Parameters
+        ----------
+        input : {"uv", "cartesian"}, default "uv"
+            ``"uv"``: matrices ``[N, 2N]`` acting on ``x = [u, v]`` (all
+            eastward components in the order of ``cell_ids``, then all
+            northward ones).  ``"cartesian"``: matrices ``[N, 3N]`` acting on
+            the Cartesian components ``[V_x, V_y, V_z]`` of the tangent vector
+            (``V = u·e_east + v·e_north``, in the frame of the operator).
+        chunk_size : int, default 65536
+            Number of rows built at a time.  Each chunk is coalesced before
+            the next one is built, so the peak memory is the coalesced
+            entries of the result plus the uncoalesced entries (one per
+            tap, before the duplicates are summed) of a single chunk.  The
+            result does not depend on ``chunk_size``, apart from the
+            rounding of the summed duplicates.
+
+        Returns
+        -------
+        D, C : coalesced torch sparse COO tensors
+            On the device and in the dtype of the operator.  Only
+            ``gauge_reduce="mean"`` is supported (the gauge mean is part of
+            the matrices).
+
+        Notes
+        -----
+        With ``S_a``, ``S_b`` the derivative stencils along the gauge axes
+        ``a``, ``b`` (the ``HealPixConv`` taps times the derivative kernels):
+
+            D[i, (c, j)] = mean_g [a_c(i) S_a[i, j] + b_c(i) S_b[i, j]]
+            C[i, (c, j)] = mean_g [b_c(i) S_a[i, j] − a_c(i) S_b[i, j]]
+
+        and the ``"uv"`` form follows from ``V_c(j) = e_c(j) u_j + n_c(j) v_j``.
+        """
+        if input not in ("uv", "cartesian"):
+            raise ValueError("input must be 'uv' or 'cartesian'.")
+        if self.gauge_reduce != "mean":
+            raise ValueError("sparse_matrix needs gauge_reduce='mean'.")
+        conv = self.conv
+        device = self.device
+        f64 = torch.float64
+        n = self.n_pixels
+        idx = conv._tap_idx.to(device=device, dtype=torch.long)  # [P, 4, G, K]
+        tap_w = conv._tap_w.to(device=device, dtype=f64)
+        weight = conv.weight.detach().to(device=device, dtype=f64)  # [G, 3, 6, P]
+        k_a = weight[:, 0, 0, :]  # [G, P], same kernel on the three components
+        k_b = weight[:, 0, 3, :]
+        axis_a = self._axis_a.to(f64)  # [G, 3, N]
+        axis_b = self._axis_b.to(f64)
+        n_g = axis_a.shape[0]
+        east = self._east.to(f64)  # [3, N]
+        north = self._north.to(f64)
+
+        n_cols = (3 if input == "cartesian" else 2) * n
+        out_idx, out_val = [], []
+        for k0 in range(0, n, int(chunk_size)):
+            rows_d, cols_d, vals_d, vals_c = [], [], [], []
+            k1 = min(n, k0 + int(chunk_size))
+            ii = idx[..., k0:k1]  # [P, 4, G, k]
+            # derivative weights of each tap entry, along a and b
+            base_a = tap_w[..., k0:k1] * k_a.T[:, None, :, None]  # [P, 4, G, k]
+            base_b = tap_w[..., k0:k1] * k_b.T[:, None, :, None]
+            a = axis_a[:, :, k0:k1].permute(1, 0, 2)[:, None, None]  # [3, 1, 1, G, k]
+            b = axis_b[:, :, k0:k1].permute(1, 0, 2)[:, None, None]
+            d_cart = (base_a * a + base_b * b) / n_g  # [3, P, 4, G, k]
+            c_cart = (base_a * b - base_b * a) / n_g
+            rows = torch.arange(k0, k1, device=device).expand_as(ii)
+            if input == "cartesian":
+                for comp in range(3):
+                    rows_d.append(rows.reshape(-1))
+                    cols_d.append((ii + comp * n).reshape(-1))
+                    vals_d.append(d_cart[comp].reshape(-1))
+                    vals_c.append(c_cart[comp].reshape(-1))
+            else:
+                e_j = east[:, ii]  # [3, P, 4, G, k], frame at the neighbour
+                n_j = north[:, ii]
+                for frame, offset in ((e_j, 0), (n_j, n)):
+                    rows_d.append(rows.reshape(-1))
+                    cols_d.append((ii + offset).reshape(-1))
+                    vals_d.append((d_cart * frame).sum(dim=0).reshape(-1))
+                    vals_c.append((c_cart * frame).sum(dim=0).reshape(-1))
+
+            # Coalesce the chunk now (D and C share the sparsity pattern: one
+            # hybrid tensor with two values per entry), so that only the
+            # coalesced entries of the previous chunks are kept.
+            chunk = torch.sparse_coo_tensor(
+                torch.stack([torch.cat(rows_d), torch.cat(cols_d)]),
+                torch.stack([torch.cat(vals_d), torch.cat(vals_c)], dim=1),
+                size=(n, n_cols, 2),
+                dtype=f64,
+                device=device,
+                check_invariants=True,
+            ).coalesce()
+            del rows_d, cols_d, vals_d, vals_c
+            out_idx.append(chunk.indices())
+            out_val.append(chunk.values().to(self.dtype))
+            del chunk
+
+        # The chunks are disjoint, increasing row ranges, each coalesced
+        # (sorted by row, then column): their concatenation is coalesced.
+        indices = torch.cat(out_idx, dim=1)
+        values = torch.cat(out_val)
+        del out_idx, out_val
+        out = [
+            torch.sparse_coo_tensor(
+                indices,
+                values[:, j].contiguous(),
+                size=(n, n_cols),
+                is_coalesced=True,
+                check_invariants=True,
+            )
+            for j in range(2)
+        ]
+        return out[0], out[1]
+
     def extra_repr(self) -> str:
         domain = "partial" if self.partial else "full-sky"
         return (
