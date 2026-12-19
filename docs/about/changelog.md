@@ -7,6 +7,17 @@
   operators as sparse matrices `(D, C)` (`"uv"`: `[N, 2N]`; `"cartesian"`:
   `[N, 3N]`), equal to `forward` with `gauge_reduce="mean"`.
 - `HealPixGradient.sparse_matrix()` returns the gradient as `(G_east, G_north)`.
+- Spin-1 transforms on ring grids: `RingSHT.map2alm_spin(u, v, n_iter=0)` and
+  `RingSHT.alm2map_spin(almE, almB)` (east/north components, the E and B
+  coefficients of `HEALPixSHT` with `Q = −v`, `U = u`), and the functions
+  `map2alm_spin_latlon`, `alm2map_spin_latlon`. Built from the scalar Legendre
+  recurrence: no `spherical` tables, so they work at level 8 and `lmax = 639`.
+  Rings at a pole are accepted (value at longitude φ: the limit along that
+  meridian).
+- Wind from vorticity and divergence coefficients: `curl_div_to_eb` and
+  `RingSHT.curl_div_to_uv` (keyword-only, explicit radius).
+- `alm_from_ecmwf`: ECMWF spectral coefficients to this package's `a_lm`, with
+  the assumed factor and sign as explicit keywords.
 - Iterated analysis: `n_iter` in `RingSHT.map2alm`, `map2alm_latlon`,
   `anafast_latlon` and `HEALPixSHT.map2alm`, the scheme of
   `healpy.map2alm(iter=n)`, for grids without an exact quadrature (reduced

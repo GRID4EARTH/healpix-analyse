@@ -1152,7 +1152,7 @@ tools:
   title: Spherical harmonics on lat/lon and other ring grids (alm_latlon)
   family: C
   page: sht/alm_latlon
-  symbols: [build_rings_from_latlon, map2alm_latlon, alm2map_latlon, anafast_latlon, compute_weights, grid_summary, RingSHT]
+  symbols: [build_rings_from_latlon, map2alm_latlon, alm2map_latlon, anafast_latlon, compute_weights, grid_summary, RingSHT, map2alm_spin_latlon, alm2map_spin_latlon, curl_div_to_eb, alm_from_ecmwf]
   summary: >-
     Spherical harmonic analysis of any grid made of iso-latitude rings (ERA5,
     regular and Gaussian lat/lon grids, HEALPix): group the samples into
@@ -1175,10 +1175,10 @@ tools:
     - Any iso-latitude grid; three quadratures (trapeze, Gauss-Legendre, equal area) or your own weights.
     - Only NumPy and Torch; float64 throughout.
   cons:
-    - Spin 0 only.
-    - Analysis on a HEALPix grid is approximate (equal-area weights, no iteration); synthesis is exact on any ring grid.
+    - Analysis is approximate on grids without an exact quadrature (reduced Gaussian, HEALPix); n_iter reduces the error. Synthesis is exact on any ring grid.
+    - Spin 1 only for vector fields (no spin 2).
   use_instead:
-    - when: whole-sphere HEALPix map and enough memory for the tables, or spin-1 / spin-2 fields
+    - when: whole-sphere HEALPix map and enough memory for the tables, or spin-2 fields
       use: HEALPixSHT
       page: sht/healpix_sht
     - when: the data cover a regional patch only

@@ -43,11 +43,13 @@ Connected components::
 
 from healpix_analyse.alm_latlon import (
     alm2map_latlon,
+    alm2map_spin_latlon,
     anafast_latlon,
     build_rings_from_latlon,
     compute_weights,
     grid_summary,
     map2alm_latlon,
+    map2alm_spin_latlon,
 )
 from healpix_analyse.attention import (
     DEFAULT_WINDOW_SHIFT,
@@ -266,7 +268,7 @@ from healpix_analyse.resample import (
     resample_healpix,
     resample_to_latlon_grid,
 )
-from healpix_analyse.ring_sht import RingSHT
+from healpix_analyse.ring_sht import RingSHT, alm_from_ecmwf, curl_div_to_eb
 from healpix_analyse.up import HealPixUp
 
 # ---------------------------------------------------------------------------
@@ -333,6 +335,10 @@ __all__ = [
     "anafast_latlon",
     "map2alm_latlon",
     "alm2map_latlon",
+    "map2alm_spin_latlon",
+    "alm2map_spin_latlon",
+    "curl_div_to_eb",
+    "alm_from_ecmwf",
     "compute_weights",
     "grid_summary",
     # ------------------------------------------------------------------

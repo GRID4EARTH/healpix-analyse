@@ -441,6 +441,52 @@ plan = RingSHT.reduced_gaussian(pl, lmax=639)  # pl: 640 ring lengths of N320
 alm = plan.map2alm(fields, n_iter=3)
 ```
 
+### Vector fields (spin 1)
+
+The east and north components of a wind or a stress are not two scalar
+fields: their frame turns from point to point. `map2alm_spin(u, v)` writes the
+field as `V = ∇χ + k × ∇ψ` and returns `almE = √(ℓ(ℓ+1))·χ_ℓm` and
+`almB = √(ℓ(ℓ+1))·ψ_ℓm` (unit sphere); `alm2map_spin(almE, almB)` returns
+`(u, v)`. These are the E and B coefficients of
+`HEALPixSHT.map2alm_spin(Q, U, spin=1)` with `Q = −v`, `U = u`. The tables
+come from the scalar Legendre recurrence (no extra dependency); `n_iter`
+works as for scalars.
+
+Grids with a ring at a pole (a regular lat/lon grid including ±90°, such as
+ERA5 at 0.25° with 721 latitudes) are accepted. East and north are not defined
+at the pole itself: the value at longitude φ is the limit along the meridian
+φ, in the east/north frame of that meridian (only the order m = 1 contributes
+there). A rotation about the x axis, for example, has `u = −cos φ`,
+`v = sin φ` at the North Pole.
+
+```python
+source = RingSHT.reduced_gaussian(pl, lmax=639)
+target = RingSHT.healpix(level=8, lmax=639, ellipsoid="WGS84")
+alm_e, alm_b = source.map2alm_spin(u10, v10, n_iter=3)
+u_hpx, v_hpx = target.alm2map_spin(alm_e, alm_b)  # east, north at the cell centres
+```
+
+### Wind from vorticity and divergence
+
+ERA5 archives vorticity and divergence on pressure levels as T639
+coefficients. `curl_div_to_eb(alm_curl=..., alm_div=..., radius=...)` turns
+them into `(almE, almB)` with `almE = −R·div / √(ℓ(ℓ+1))` and
+`almB = −R·curl / √(ℓ(ℓ+1))` (the ℓ = 0 terms are dropped, with a warning if
+they are not small); `RingSHT.curl_div_to_uv` does it and the synthesis in one
+call. No analysis is involved, so the result is exact at the cell centres.
+
+```python
+alm_vo = alm_from_ecmwf(vo_values, truncation=639)  # see the warning below
+alm_d = alm_from_ecmwf(d_values, truncation=639)
+u, v = target.curl_div_to_uv(alm_curl=alm_vo, alm_div=alm_d, radius=6371229.0)
+```
+
+`alm_from_ecmwf` assumes the IFS convention (Legendre functions normalised to
+`½ ∫ P̄² dμ = 1`, no Condon-Shortley phase), hence `a_ℓm = √(4π)·(−1)^m·X_ℓ^m`.
+The factor and the sign are keyword arguments (`normalisation`,
+`condon_shortley`). Check them, and the radius, on one real field before
+production, for example against the `u`, `v` that MARS puts on the same grid.
+
 The docstrings are in the API reference
 ({doc}`/autoapi/healpix_analyse/ring_sht/index`).
 

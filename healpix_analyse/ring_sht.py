@@ -31,6 +31,7 @@ dropped after use unless ``cache_tables=True``.
 from __future__ import annotations
 
 import math
+import warnings
 
 import numpy as np
 import torch
@@ -44,7 +45,7 @@ from healpix_analyse.alm_latlon import (
     compute_weights,
 )
 
-__all__ = ["RingSHT"]
+__all__ = ["RingSHT", "alm_from_ecmwf", "curl_div_to_eb"]
 
 
 class RingSHT:
@@ -500,6 +501,195 @@ class RingSHT:
             )
         return self._batched(self._synthesis, alm, self.n_pix)
 
+    # ------------------------------------------------------------------
+    # Spin-1 (tangent vector) transforms
+    # ------------------------------------------------------------------
+
+    def _ell_factor(self, device) -> torch.Tensor:
+        """``√(ℓ(ℓ+1))`` in the flat coefficient layout, real ``[K]``."""
+        ell = np.concatenate([np.arange(m, self.lmax + 1) for m in range(self.lmax + 1)])
+        return torch.as_tensor(np.sqrt(ell * (ell + 1.0)), dtype=self.dtype, device=device)
+
+    def _spin_tables(self, m: int, device: torch.device) -> tuple[torch.Tensor, torch.Tensor]:
+        """``W = dλ/dθ`` and ``X = m λ / sin θ`` for ℓ = m..lmax: two ``[L, R]``.
+
+        ``λ_ℓm(θ) = Y_ℓm(θ, 0)``.  ``W`` comes from the neighbouring degrees,
+        ``sin θ · W_ℓm = ℓ ε_{ℓ+1,m} λ_{ℓ+1,m} − (ℓ+1) ε_{ℓ,m} λ_{ℓ−1,m}``,
+        with ``ε_{ℓ,m} = √((ℓ² − m²)/(4ℓ² − 1))``.
+
+        On a ring at a pole (θ = 0 or π) both are replaced by their limits:
+        0 for m ≠ 1 and, for m = 1, ``X = lim λ_ℓ1 / sin θ`` and
+        ``W = cos θ · X``, with ``λ_ℓ1 / sin θ → c_ℓ`` at θ = 0 and
+        ``(−1)^(ℓ+1) c_ℓ`` at θ = π, ``c_ℓ = −√((2ℓ+1) ℓ(ℓ+1) / (16π))``
+        (Condon–Shortley phase, as in ``λ``).
+        """
+        key = (str(device), "spin1", m)
+        tables = self._tables.get(key)
+        if tables is None:
+            sin_theta = np.sqrt((1.0 - self._cos_theta) * (1.0 + self._cos_theta))
+            pole = sin_theta < 1e-12
+            sin_safe = np.where(pole, 1.0, sin_theta)
+            lmax = self.lmax
+            raw = _compute_legendre_m(self._cos_theta, m, lmax + 1, limit_range=self.limit_range)
+            ell_ext = np.arange(m, lmax + 2, dtype=np.float64)
+            lam_ext = raw.real * (np.sqrt(2.0 * ell_ext + 1.0) / (4.0 * math.pi))[:, None]
+            ell = ell_ext[:-1]
+
+            def eps(l_arr):
+                return np.sqrt(np.maximum(l_arr * l_arr - m * m, 0.0) / (4.0 * l_arr * l_arr - 1.0))
+
+            lam = lam_ext[:-1]
+            lam_up = lam_ext[1:]
+            lam_down = np.zeros_like(lam)
+            lam_down[1:] = lam_ext[:-2]
+            w = (ell * eps(ell + 1.0))[:, None] * lam_up - ((ell + 1.0) * eps(ell))[
+                :, None
+            ] * lam_down
+            w = w / sin_safe[None, :]
+            x = m * lam / sin_safe[None, :]
+            if np.any(pole):
+                w[:, pole] = 0.0
+                x[:, pole] = 0.0
+                if m == 1:
+                    c_ell = -np.sqrt((2.0 * ell + 1.0) * ell * (ell + 1.0) / (16.0 * math.pi))
+                    for r in np.flatnonzero(pole):
+                        north = self._cos_theta[r] > 0
+                        x[:, r] = c_ell if north else c_ell * (-1.0) ** (ell + 1.0)
+                        w[:, r] = x[:, r] if north else -x[:, r]
+            tables = (
+                torch.as_tensor(w, dtype=self.dtype, device=device),
+                torch.as_tensor(x, dtype=self.dtype, device=device),
+            )
+            if self.cache_tables:
+                self._tables[key] = tables
+        return tables
+
+    @staticmethod
+    def _cmatmul(a: torch.Tensor, table: torch.Tensor) -> torch.Tensor:
+        """Complex ``a`` times real ``table``, as two real products."""
+        return torch.complex(a.real @ table, a.imag @ table)
+
+    def _spin_synthesis(self, alm_eb: torch.Tensor) -> torch.Tensor:
+        """``[B, 2K]`` (almE then almB) → ``[B, 2N]`` (u then v)."""
+        n_alm = self.n_alm
+        fac = self._ell_factor(alm_eb.device)
+        inv = torch.where(fac > 0, 1.0 / torch.where(fac > 0, fac, 1.0), 0.0)
+        chi = alm_eb[:, :n_alm] * inv  # unit-sphere potentials
+        psi = alm_eb[:, n_alm:] * inv
+        shape = (alm_eb.shape[0], self.n_rings, self.lmax + 1)
+        ft_u = torch.zeros(shape, dtype=self.cdtype, device=alm_eb.device)
+        ft_v = torch.zeros(shape, dtype=self.cdtype, device=alm_eb.device)
+        for m in range(self.lmax + 1):
+            w, x = self._spin_tables(m, alm_eb.device)
+            sl = self._alm_slice(m)
+            c, p = chi[:, sl], psi[:, sl]
+            # u_m = Σ_ℓ [i χ X + ψ W],   v_m = Σ_ℓ [−χ W + i ψ X]
+            u_m = 1j * self._cmatmul(c, x) + self._cmatmul(p, w)
+            v_m = -self._cmatmul(c, w) + 1j * self._cmatmul(p, x)
+            scale = 1.0 if m == 0 else 2.0
+            ft_u[:, :, m] = scale * u_m
+            ft_v[:, :, m] = scale * v_m
+        maps = self._fourier_to_rings(torch.cat([ft_u, ft_v], dim=0))
+        b = alm_eb.shape[0]
+        return torch.cat([maps[:b], maps[b:]], dim=-1)
+
+    def _spin_analysis(self, uv: torch.Tensor) -> torch.Tensor:
+        """``[B, 2N]`` (u then v) → ``[B, 2K]`` (almE then almB)."""
+        b, n = uv.shape[0], self.n_pix
+        ft = self._rings_to_fourier(torch.cat([uv[:, :n], uv[:, n:]], dim=0))
+        ft_u, ft_v = ft[:b], ft[b:]
+        e_parts, b_parts = [], []
+        for m in range(self.lmax + 1):
+            w, x = self._spin_tables(m, uv.device)
+            u_m, v_m = ft_u[:, :, m], ft_v[:, :, m]
+            # ℓ(ℓ+1) χ = Σ_r [−W V − i X U],   ℓ(ℓ+1) ψ = Σ_r [W U − i X V]
+            e_parts.append(-self._cmatmul(v_m, w.T) - 1j * self._cmatmul(u_m, x.T))
+            b_parts.append(self._cmatmul(u_m, w.T) - 1j * self._cmatmul(v_m, x.T))
+        fac = self._ell_factor(uv.device)
+        inv = torch.where(fac > 0, 1.0 / torch.where(fac > 0, fac, 1.0), 0.0)
+        # almE = √(ℓ(ℓ+1)) χ = [ℓ(ℓ+1) χ] / √(ℓ(ℓ+1));  ℓ = 0 has no vector part
+        return torch.cat(
+            [torch.cat(e_parts, dim=-1) * inv, torch.cat(b_parts, dim=-1) * inv], dim=-1
+        )
+
+    def _pair(self, a, b, size: int, dtype, names: tuple[str, str]) -> torch.Tensor:
+        a = a if torch.is_tensor(a) else torch.as_tensor(np.asarray(a))
+        b = b if torch.is_tensor(b) else torch.as_tensor(np.asarray(b))
+        if a.shape != b.shape:
+            raise ValueError(f"{names[0]} and {names[1]} must have the same shape.")
+        if a.shape[-1] != size:
+            raise ValueError(
+                f"{names[0]} has {a.shape[-1]} values along its last axis; expected {size}."
+            )
+        return torch.cat([a.to(dtype), b.to(dtype)], dim=-1)
+
+    @staticmethod
+    def _check_spin(spin) -> None:
+        if spin != 1:
+            raise NotImplementedError("only spin=1 (tangent vector fields) is implemented.")
+
+    def map2alm_spin(
+        self, u, v, spin: int = 1, n_iter: int = 0
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Spin-1 analysis of a tangent vector field.
+
+        Parameters
+        ----------
+        u, v : arrays or tensors [..., N]
+            East and north components.  On a ring at a pole (a regular
+            lat/lon grid including ±90°), the value at longitude φ is the
+            limit along the meridian φ, in the east/north frame of that
+            meridian: a rotation about the x axis, for instance, has
+            ``u = −cos φ``, ``v = sin φ`` at the north pole.
+        spin : int, default 1
+            Only 1 is implemented.
+        n_iter : int, default 0
+            Iterations of ``a ← a + A(f − S a)``, as for :meth:`map2alm`.
+
+        Returns
+        -------
+        almE, almB : complex tensors [..., K]
+            For ``V = ∇χ + k × ∇ψ`` on the unit sphere,
+            ``almE_ℓm = √(ℓ(ℓ+1)) χ_ℓm`` and ``almB_ℓm = √(ℓ(ℓ+1)) ψ_ℓm``
+            (both 0 at ℓ = 0).  These are the E and B coefficients of
+            ``HEALPixSHT.map2alm_spin(Q, U, spin=1)`` with ``Q = −v``, ``U = u``.
+        """
+        self._check_spin(spin)
+        n_iter = _check_n_iter(n_iter)
+        uv = self._pair(u, v, self.n_pix, self.dtype, ("u", "v"))
+        if n_iter == 0:
+            out = self._batched(self._spin_analysis, uv, 2 * self.n_alm)
+        else:
+            run = self._iterated(self._spin_analysis, self._spin_synthesis, n_iter)
+            out = self._batched(run, uv, 2 * self.n_alm)
+        return out[..., : self.n_alm], out[..., self.n_alm :]
+
+    def alm2map_spin(self, almE, almB, spin: int = 1) -> tuple[torch.Tensor, torch.Tensor]:
+        """Spin-1 synthesis: ``(almE, almB)`` → east and north components ``(u, v)``.
+
+        Exact evaluation of the band-limited vector field at the points of the
+        grid; the coefficients may come from another grid.  Conventions as in
+        :meth:`map2alm_spin`, including the values on a ring at a pole (the
+        limit along the meridian of each point, in its east/north frame).
+        """
+        self._check_spin(spin)
+        eb = self._pair(almE, almB, self.n_alm, self.cdtype, ("almE", "almB"))
+        out = self._batched(self._spin_synthesis, eb, 2 * self.n_pix)
+        return out[..., : self.n_pix], out[..., self.n_pix :]
+
+    def curl_div_to_uv(
+        self, *, alm_curl, alm_div, radius: float
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """East and north wind on this grid from vorticity and divergence coefficients.
+
+        ``alm_curl`` and ``alm_div`` are the coefficients of the relative
+        vorticity and of the divergence (same layout as :meth:`map2alm`, in
+        s⁻¹ for a wind in m s⁻¹), on a sphere of ``radius`` metres.  See
+        :func:`curl_div_to_eb`.
+        """
+        alm_e, alm_b = curl_div_to_eb(alm_curl=alm_curl, alm_div=alm_div, radius=radius)
+        return self.alm2map_spin(alm_e, alm_b)
+
     def __repr__(self) -> str:
         return (
             f"RingSHT(n_pix={self.n_pix}, n_rings={self.n_rings} "
@@ -512,3 +702,124 @@ def _check_n_iter(n_iter) -> int:
     if isinstance(n_iter, bool) or int(n_iter) != n_iter or int(n_iter) < 0:
         raise ValueError("n_iter must be an integer >= 0.")
     return int(n_iter)
+
+
+def _ell_of_layout(lmax: int) -> np.ndarray:
+    return np.concatenate([np.arange(m, lmax + 1) for m in range(lmax + 1)]).astype(np.float64)
+
+
+def _m_of_layout(lmax: int) -> np.ndarray:
+    return np.concatenate([np.full(lmax - m + 1, m) for m in range(lmax + 1)])
+
+
+def curl_div_to_eb(*, alm_curl, alm_div, radius: float, mean_tol: float = 1e-6):
+    """Spin-1 coefficients ``(almE, almB)`` from vorticity and divergence coefficients.
+
+    With ``V = ∇χ + k × ∇ψ`` on a sphere of radius ``R``, ``div = ∇²χ`` and
+    ``curl = k·∇×V = ∇²ψ``, so
+
+        almE_ℓm = −R · div_ℓm  / √(ℓ(ℓ+1)),
+        almB_ℓm = −R · curl_ℓm / √(ℓ(ℓ+1)),
+
+    the inverse of ``HEALPixSHT.uv_to_curl_div``.  Pass the result to
+    :meth:`RingSHT.alm2map_spin` to get ``(u, v)``.
+
+    Parameters
+    ----------
+    alm_curl, alm_div : complex arrays or tensors [..., K]
+        Coefficients of the relative vorticity and of the divergence, in the
+        layout of this package (orthonormal harmonics, m-major).  Coefficients
+        archived by ECMWF must be converted first, see :func:`alm_from_ecmwf`.
+    radius : float
+        Radius of the sphere, in metres (keyword, no default: ERA5 uses the
+        IFS sphere, 6 371 229 m).
+    mean_tol : float, default 1e-6
+        The ℓ = 0 terms (global means) carry no vector field and are dropped.
+        A ``UserWarning`` is raised when one exceeds ``mean_tol`` times the
+        largest coefficient.
+
+    Returns
+    -------
+    almE, almB : complex tensors [..., K]
+        In the common dtype of the two inputs (complex128 if both are real).
+    """
+    if not np.isfinite(radius) or float(radius) <= 0:
+        raise ValueError("radius must be a positive finite value (metres).")
+    alm_curl = alm_curl if torch.is_tensor(alm_curl) else torch.as_tensor(np.asarray(alm_curl))
+    alm_div = alm_div if torch.is_tensor(alm_div) else torch.as_tensor(np.asarray(alm_div))
+    if alm_curl.shape != alm_div.shape:
+        raise ValueError("alm_curl and alm_div must have the same shape.")
+    common = torch.promote_types(alm_curl.dtype, alm_div.dtype)
+    if not common.is_complex:
+        common = torch.complex128
+    alm_curl, alm_div = alm_curl.to(common), alm_div.to(common)
+    lmax = _lmax_from_nalm(alm_curl.shape[-1])
+    for name, a in (("alm_curl", alm_curl), ("alm_div", alm_div)):
+        peak = float(a.abs().max()) if a.numel() else 0.0
+        mean = float(a[..., 0].abs().max()) if a.numel() else 0.0
+        if peak > 0 and mean > mean_tol * peak:
+            warnings.warn(
+                f"{name}: the ℓ = 0 term (global mean, {mean:.3g}) is not small "
+                f"({mean / peak:.2g} of the largest coefficient); it is dropped.",
+                UserWarning,
+                stacklevel=2,
+            )
+    ell = torch.as_tensor(_ell_of_layout(lmax), device=alm_curl.device)
+    fac = torch.sqrt(ell * (ell + 1.0))
+    scale = torch.where(fac > 0, -float(radius) / torch.where(fac > 0, fac, 1.0), 0.0)
+    scale = scale.to(alm_curl.real.dtype)
+    return alm_div * scale, alm_curl * scale
+
+
+def alm_from_ecmwf(
+    values,
+    truncation: int,
+    *,
+    normalisation: float = math.sqrt(4.0 * math.pi),
+    condon_shortley: bool = True,
+) -> torch.Tensor:
+    """Convert ECMWF (IFS) spherical harmonic coefficients to this package's ``a_lm``.
+
+    **Assumed convention, to be checked on a real ERA5 field before use.**
+    The IFS writes a real field as ``f = Σ_{m=−T}^{T} Σ_{n=|m|}^{T} X_n^m
+    P̄_n^|m|(sin φ) e^{imλ}`` with ``X_n^{−m} = conj(X_n^m)``, Legendre
+    functions normalised to ``½ ∫ (P̄_n^m)² dμ = 1`` and without the
+    Condon-Shortley phase.  This package uses orthonormal harmonics with that
+    phase, hence ``a_ℓm = √(4π) · (−1)^m · X_ℓ^m`` with the defaults.  The two
+    keywords keep the factor and the sign explicit so that a check on real data
+    can correct them without a code change.
+
+    Parameters
+    ----------
+    values : array or tensor
+        Either complex ``[..., K]`` or real ``[..., 2K]`` with real and
+        imaginary parts interleaved (GRIB spectral data), ``K = (T+1)(T+2)/2``,
+        ordered m-major: for each ``m``, ``n = m..T``.
+    truncation : int
+        ``T`` (639 for ERA5).
+    normalisation : float, default √(4π)
+        Factor between the two normalisations.
+    condon_shortley : bool, default True
+        Multiply by ``(−1)^m``.
+
+    Returns
+    -------
+    alm : complex128 tensor [..., K]
+    """
+    t = int(truncation)
+    n_alm = (t + 1) * (t + 2) // 2
+    x = values if torch.is_tensor(values) else torch.as_tensor(np.asarray(values))
+    if not x.is_complex():
+        if x.shape[-1] != 2 * n_alm:
+            raise ValueError(
+                f"real values must hold 2K = {2 * n_alm} numbers (real, imaginary) for T={t}."
+            )
+        x = x.to(torch.float64).reshape(x.shape[:-1] + (n_alm, 2))
+        x = torch.complex(x[..., 0], x[..., 1])
+    elif x.shape[-1] != n_alm:
+        raise ValueError(f"complex values must hold K = {n_alm} coefficients for T={t}.")
+    x = x.to(torch.complex128)
+    factor = np.full(n_alm, float(normalisation))
+    if condon_shortley:
+        factor = factor * (-1.0) ** _m_of_layout(t)
+    return x * torch.as_tensor(factor, device=x.device)
