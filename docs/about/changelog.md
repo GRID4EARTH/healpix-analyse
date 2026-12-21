@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 2026.12.3 (2026-12-21)
+
 ### Added
 - `HealPixDivCurl.sparse_matrix(input="uv")` returns the divergence and curl
   operators as sparse matrices `(D, C)` (`"uv"`: `[N, 2N]`; `"cartesian"`:
